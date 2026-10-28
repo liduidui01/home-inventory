@@ -10,7 +10,7 @@
 ./start-preview.sh
 ```
 
-在本机浏览器打开 <http://localhost:8080/items>。体验数据明确标注为演示内容，保存在 `data/preview`，再次启动会保留试用修改。终端按 Ctrl+C 停止。
+在本机浏览器打开 <http://localhost:8080/items>。首次启动生成少量演示物品，数据保存在 `data/preview`；再次启动会保留试用修改和导入的数据。终端按 Ctrl+C 停止。
 
 开始空白使用：
 
@@ -71,7 +71,24 @@ npm --prefix web run build
 
 测试使用临时空库，不连接工作数据。浏览器测试使用 WSL 中已安装的 Windows Chrome 和独立临时配置，结果在 `/tmp/household-browser.html` 与 `/tmp/household-browser.png`。
 
-本轮交付为源码和本机预览，待试用认可后再制作安装包。
+## Windows 浏览器启动包
+
+提供 Windows x64 免安装包：`dist/家中物品-Windows-x64-v1.0.0.zip`。完整解压到 Windows 本地可写目录，双击 `家中物品.exe` 会打开默认浏览器。使用时保留启动窗口，关闭窗口或按 Ctrl+C 停止本机服务。程序自动选择本机空闲端口，重复启动会打开已有实例。
+
+包内自带 PHP、SQLite 和 Excel 读取组件，使用 Windows 系统浏览器。数据保存在解压目录的 `data` 中；发布包为空库，不含家庭数据或订单。现有家庭数据作为单独 JSON 备份，在设置中恢复即可迁移。
+
+使用离线运行时重新构建：
+
+```bash
+python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip
+python3 test/windows_package.py
+```
+
+启动器源码在 `desktop/windows/Launcher.cs`，采用 .NET Framework 自带库，负责本机 PHP 服务、浏览器启动和退出清理。源码的 PHP 应用也可在 Linux/WSL 运行；此版本不含内嵌桌面窗口和 MSI 安装器。
+
+## 版本记录
+
+各版本的功能边界、交付文件校验值和标签用法见 [版本与标签](docs/RELEASES.md)。
 
 ## 来源与许可
 

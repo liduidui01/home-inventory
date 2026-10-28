@@ -1,0 +1,428 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace HomeInventory.Desktop
+{
+    // Owns the local PHP service for either the desktop window or isolated verification mode.
+    internal static class Launcher
+    {
+        private static readonly ManualResetEvent StopRequested = new ManualResetEvent(false);
+        private static readonly object JobLock = new object();
+        private static readonly object LogLock = new object();
+        private static readonly Queue<string> RecentOutput = new Queue<string>();
+        private static IntPtr jobHandle = IntPtr.Zero;
+
+        private static int Main(string[] args)
+        {
+            Console.OutputEncoding = new UTF8Encoding(false);
+            bool noBrowser = false;
+            bool checkOnly = false;
+            foreach (string argument in args)
+            {
+                if (argument == "--no-browser") noBrowser = true;
+                else if (argument == "--check") checkOnly = true;
+                else
+                {
+                    Console.Error.WriteLine("未知参数：" + argument + "；可用参数：--check、--no-browser");
+                    return 2;
+                }
+            }
+
+            try
+            {
+                string root = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+                string runtime = Path.Combine(root, "runtime", "php");
+                string php = Path.Combine(runtime, "php.exe");
+                string ini = Path.Combine(runtime, "php.ini");
+                RequireFile(php, "随包附带的 PHP 运行程序");
+                RequireFile(ini, "随包附带的 PHP 配置");
+                if (checkOnly) return CheckRuntime(php, ini, runtime, Path.Combine(root, "app", "runtime-check.php"));
+                if (root.StartsWith("\\\\", StringComparison.Ordinal))
+                    throw new InvalidOperationException("请把整个应用文件夹复制到 Windows 本地磁盘后再启动；此便携版不支持从 WSL 或网络共享目录直接运行，以避免数据库文件锁问题。");
+
+                string app = Path.Combine(root, "app");
+                string router = Path.Combine(app, "router.php");
+                string publicPath = Path.Combine(app, "public");
+                RequireFile(router, "应用路由文件");
+                RequireFile(Path.Combine(publicPath, "app", "index.html"), "应用页面");
+                string data = Path.Combine(root, "data");
+                string stateFile = Path.Combine(data, ".launcher-state");
+
+                using (Mutex instance = new Mutex(false, MutexName(root)))
+                {
+                    bool ownsMutex;
+                    try { ownsMutex = instance.WaitOne(0); }
+                    catch (AbandonedMutexException) { ownsMutex = true; }
+                    if (!ownsMutex)
+                    {
+                        string existingUrl;
+                        if (!WaitForExisting(stateFile, php, out existingUrl))
+                            throw new InvalidOperationException("这个文件夹中的应用已在运行，但暂时无法连接。请查看已打开的应用控制台，关闭它后重试。");
+                        Console.WriteLine("应用已在运行：" + existingUrl);
+                        if (!noBrowser) OpenBrowser(existingUrl);
+                        return 0;
+                    }
+                    try
+                    {
+                        Directory.CreateDirectory(data);
+                        return RunServer(php, ini, runtime, router, publicPath, data, stateFile, noBrowser);
+                    }
+                    finally { instance.ReleaseMutex(); }
+                }
+            }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("家中物品启动失败：" + error.Message);
+                if (!checkOnly && !noBrowser && !Console.IsInputRedirected)
+                {
+                    Console.Error.WriteLine("按回车退出。");
+                    Console.ReadLine();
+                }
+                return 1;
+            }
+            finally { CloseJob(); }
+        }
+
+        private static int CheckRuntime(string php, string ini, string runtime, string checkPath)
+        {
+            // No application PHP is loaded and no database or data directory is opened by this check.
+            RequireFile(checkPath, "运行环境检查脚本");
+            ProcessStartInfo info = PhpInfo(php, ini, runtime);
+            info.Arguments += " " + Quote(checkPath);
+            using (Process process = new Process())
+            {
+                process.StartInfo = info;
+                process.OutputDataReceived += CaptureOutput;
+                process.ErrorDataReceived += CaptureOutput;
+                if (!process.Start()) throw new InvalidOperationException("无法启动 PHP 运行环境。");
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                if (!process.WaitForExit(15000))
+                {
+                    KillProcess(process);
+                    throw new InvalidOperationException("PHP 运行环境检查超时。");
+                }
+                process.WaitForExit();
+                string output = OutputText();
+                if (process.ExitCode != 0 || !Regex.IsMatch(output, "\"status\"\\s*:\\s*\"ok\""))
+                    throw new InvalidOperationException("PHP 运行环境不完整。\n" + output);
+                Console.WriteLine(output);
+                return 0;
+            }
+        }
+
+        private static int RunServer(string php, string ini, string runtime, string router, string publicPath,
+            string data, string stateFile, bool noBrowser)
+        {
+            int port = FindFreePort();
+            string url = "http://127.0.0.1:" + port + "/items";
+            ProcessStartInfo info = PhpInfo(php, ini, runtime);
+            info.Arguments += " -S 127.0.0.1:" + port + " -t " + Quote(publicPath) + " " + Quote(router);
+            info.EnvironmentVariables["HOME_INVENTORY_DATA"] = data;
+            string ownState = null;
+            ConsoleCancelEventHandler cancel = delegate(object sender, ConsoleCancelEventArgs eventArgs)
+            {
+                eventArgs.Cancel = true;
+                StopRequested.Set();
+            };
+            EventHandler exit = delegate { CloseJob(); };
+            Console.CancelKeyPress += cancel;
+            AppDomain.CurrentDomain.ProcessExit += exit;
+            try
+            {
+                CreateKillJob();
+                using (Process process = new Process())
+                {
+                    process.StartInfo = info;
+                    process.OutputDataReceived += CaptureOutput;
+                    process.ErrorDataReceived += CaptureOutput;
+                    if (!process.Start()) throw new InvalidOperationException("无法启动本机服务。");
+                    try
+                    {
+                        if (!AssignProcessToJobObject(jobHandle, process.Handle))
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "无法为本机服务建立退出清理保护。");
+                        process.BeginOutputReadLine();
+                        process.BeginErrorReadLine();
+                        DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+                        while (!Healthy(port))
+                        {
+                            if (process.HasExited)
+                            {
+                                process.WaitForExit();
+                                throw new InvalidOperationException("本机服务未能启动。\n" + OutputText());
+                            }
+                            if (StopRequested.WaitOne(150)) return 0;
+                            if (DateTime.UtcNow > deadline)
+                                throw new InvalidOperationException("等待本机服务启动超时。\n" + OutputText());
+                        }
+                        ownState = process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n" + port + "\n";
+                        WriteState(stateFile, ownState);
+                        Console.WriteLine("家中物品已启动");
+                        Console.WriteLine("应用地址：" + url);
+                        Console.WriteLine("数据保存在：" + data);
+                        Console.WriteLine("请保持此窗口打开；关闭窗口或按 Ctrl+C 会停止本机服务。");
+                        if (!noBrowser) OpenBrowser(url);
+                        while (!StopRequested.WaitOne(500))
+                        {
+                            if (process.HasExited)
+                            {
+                                process.WaitForExit();
+                                throw new InvalidOperationException("本机服务意外停止。\n" + OutputText());
+                            }
+                        }
+                        return 0;
+                    }
+                    finally
+                    {
+                        CloseJob();
+                        KillProcess(process);
+                    }
+                }
+            }
+            finally
+            {
+                Console.CancelKeyPress -= cancel;
+                AppDomain.CurrentDomain.ProcessExit -= exit;
+                if (ownState != null)
+                {
+                    try { if (File.ReadAllText(stateFile) == ownState) File.Delete(stateFile); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
+
+        private static ProcessStartInfo PhpInfo(string php, string ini, string runtime)
+        {
+            ProcessStartInfo info = new ProcessStartInfo();
+            info.FileName = php;
+            // The bundled ini uses extension_dir=ext. Keeping the working directory here also works on UNC paths.
+            info.Arguments = "-c " + Quote(ini);
+            info.WorkingDirectory = runtime;
+            info.UseShellExecute = false;
+            info.CreateNoWindow = true;
+            info.RedirectStandardOutput = true;
+            info.RedirectStandardError = true;
+            info.StandardOutputEncoding = Encoding.UTF8;
+            info.StandardErrorEncoding = Encoding.UTF8;
+            return info;
+        }
+
+        private static void RequireFile(string path, string description)
+        {
+            if (!File.Exists(path)) throw new FileNotFoundException("缺少" + description + "：" + path + "。请完整解压压缩包后再启动。");
+        }
+
+        private static string MutexName(string root)
+        {
+            using (SHA256 hash = SHA256.Create())
+                return "Local\\HomeInventory-" + BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(root.TrimEnd('\\', '/').ToUpperInvariant()))).Replace("-", "");
+        }
+
+        private static int FindFreePort()
+        {
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            try { listener.Start(); return ((IPEndPoint)listener.LocalEndpoint).Port; }
+            finally { listener.Stop(); }
+        }
+
+        private static bool Healthy(int port)
+        {
+            try
+            {
+                HttpWebRequest request = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + port + "/api/v1/health");
+                request.Proxy = null;
+                request.Timeout = 700;
+                request.ReadWriteTimeout = 700;
+                request.AllowAutoRedirect = false;
+                using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                {
+                    string body = reader.ReadToEnd();
+                    return response.StatusCode == HttpStatusCode.OK
+                        && Regex.IsMatch(body, "\"status\"\\s*:\\s*\"ok\"")
+                        && Regex.IsMatch(body, "\"application\"\\s*:\\s*\"home-inventory\"");
+                }
+            }
+            catch (WebException) { return false; }
+            catch (IOException) { return false; }
+        }
+
+        private static bool WaitForExisting(string stateFile, string php, out string url)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+            url = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                try
+                {
+                    string[] lines = File.ReadAllLines(stateFile);
+                    int pid, port;
+                    long ticks;
+                    if (lines.Length >= 3 && Int32.TryParse(lines[0], out pid) && Int64.TryParse(lines[1], out ticks)
+                        && Int32.TryParse(lines[2], out port) && port > 0 && port <= 65535)
+                    {
+                        using (Process process = Process.GetProcessById(pid))
+                        {
+                            if (!process.HasExited && process.StartTime.ToUniversalTime().Ticks == ticks
+                                && String.Equals(Path.GetFullPath(process.MainModule.FileName), php, StringComparison.OrdinalIgnoreCase)
+                                && Healthy(port))
+                            {
+                                url = "http://127.0.0.1:" + port + "/items";
+                                return true;
+                            }
+                        }
+                    }
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                catch (Win32Exception) { }
+                Thread.Sleep(200);
+            }
+            return false;
+        }
+
+        private static void WriteState(string path, string content)
+        {
+            string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporary, content, new UTF8Encoding(false));
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(temporary, path);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+
+        private static void OpenBrowser(string url)
+        {
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception error)
+            {
+                Console.Error.WriteLine("无法自动打开浏览器，请手动打开上面的应用地址。" + error.Message);
+            }
+        }
+
+        private static void CaptureOutput(object sender, DataReceivedEventArgs eventArgs)
+        {
+            if (String.IsNullOrEmpty(eventArgs.Data)) return;
+            lock (LogLock)
+            {
+                RecentOutput.Enqueue(eventArgs.Data);
+                while (RecentOutput.Count > 30) RecentOutput.Dequeue();
+            }
+        }
+
+        private static string OutputText()
+        {
+            lock (LogLock) return String.Join(Environment.NewLine, RecentOutput.ToArray());
+        }
+
+        private static void KillProcess(Process process)
+        {
+            try { if (!process.HasExited) { process.Kill(); process.WaitForExit(3000); } }
+            catch (InvalidOperationException) { }
+            catch (Win32Exception) { }
+        }
+
+        // Quote a single argv value according to Windows CommandLineToArgvW / CRT rules.
+        private static string Quote(string value)
+        {
+            StringBuilder quoted = new StringBuilder("\"");
+            int slashes = 0;
+            foreach (char character in value)
+            {
+                if (character == '\\') { slashes++; continue; }
+                if (character == '\"') quoted.Append('\\', slashes * 2 + 1);
+                else quoted.Append('\\', slashes);
+                quoted.Append(character);
+                slashes = 0;
+            }
+            quoted.Append('\\', slashes * 2);
+            return quoted.Append('"').ToString();
+        }
+
+        private static void CreateKillJob()
+        {
+            lock (JobLock)
+            {
+                jobHandle = CreateJobObject(IntPtr.Zero, null);
+                if (jobHandle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+                JobObjectExtendedLimitInformation limits = new JobObjectExtendedLimitInformation();
+                limits.BasicLimitInformation.LimitFlags = 0x00002000; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                int size = Marshal.SizeOf(typeof(JobObjectExtendedLimitInformation));
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(limits, buffer, false);
+                    if (!SetInformationJobObject(jobHandle, 9, buffer, (uint)size))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+            }
+        }
+
+        private static void CloseJob()
+        {
+            lock (JobLock)
+            {
+                if (jobHandle == IntPtr.Zero) return;
+                CloseHandle(jobHandle);
+                jobHandle = IntPtr.Zero;
+            }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectBasicLimitInformation
+        {
+            public long PerProcessUserTimeLimit;
+            public long PerJobUserTimeLimit;
+            public uint LimitFlags;
+            public UIntPtr MinimumWorkingSetSize;
+            public UIntPtr MaximumWorkingSetSize;
+            public uint ActiveProcessLimit;
+            public UIntPtr Affinity;
+            public uint PriorityClass;
+            public uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IoCounters
+        {
+            public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+            public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobObjectExtendedLimitInformation
+        {
+            public JobObjectBasicLimitInformation BasicLimitInformation;
+            public IoCounters IoInfo;
+            public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+        }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetInformationJobObject(IntPtr job, int informationClass, IntPtr information, uint length);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CloseHandle(IntPtr handle);
+    }
+}

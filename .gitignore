@@ -6,3 +6,4 @@
 /web/vite.config.d.ts
 /test/__pycache__/
 /.release/
+/dist/
