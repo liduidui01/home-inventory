@@ -66,7 +66,13 @@ namespace HomeInventory.Desktop
                 string publicPath = Path.Combine(app, "public");
                 RequireFile(router, "应用路由文件");
                 RequireFile(Path.Combine(publicPath, "app", "index.html"), "应用页面");
-                string data = Path.Combine(root, "data");
+                string configuredData = Environment.GetEnvironmentVariable("HOME_INVENTORY_DATA");
+                bool installed = File.Exists(Path.Combine(root, "installed-mode.txt"));
+                string data = !String.IsNullOrWhiteSpace(configuredData) ? Path.GetFullPath(configuredData)
+                    : installed ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HomeInventory", "data")
+                    : Path.Combine(root, "data");
+                if (data.StartsWith("\\\\", StringComparison.Ordinal))
+                    throw new InvalidOperationException("请把家庭数据保存在 Windows 本地磁盘，避免网络共享目录的数据库文件锁问题。");
                 string stateFile = Path.Combine(data, ".launcher-state");
 
                 using (Mutex instance = new Mutex(false, MutexName(root)))

@@ -71,6 +71,24 @@ npm --prefix web run build
 
 测试使用临时空库，不连接工作数据。浏览器测试使用 WSL 中已安装的 Windows Chrome 和独立临时配置，结果在 `/tmp/household-browser.html` 与 `/tmp/household-browser.png`。
 
+## Windows 安装包
+
+推荐使用 `dist/家中物品-安装包-Windows-x64-v1.2.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。
+
+安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
+
+从已有离线运行时构建安装包：
+
+```bash
+python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
+python3 scripts/build-windows-installer.py
+python3 test/windows_installer.py
+```
+
+安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
+
+Windows 启动器遵循 `HOME_INVENTORY_DATA` 环境变量指定的本地数据目录；安装模式默认使用用户数据目录，便携模式默认使用程序旁的 `data`。此变量也供隔离测试使用。
+
 ## Windows 免安装包
 
 当前提供 Windows x64 独立窗口版，输出为 `dist/家中物品-Windows-x64-v1.1.0.zip`。完整解压到 Windows 本地磁盘的可写目录后，双击 `家中物品.exe`，直接显示应用窗口。关闭窗口会释放内嵌浏览器并停止本机服务；重复启动会切换到已有窗口。启动不会打开默认浏览器或显示命令行窗口。

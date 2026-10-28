@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.1.0'
+VERSION = '1.2.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -121,6 +121,7 @@ def main():
     parser.add_argument('--nuget-root', type=Path, default=Path.home()/'.nuget/packages',
                         help='Offline NuGet cache containing pinned CefSharp and CEF packages')
     parser.add_argument('--skip-web-build', action='store_true', help='Use already-built public/app assets')
+    parser.add_argument('--no-archive', action='store_true', help='Build the payload only, for the MSI installer')
     options = parser.parse_args()
     for archive in (options.php_zip, options.vc_zip):
         if not archive.is_file():
@@ -190,6 +191,9 @@ def main():
 
     distribution = ROOT / 'dist'
     distribution.mkdir(exist_ok=True)
+    if options.no_archive:
+        print('Payload: ' + str(output))
+        return
     archive = distribution / f'{NAME}-Windows-x64-v{VERSION}.zip'
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as package:
         for path in sorted(output.rglob('*')):

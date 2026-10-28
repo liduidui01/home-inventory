@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Install/repair/uninstall the MSI on Windows with disposable data and clean up.
+
+Requires WSL and Windows PowerShell. Refuses to touch an existing installation
+or shortcuts. Uses the actual installer; no execution policies are modified.
+"""
+import argparse
+import base64
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+POWERSHELL = '/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe'
+SCRIPT = r"""
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
+$source='__MSI__'
+$tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$token=[Guid]::NewGuid().ToString('N')
+$work=Join-Path $tempParent ('HomeInventory-InstallerSmoke-'+$token)
+$target=Join-Path $work '安装测试 程序'
+$data=Join-Path $work '家庭测试数据'
+$registry='Software\HomeInventory\Installer'
+$desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '家中物品.lnk'
+$menu=Join-Path ([Environment]::GetFolderPath('Programs')) '家中物品'
+$menuLink=Join-Path $menu '家中物品.lnk'
+$app=$null;$product='';$installed=$false;$script:count=0;$script:base=''
+
+function Check([bool]$condition,[string]$message) {
+ if(-not $condition){throw ('FAILED '+$message)}
+ $script:count++;Write-Output ('PASS '+$message)
+}
+function Msi([string[]]$arguments,[string]$log) {
+ $info=New-Object Diagnostics.ProcessStartInfo
+ $info.FileName=Join-Path $env:WINDIR 'System32/msiexec.exe'
+ $info.Arguments=($arguments -join ' ')+' /qn /norestart /L*v "'+$log+'"'
+ $info.UseShellExecute=$false;$info.WorkingDirectory=$work
+ $info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
+ $p=[Diagnostics.Process]::Start($info)
+ try {
+  if(-not $p.WaitForExit(120000)){throw 'MSI operation timed out'}
+  if($p.ExitCode -notin @(0,3010)){
+   if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Tail 55 | Write-Output}
+   throw ('Windows Installer failed: '+$p.ExitCode)
+  }
+ } finally {$p.Dispose()}
+}
+function Start-App {
+ $info=New-Object Diagnostics.ProcessStartInfo
+ $info.FileName=Join-Path $target '家中物品.exe'
+ $info.WorkingDirectory=$target;$info.UseShellExecute=$false
+ $info.EnvironmentVariables['HOME_INVENTORY_DATA']=$data
+ $script:app=[Diagnostics.Process]::Start($info)
+ for($i=0;$i -lt 250;$i++){
+  if($script:app.HasExited){throw 'Installed application exited during startup'}
+  $state=Join-Path $data '.launcher-state'
+  if(Test-Path -LiteralPath $state){
+   $lines=[IO.File]::ReadAllLines($state)
+   if($lines.Length -ge 3){
+    $script:base='http://127.0.0.1:'+([int]$lines[2])
+    try {$null=Api '/health';$script:app.Refresh();if($script:app.MainWindowTitle -eq '家中物品'){return}}catch{}
+   }
+  }
+  Start-Sleep -Milliseconds 100
+ }
+ throw 'Installed desktop window did not become ready'
+}
+function Stop-App {
+ if($null -ne $script:app -and -not $script:app.HasExited){
+  $null=$script:app.CloseMainWindow()
+  if(-not $script:app.WaitForExit(20000)){$script:app.Kill();$script:app.WaitForExit();throw 'Desktop close timed out'}
+ }
+ if($null -ne $script:app){$script:app.Dispose();$script:app=$null}
+}
+function Api([string]$path,$body=$null) {
+ $request=[Net.HttpWebRequest]::Create($script:base+'/api/v1'+$path)
+ $request.Proxy=$null;$request.Timeout=5000
+ if($null -ne $body){
+  $request.Method='POST';$request.ContentType='application/json'
+  $bytes=[Text.Encoding]::UTF8.GetBytes(($body|ConvertTo-Json -Depth 40 -Compress))
+  $request.ContentLength=$bytes.Length;$s=$request.GetRequestStream()
+  try{$s.Write($bytes,0,$bytes.Length)}finally{$s.Dispose()}
+ }
+ $response=$request.GetResponse()
+ try{$reader=New-Object IO.StreamReader($response.GetResponseStream(),[Text.Encoding]::UTF8);try{return ($reader.ReadToEnd()|ConvertFrom-Json)}finally{$reader.Dispose()}}
+ finally{$response.Dispose()}
+}
+try {
+ if((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $menu) -or (Test-Path 'HKCU:\Software\HomeInventory\Installer')){
+  throw 'Existing household installation or shortcut detected; refusing to replace it during a test'
+ }
+ $null=New-Item -ItemType Directory -Path $work
+ $msi=Join-Path $work '家中物品 安装测试.msi'
+ Copy-Item -LiteralPath $source -Destination $msi
+ $installer=New-Object -ComObject WindowsInstaller.Installer
+ $database=$installer.OpenDatabase($msi,0)
+ $view=$database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
+ $view.Execute();$record=$view.Fetch();$product=$record.StringData(1);$view.Close()
+ $view=$database.OpenView('SELECT `FileName` FROM `File`');$view.Execute();$files=@()
+ while($record=$view.Fetch()){$files+=($record.StringData(1) -split '\|')[-1]};$view.Close()
+ Check (($files | Where-Object {$_ -match '\.(db|sqlite|xlsx|csv)$'}).Count -eq 0) 'MSI contains program files only, with no personal databases or orders'
+ Check ($files -contains 'installed-mode.txt') 'installer includes the separate-user-data mode marker'
+ foreach($com in @($view,$database,$installer)){
+  if($null -ne $com -and [Runtime.InteropServices.Marshal]::IsComObject($com)){$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($com)}
+ }
+ $view=$null;$record=$null;$database=$null;$installer=$null
+ [GC]::Collect();[GC]::WaitForPendingFinalizers()
+ $properties=@('INSTALLFOLDER="'+$target+'"')
+ Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'install.log')
+ $installed=$true
+ Check (Test-Path -LiteralPath (Join-Path $target '家中物品.exe')) 'MSI installs the standalone application in the selected directory'
+ Check ((Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $menuLink)) 'desktop and Start-menu shortcuts are installed'
+ $shell=New-Object -ComObject WScript.Shell
+ Check ($shell.CreateShortcut($desktop).TargetPath -eq (Join-Path $target '家中物品.exe')) 'desktop shortcut points to the installed EXE'
+ $manifest=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
+ foreach($file in $manifest.files.PSObject.Properties){
+  $hash=(Get-FileHash -LiteralPath (Join-Path $target $file.Name) -Algorithm SHA256).Hash.ToLowerInvariant()
+  if($hash -ne $file.Value){throw ('Installed file checksum mismatch: '+$file.Name)}
+ }
+ Check ($manifest.distribution -eq 'per-user-msi') 'all installed payload files match their manifest checksums'
+ Start-App
+ Check ($app.MainWindowHandle -ne [IntPtr]::Zero) 'installed EXE opens a real independent application window'
+ Check (@((Api '/state').items).Count -eq 0) 'fresh installation starts without fabricated inventory'
+ $null=Api '/items' @{name='安装测试旅行杯';quantity=2;unit='个'}
+ Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯') 'installed application saves Unicode household data'
+ Check ((Test-Path -LiteralPath (Join-Path $data 'household.db')) -and -not (Test-Path -LiteralPath (Join-Path $target 'data/household.db'))) 'household data is stored outside the application installation'
+ Stop-App
+ $before=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
+ Msi (@('/fa',('"'+$msi+'"'))+$properties) (Join-Path $work 'repair.log')
+ Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $before) 'repair or reinstallation leaves the existing household database unchanged'
+ Start-App
+ Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯') 'household inventory is usable after reinstalling program files'
+ Stop-App
+ Msi @('/x',$product) (Join-Path $work 'uninstall.log')
+ $installed=$false
+ Check (-not (Test-Path -LiteralPath (Join-Path $target '家中物品.exe'))) 'uninstall removes the installed program'
+ Check (-not (Test-Path -LiteralPath $desktop) -and -not (Test-Path -LiteralPath $menuLink)) 'uninstall removes desktop and Start-menu shortcuts'
+ Check ((Test-Path -LiteralPath (Join-Path $data 'household.db')) -and (Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $before) 'uninstall preserves household data'
+ # Reinstall the same package and prove that the preserved data is picked up again.
+ Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'reinstall.log')
+ $installed=$true
+ Start-App
+ Check (@((Api '/state').items)[0].quantity -eq 2) 'installing again can continue using the preserved household inventory'
+ Stop-App
+ Msi @('/x',$product) (Join-Path $work 'final-uninstall.log')
+ $installed=$false
+ Write-Output ($script:count.ToString()+' installer lifecycle checks passed; only disposable synthetic data was used.')
+} finally {
+ if($null -ne $app -and -not $app.HasExited){$app.Kill();$app.WaitForExit()}
+ if($installed -and $product){Msi @('/x',$product) (Join-Path $work 'cleanup-uninstall.log');$installed=$false}
+ if(-not $installed -and (Test-Path -LiteralPath $work)){
+  $full=[IO.Path]::GetFullPath($work)
+  if(([IO.Path]::GetDirectoryName($full) -eq $tempParent) -and ([IO.Path]::GetFileName($full) -match '^HomeInventory-InstallerSmoke-[a-f0-9]{32}$')){
+   if(Test-Path ('HKCU:\'+$registry)){Remove-Item -LiteralPath ('HKCU:\'+$registry) -Recurse -Force}
+   Remove-Item -LiteralPath $full -Recurse -Force
+  }
+ }
+}
+"""
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.2.0.msi')
+    args=parser.parse_args()
+    if not args.msi.is_file():
+        parser.error('先生成 MSI 安装包')
+    windows=subprocess.check_output(['wslpath','-w',str(args.msi.resolve())],text=True).strip()
+    script=SCRIPT.replace('__MSI__',windows.replace("'","''"))
+    entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false); [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())) } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
+    command=base64.b64encode(entry.encode('utf-16le')).decode()
+    result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=480)
+    print(result.stdout.decode('utf-8',errors='replace'),end='')
+    if result.returncode:
+        print(result.stderr.decode('utf-8',errors='replace'))
+        raise SystemExit(result.returncode)
+
+
+if __name__=='__main__':
+    main()
