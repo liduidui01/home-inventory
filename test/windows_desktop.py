@@ -98,6 +98,7 @@ $output='__OUTPUT__'
 $tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $work=Join-Path $tempParent ('HomeInventory-DesktopSmoke-'+[Guid]::NewGuid().ToString('N'))
 $root=Join-Path $work '家中物品 独立窗口'
+$env:HOME_INVENTORY_DATA=Join-Path $root 'data'
 $exe=Join-Path $root '家中物品.exe'
 $main=$null;$service=$null;$probe=$null;$phpId=0;$descendantIds=@();$script:count=0
 

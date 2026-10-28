@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.2.0'
+VERSION = '1.3.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -63,6 +63,7 @@ def compile_launcher(output):
           for name in ('CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.WinForms.dll')],
         '/out:' + windows_path(output), windows_path(source),
         windows_path(ROOT/'desktop/windows/DesktopWindow.cs'),
+        windows_path(ROOT/'desktop/windows/StartupWindow.cs'),
     ]
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)

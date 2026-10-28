@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
-const props=defineProps<{title:string;busy?:boolean}>()
-const emit=defineEmits<{close:[]}>()
-const dialog=ref<HTMLDialogElement>()
-function close(){if(!props.busy)emit('close')}
-onMounted(()=>{dialog.value?.showModal();dialog.value?.querySelector<HTMLInputElement>('input:not([type=checkbox]),select,textarea')?.focus()})
-onBeforeUnmount(()=>dialog.value?.close())
+const props = defineProps<{title:string;busy?:boolean}>()
+const emit = defineEmits<{close:[]}>()
+const dialog = ref<HTMLDialogElement>()
+const titleId = useId()
+let returnFocus:HTMLElement | null = null
+function close() { if (!props.busy) emit('close') }
+function backdropClick(event:MouseEvent) {
+  if (event.target !== dialog.value) return
+  const rect = dialog.value.getBoundingClientRect()
+  if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close()
+}
+onMounted(() => {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  dialog.value?.showModal()
+  dialog.value?.querySelector<HTMLElement>('input:not([type=checkbox]):not(:disabled),select:not(:disabled),textarea:not(:disabled)')?.focus()
+})
+onBeforeUnmount(() => {
+  dialog.value?.close()
+  if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true})
+})
 </script>
-<template><dialog ref="dialog" class="dialog native-dialog" @cancel.prevent="close" @click="($event.target===dialog)&&close()"><header><h2>{{title}}</h2><button class="icon-button" type="button" :disabled="busy" aria-label="关闭" @click="close"><X aria-hidden="true"/></button></header><slot/></dialog></template>
+<template><dialog ref="dialog" class="dialog native-dialog" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="close" @click="backdropClick"><header><h2 :id="titleId">{{title}}</h2><button class="icon-button" type="button" :disabled="busy" aria-label="关闭" @click="close"><X aria-hidden="true"/></button></header><slot/></dialog></template>

@@ -1,14 +1,43 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Boxes,BellRing,ListChecks,Settings,RefreshCw } from 'lucide-vue-next'
-import { state,currentMember,loading,loadError,load } from './store'
-const route=useRoute()
-const nav=[{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'提醒',icon:BellRing},{to:'/lists',label:'清单',icon:ListChecks},{to:'/settings',label:'设置',icon:Settings}]
-watch(()=>route.path,()=>{document.title=`${String(route.meta.title||'家中物品')} · 家中物品`})
-let refreshTimer:number|undefined
-const refresh=()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))void load()}
-onMounted(()=>{void load();window.addEventListener('focus',refresh);refreshTimer=window.setInterval(refresh,30000)})
-onBeforeUnmount(()=>{window.removeEventListener('focus',refresh);window.clearInterval(refreshTimer)})
+import { Archive, Boxes, BellRing, ListChecks, Settings, RefreshCw, AlertCircle } from 'lucide-vue-next'
+import { state, currentMember, loading, ready, refreshing, loadError, load, refreshState } from './store'
+const route = useRoute()
+const nav = [{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'提醒',icon:BellRing},{to:'/lists',label:'清单',icon:ListChecks},{to:'/settings',label:'设置',icon:Settings}]
+watch(() => route.path, () => { document.title = `${String(route.meta.title || '家中物品')} · 家中物品` }, { immediate:true })
+let refreshTimer:number | undefined
+const refresh = () => { if (!document.hidden && !document.querySelector('dialog[open]')) void refreshState() }
+onMounted(() => { void load(); window.addEventListener('focus', refresh); refreshTimer = window.setInterval(refresh, 30000) })
+onBeforeUnmount(() => { window.removeEventListener('focus', refresh); window.clearInterval(refreshTimer) })
 </script>
-<template><div class="app-shell"><header class="app-header"><div class="app-header-inner"><RouterLink class="brand" to="/items"><Boxes :size="24" aria-hidden="true"/><strong>{{state.family_name}}</strong></RouterLink><nav class="main-nav" aria-label="主导航"><RouterLink v-for="n in nav" :key="n.to" :to="n.to"><component :is="n.icon" :size="18" aria-hidden="true"/>{{n.label}}</RouterLink></nav></div></header><main id="main-content" class="main-content" tabindex="-1"><header class="page-header"><div><h1>{{route.meta.title}}</h1><p>{{route.meta.description}}</p></div><div class="page-tools"><span class="muted">{{currentMember}}</span><button class="icon-button" aria-label="刷新共享数据" title="刷新共享数据" @click="load"><RefreshCw :size="18" aria-hidden="true"/></button></div></header><p v-if="state.demo" class="demo-note">当前使用独立试用数据库，修改仅保存在这里。</p><p v-if="loading" class="page-state" role="status">正在读取…</p><div v-else-if="loadError" class="page-state" role="alert"><p>{{loadError}}</p><button class="button secondary" @click="load">重试</button></div><RouterView v-else/></main></div></template>
+<template>
+  <div class="app-shell">
+    <a class="skip-link" href="#main-content">跳到主要内容</a>
+    <header class="app-header">
+      <div class="app-header-inner">
+        <RouterLink class="brand" to="/items" aria-label="家中物品首页">
+          <span class="brand-mark"><Archive :size="22" aria-hidden="true"/></span>
+          <span class="brand-copy"><strong>家中物品</strong><span :title="state.family_name">{{state.family_name}}</span></span>
+        </RouterLink>
+        <nav class="main-nav" aria-label="主导航">
+          <RouterLink v-for="n in nav" :key="n.to" :to="n.to"><component :is="n.icon" :size="19" aria-hidden="true"/><span>{{n.label}}</span></RouterLink>
+        </nav>
+        <div class="sidebar-note"><span class="activity-dot" aria-hidden="true"/>数据保存在本机</div>
+      </div>
+    </header>
+    <main id="main-content" class="main-content" tabindex="-1">
+      <header class="page-header">
+        <div class="page-heading"><h1>{{route.meta.title}}</h1><p>{{route.meta.description}}</p></div>
+        <div class="page-tools"><span class="member-chip"><span aria-hidden="true">{{currentMember.slice(0,1)}}</span><span class="member-name">{{currentMember}}</span></span><button class="icon-button refresh-button" :disabled="refreshing || loading" :aria-busy="refreshing" aria-label="刷新共享数据" title="刷新共享数据" @click="load"><RefreshCw :size="18" :class="{spin:refreshing}" aria-hidden="true"/></button></div>
+      </header>
+      <p v-if="state.demo" class="demo-note">当前使用独立试用数据库，修改仅保存在这里。</p>
+      <div v-if="!ready && loading" class="page-state" role="status"><RefreshCw :size="24" class="spin" aria-hidden="true"/><p>正在读取家中物品…</p></div>
+      <div v-else-if="!ready && loadError" class="page-state error-panel" role="alert"><AlertCircle :size="28" aria-hidden="true"/><div><h2>暂时无法读取数据</h2><p>{{loadError}}</p></div><button class="button secondary" @click="load">重试</button></div>
+      <template v-else>
+        <div v-if="loadError" class="action-message action-error refresh-error" role="alert"><AlertCircle :size="18" aria-hidden="true"/><span>刷新未完成，当前内容仍保留。{{loadError}}</span><button class="button secondary compact" :disabled="refreshing" @click="load">重试</button></div>
+        <RouterView/>
+      </template>
+    </main>
+  </div>
+</template>

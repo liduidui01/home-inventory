@@ -18,17 +18,28 @@ namespace HomeInventory.Desktop
         private readonly StatusStrip status;
         private readonly ToolStripStatusLabel statusText;
         private readonly System.Windows.Forms.Timer activationTimer;
+        private readonly System.Windows.Forms.Timer serviceTimer;
+        private readonly string windowStatePath;
+        private static bool applicationPrepared;
         private volatile bool mainLoadFailed;
+        private bool serviceStopped;
 
         public ChromiumWebBrowser Browser { get; private set; }
+
+        public static void PrepareApplication()
+        {
+            if (applicationPrepared) return;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            applicationPrepared = true;
+        }
 
         public static void InitializeRuntime(string dataDirectory)
         {
             string root = AppDomain.CurrentDomain.BaseDirectory;
             string profile = Path.GetFullPath(Path.Combine(dataDirectory, "cef-userdata"));
             Directory.CreateDirectory(profile);
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            PrepareApplication();
             CefSettings settings = new CefSettings();
             settings.BrowserSubprocessPath = Path.Combine(root, "CefSharp.BrowserSubprocess.exe");
             settings.ResourcesDirPath = root;
@@ -44,20 +55,21 @@ namespace HomeInventory.Desktop
                 throw new InvalidOperationException("内置浏览组件未能启动，请确认程序已完整解压到 Windows 本地磁盘。");
         }
 
-        public static void Run(string url, string dataDirectory, WaitHandle activation = null)
+        public static void Run(string url, string dataDirectory, WaitHandle activation = null, Func<bool> serviceAlive = null)
         {
             InitializeRuntime(dataDirectory);
             try
             {
-                using (DesktopWindow window = new DesktopWindow(url, dataDirectory, activation))
+                using (DesktopWindow window = new DesktopWindow(url, dataDirectory, activation, serviceAlive))
                     Application.Run(window);
             }
             finally { Cef.Shutdown(); }
         }
 
-        public DesktopWindow(string url, string dataDirectory, WaitHandle activation = null)
+        public DesktopWindow(string url, string dataDirectory, WaitHandle activation = null, Func<bool> serviceAlive = null)
         {
             applicationOrigin = new Uri(url, UriKind.Absolute);
+            windowStatePath = Path.Combine(dataDirectory, "window-state.txt");
             Text = "家中物品";
             Name = "HomeInventoryDesktop";
             StartPosition = FormStartPosition.CenterScreen;
@@ -108,6 +120,79 @@ namespace HomeInventory.Desktop
                 };
                 activationTimer.Start();
             }
+            if (serviceAlive != null)
+            {
+                serviceTimer = new System.Windows.Forms.Timer();
+                serviceTimer.Interval = 1000;
+                serviceTimer.Tick += delegate
+                {
+                    bool alive;
+                    try { alive = serviceAlive(); }
+                    catch (InvalidOperationException) { alive = false; }
+                    if (alive) return;
+                    serviceTimer.Stop();
+                    serviceStopped = true;
+                    mainLoadFailed = true;
+                    Text = "家中物品 · 服务已停止";
+                    loading.Text = "本机服务已停止，请关闭窗口后重新打开应用。\n已保存的家庭数据仍保留在本机。";
+                    loading.Visible = true;
+                    loading.BringToFront();
+                    Browser.Enabled = false;
+                };
+                serviceTimer.Start();
+            }
+        }
+
+        protected override void OnLoad(EventArgs eventArgs)
+        {
+            base.OnLoad(eventArgs);
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int maxWidth = Math.Max(320, area.Width - 32);
+            int maxHeight = Math.Max(240, area.Height - 32);
+            MinimumSize = new Size(Math.Min(720, maxWidth), Math.Min(540, maxHeight));
+            int width = Width, height = Height;
+            bool maximized = false;
+            try
+            {
+                string[] saved = File.ReadAllLines(windowStatePath);
+                int savedWidth, savedHeight;
+                if (saved.Length >= 3 && Int32.TryParse(saved[0], out savedWidth)
+                    && Int32.TryParse(saved[1], out savedHeight) && savedWidth >= 400 && savedHeight >= 300)
+                {
+                    width = savedWidth; height = savedHeight; maximized = saved[2] == "maximized";
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            Size = new Size(Math.Max(MinimumSize.Width, Math.Min(width, maxWidth)),
+                Math.Max(MinimumSize.Height, Math.Min(height, maxHeight)));
+            StartPosition = FormStartPosition.Manual;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            if (maximized) WindowState = FormWindowState.Maximized;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs eventArgs)
+        {
+            base.OnFormClosing(eventArgs);
+            if (eventArgs.Cancel) return;
+            Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            try
+            {
+                File.WriteAllLines(windowStatePath, new[] { bounds.Width.ToString(), bounds.Height.ToString(),
+                    WindowState == FormWindowState.Maximized ? "maximized" : "normal" });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+        {
+            if (keyData == Keys.F5 && !serviceStopped)
+            {
+                if (Browser.IsBrowserInitialized) Browser.Reload(ignoreCache: true);
+                return true;
+            }
+            return base.ProcessCmdKey(ref message, keyData);
         }
 
         private void LoadingStateChanged(object sender, LoadingStateChangedEventArgs eventArgs)
@@ -115,7 +200,7 @@ namespace HomeInventory.Desktop
             if (eventArgs.IsLoading) { mainLoadFailed = false; return; }
             Ui(delegate
             {
-                if (mainLoadFailed) return;
+                if (mainLoadFailed || serviceStopped) return;
                 loading.Visible = false;
                 Browser.Visible = true;
                 Browser.Focus();
@@ -185,6 +270,7 @@ namespace HomeInventory.Desktop
             if (disposing)
             {
                 if (activationTimer != null) activationTimer.Dispose();
+                if (serviceTimer != null) serviceTimer.Dispose();
                 if (Browser != null)
                 {
                     Browser.LoadingStateChanged -= LoadingStateChanged;

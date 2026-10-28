@@ -16,8 +16,8 @@ try{
         $raw=file_get_contents('php://input',false,null,0,40*1024*1024+1);
         if(strlen($raw)>40*1024*1024)respond(['error'=>'请求超过40MB，请减少本次选择的文件'],413);
         if($raw!==''&&!str_starts_with(strtolower($_SERVER['CONTENT_TYPE']??''),'application/json'))respond(['error'=>'请使用JSON请求'],415);
-        $decoded=$raw===''?new stdClass():json_decode($raw,false,512,JSON_THROW_ON_ERROR);if(!$decoded instanceof stdClass)throw new InvalidArgumentException('请求应为JSON对象');
         $body=$raw===''?[]:json_decode($raw,true,512,JSON_THROW_ON_ERROR);
+        if($raw!==''&&(($raw[strspn($raw," \t\r\n")]??'')!=='{'||!is_array($body)))throw new InvalidArgumentException('请求应为JSON对象');
     }else$body=[];
     $data=getenv('HOME_INVENTORY_DATA')?:dirname(__DIR__).'/data';
     if(!is_dir($data))mkdir($data,0700,true);
@@ -27,7 +27,18 @@ try{
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
     $setMember=function(int $id):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;session_write_close();};
-    if($method==='GET'&&$path==='/api/v1/state')respond($store->state());
+    if($method==='GET'&&$path==='/api/v1/state'){
+        $json=json_encode($store->state(),JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $etag='"'.hash('sha256',$json).'"';
+        header('ETag: '.$etag);
+        // Conditional requests are kept in application memory, never in an HTTP cache.
+        foreach(explode(',',$_SERVER['HTTP_IF_NONE_MATCH']??'') as $candidate){
+            $candidate=trim($candidate);
+            if($candidate==='*'||$candidate===$etag||$candidate==='W/'.$etag){http_response_code(304);exit;}
+        }
+        echo $json;
+        exit;
+    }
     if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>2]);
     if($method==='POST'&&$path==='/api/v1/items')respond($store->saveItem($body),201);
     if(preg_match('#^/api/v1/items/([1-9][0-9]*)(?:/(consume|archive|restore|history))?$#',$path,$m)){

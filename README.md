@@ -37,6 +37,8 @@
 
 到期及库存提示在打开应用时显示，页面可见时会自动刷新共享数据，填写弹窗期间保留草稿。保质期天数用于记录；有确切到期日时请直接填写到期日期。日均成本为购买总价除以从购买日到今天的天数（含购买当天，至少一天）。
 
+v1.3.0 调整了四个页面的布局与窄屏显示，增加长清单和历史记录分页，并优化导入预览、后台刷新与桌面启动反馈。问题修复、性能对比及验证范围见 [v1.3.0 验证记录](docs/V1.3.0.md)。
+
 ## 修改源码
 
 ```bash
@@ -65,7 +67,12 @@ docs/          功能验收对照
 
 ```bash
 python3 test/api.py
+python3 test/order_import.py
+python3 test/backend_quality.py
+python3 test/store.py
 python3 test/browser.py
+python3 test/order_import_browser.py
+python3 test/browser_quality.py
 npm --prefix web run build
 ```
 
@@ -73,7 +80,7 @@ npm --prefix web run build
 
 ## Windows 安装包
 
-推荐使用 `dist/家中物品-安装包-Windows-x64-v1.2.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。
+推荐使用 `dist/家中物品-安装包-Windows-x64-v1.3.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有 v1.2.0 安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -82,7 +89,7 @@ npm --prefix web run build
 ```bash
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
-python3 test/windows_installer.py
+python3 test/windows_installer.py --upgrade-from dist/家中物品-安装包-Windows-x64-v1.2.0.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
@@ -107,6 +114,7 @@ Windows 启动器遵循 `HOME_INVENTORY_DATA` 环境变量指定的本地数据�
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages
 python3 test/windows_package.py
 python3 test/windows_desktop.py
+python3 test/windows_native.py
 ```
 
 Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本地临时目录复制一份空包，仅使用合成物品和订单数据；结束时清理该临时目录，不修改系统执行策略或权限。

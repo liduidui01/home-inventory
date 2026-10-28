@@ -75,8 +75,8 @@ namespace HomeInventory.Desktop
                     throw new InvalidOperationException("请把家庭数据保存在 Windows 本地磁盘，避免网络共享目录的数据库文件锁问题。");
                 string stateFile = Path.Combine(data, ".launcher-state");
 
-                using (Mutex instance = new Mutex(false, MutexName(root)))
-                using (EventWaitHandle activation = new EventWaitHandle(false, EventResetMode.AutoReset, MutexName(root) + "-activate"))
+                using (Mutex instance = new Mutex(false, MutexName(data)))
+                using (EventWaitHandle activation = new EventWaitHandle(false, EventResetMode.AutoReset, MutexName(data) + "-activate"))
                 {
                     bool ownsMutex;
                     try { ownsMutex = instance.WaitOne(0); }
@@ -85,8 +85,8 @@ namespace HomeInventory.Desktop
                     {
                         string existingUrl;
                         if (!WaitForExisting(stateFile, php, out existingUrl))
-                            throw new InvalidOperationException("这个文件夹中的应用已在运行，但暂时无法连接。请查看已打开的应用控制台，关闭它后重试。");
-                        Console.WriteLine("应用已在运行：" + existingUrl);
+                            throw new InvalidOperationException("这份家庭数据已由另一个家中物品窗口打开，但暂时无法连接。请稍候重试，或关闭原窗口后重新打开。");
+                        if (noBrowser) Console.WriteLine("应用已在运行：" + existingUrl);
                         if (!noBrowser) activation.Set();
                         return 0;
                     }
@@ -168,23 +168,31 @@ namespace HomeInventory.Desktop
                             throw new Win32Exception(Marshal.GetLastWin32Error(), "无法为本机服务建立退出清理保护。");
                         process.BeginOutputReadLine();
                         process.BeginErrorReadLine();
-                        DateTime deadline = DateTime.UtcNow.AddSeconds(20);
-                        while (!Healthy(port))
+                        Func<bool> waitForServer = delegate
                         {
-                            if (process.HasExited)
+                            DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+                            while (!Healthy(port))
                             {
-                                process.WaitForExit();
-                                throw new InvalidOperationException("本机服务未能启动。\n" + OutputText());
+                                if (process.HasExited)
+                                {
+                                    process.WaitForExit();
+                                    throw new InvalidOperationException("本机服务未能启动。\n" + OutputText());
+                                }
+                                if (StopRequested.WaitOne(100)) return false;
+                                if (DateTime.UtcNow > deadline)
+                                    throw new InvalidOperationException("等待本机服务启动超时。\n" + OutputText());
                             }
-                            if (StopRequested.WaitOne(150)) return 0;
-                            if (DateTime.UtcNow > deadline)
-                                throw new InvalidOperationException("等待本机服务启动超时。\n" + OutputText());
-                        }
-                        ownState = process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n" + port + "\n";
+                            return !StopRequested.WaitOne(0);
+                        };
+                        bool ready = noBrowser ? waitForServer()
+                            : StartupWindow.WaitFor(waitForServer, delegate { StopRequested.Set(); });
+                        if (!ready) return 0;
+                        ownState = process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n" + port + "\n"
+                            + Process.GetCurrentProcess().Id + "\n" + php + "\n";
                         WriteState(stateFile, ownState);
                         if (!noBrowser)
                         {
-                            DesktopWindow.Run(url, data, activation);
+                            DesktopWindow.Run(url, data, activation, delegate { return !process.HasExited; });
                             return 0;
                         }
                         Console.WriteLine("家中物品已启动");
@@ -229,6 +237,7 @@ namespace HomeInventory.Desktop
             info.Arguments = "-c " + Quote(ini);
             info.WorkingDirectory = runtime;
             info.UseShellExecute = false;
+            info.EnvironmentVariables["HOME_INVENTORY_PREVIEW"] = "0";
             info.CreateNoWindow = true;
             info.RedirectStandardOutput = true;
             info.RedirectStandardError = true;
@@ -303,8 +312,9 @@ namespace HomeInventory.Desktop
                     {
                         using (Process process = Process.GetProcessById(pid))
                         {
+                            string expectedPhp = lines.Length >= 5 ? lines[4] : php;
                             if (!process.HasExited && process.StartTime.ToUniversalTime().Ticks == ticks
-                                && String.Equals(Path.GetFullPath(process.MainModule.FileName), php, StringComparison.OrdinalIgnoreCase)
+                                && String.Equals(Path.GetFullPath(process.MainModule.FileName), expectedPhp, StringComparison.OrdinalIgnoreCase)
                                 && Healthy(port))
                             {
                                 url = "http://127.0.0.1:" + port + "/items";
@@ -318,7 +328,7 @@ namespace HomeInventory.Desktop
                 catch (ArgumentException) { }
                 catch (InvalidOperationException) { }
                 catch (Win32Exception) { }
-                Thread.Sleep(200);
+                if (StopRequested.WaitOne(200)) return false;
             }
             return false;
         }

@@ -24,6 +24,11 @@ class OrderImport
 
     public function preview(array $body): array
     {
+        return $this->store->withItemContext(fn()=>$this->readPreview($body));
+    }
+
+    private function readPreview(array $body): array
+    {
         $errors=[]; $warnings=[]; $raw=[]; $files=[];
         if (isset($body['files'])) {
             if (!is_array($body['files']) || !$body['files'] || count($body['files'])>30) throw new InvalidArgumentException('请选择1至30个文件');
@@ -49,6 +54,8 @@ class OrderImport
             $raw=$this->parseFile((string)($body['content']??''),$format,'粘贴内容');
         }
         if (count($raw)>self::MAX_RECORDS) throw new InvalidArgumentException('一次最多导入20,000条物品');
+        $knownSources=array_fill_keys(array_column($this->store->all('SELECT source_key FROM import_sources'),'source_key'),true);
+        $knownNames=array_fill_keys(array_column($this->store->all('SELECT DISTINCT name FROM items'),'name'),true);
         $normalized=[]; $seen=[]; $counts=[]; $quantity=0; $uncategorized=0; $missing=0; $duplicates=0; $already=0;
         foreach ($raw as $source) {
             $file=$source['file']; $files[$file]??=['name'=>$file,'rows'=>0,'records'=>0]; $files[$file]['rows']++;
@@ -56,14 +63,12 @@ class OrderImport
                 $record=$this->normalize($source['data'],$source);
                 $key=$record['_source_key']??null;
                 $record['_duplicate_in_batch']=$key!==null && isset($seen[$key]);
-                $record['_already_imported']=$key!==null && (bool)$this->store->one('SELECT source_key FROM import_sources WHERE source_key=?',[$key]);
+                $record['_already_imported']=$key!==null && isset($knownSources[$key]);
                 if ($record['_duplicate_in_batch']) $duplicates++;
                 elseif ($record['_already_imported']) $already++;
                 if ($key!==null) $seen[$key]=true;
-                // Validate the complete existing item contract without retaining trial writes.
-                $this->store->db->exec('SAVEPOINT import_preview');
-                try { $this->store->saveItem($record); }
-                finally { $this->store->db->exec('ROLLBACK TO import_preview; RELEASE import_preview'); }
+                // Preview uses the exact save contract without writes, savepoints or history.
+                $this->store->validateItem($record);
                 $normalized[]=$record; $files[$file]['records']++;
                 $quantity+=(float)$record['quantity'];
                 $category=$record['category']; $counts[$category]??=['category'=>$category,'count'=>0,'quantity'=>0];
@@ -71,7 +76,7 @@ class OrderImport
                 if ($category==='未分类') $uncategorized++;
                 if ($record['_expiry_policy']==='needs_expiry') $missing++;
                 if ($record['_quantity_defaulted']) $warnings[]=['row'=>$source['row'],'file'=>$file,'sheet'=>$source['sheet'],'message'=>'未提供数量列，按1件录入，请核对'];
-                if (!$source['order'] && $key===null && $this->store->one('SELECT id FROM items WHERE name=?',[$record['name']])) $warnings[]=['row'=>$source['row'],'file'=>$file,'sheet'=>$source['sheet'],'message'=>'已有同名物品，会新增一条记录'];
+                if (!$source['order'] && $key===null && isset($knownNames[$record['name']])) $warnings[]=['row'=>$source['row'],'file'=>$file,'sheet'=>$source['sheet'],'message'=>'已有同名物品，会新增一条记录'];
             } catch (\Throwable $error) { $errors[]=['row'=>$source['row'],'file'=>$file,'sheet'=>$source['sheet'],'message'=>$error->getMessage()]; }
         }
         if (!$raw && !$errors) $errors[]=['row'=>0,'message'=>'没有读取到物品记录'];
@@ -155,6 +160,9 @@ class OrderImport
     {
         if (!is_array($raw)) throw new InvalidArgumentException('物品记录格式不正确');
         $row=[]; foreach ($raw as $key=>$value) $row[$this->key((string)$key)]=$value;
+        foreach(['name','category','quantity','unit','purchased_date','due_date','produced_date','shelf_life_days','location','state','brand','note','price','min_quantity','reminder_days','season','_order_id','_sku'] as $field){
+            if(isset($row[$field])&&!is_scalar($row[$field]))throw new InvalidArgumentException('表格字段应为文字、数字或日期');
+        }
         if (isset($row['_order_id']) && trim((string)$row['_order_id'])!=='') $source['order']=true;
         $name=$this->store->text($row,'name','名称');
         [$inferred,$reason,$defaultPolicy]=$this->classify($name);
@@ -172,7 +180,10 @@ class OrderImport
         $shelf=null; $shelfNote='';
         $rawShelf=$row['shelf_life_days']??null;
         if ($rawShelf!==null && $rawShelf!=='') {
-            if (preg_match('/^(\d+)\s*(天|日)?$/u',trim((string)$rawShelf),$match)) $shelf=(int)$match[1];
+            if (preg_match('/^(\d+)\s*(天|日)?$/u',trim((string)$rawShelf),$match)) {
+                $shelf=(int)$match[1];
+                if($shelf>100000)throw new InvalidArgumentException('保质期需要填写有效天数');
+            }
             elseif (preg_match('/^\d+\s*(个月|月|年)$/u',trim((string)$rawShelf))) $shelfNote='表中保质期：'.trim((string)$rawShelf).'；请核对实际到期日';
             else throw new InvalidArgumentException('保质期请填写天数，或明确的“月/年”');
         }
@@ -182,7 +193,7 @@ class OrderImport
         elseif ($shelf!==null) $policy='shelf_life_known';
         else $policy=$defaultPolicy;
         $tags=$row['tags']??[];
-        if (is_string($tags)) $tags=array_values(array_filter(array_map('trim',preg_split('/[|、,，]/u',$tags))));
+        if (is_string($tags)) $tags=array_values(array_filter(array_map('trim',preg_split('/[|、,，]/u',$tags)),fn($tag)=>$tag!==''));
         $notes=[];
         // The order export's SKU, money, order number and links are intentionally not copied.
         if (!$source['order'] && isset($row['note'])) $notes[]=(string)$row['note'];
@@ -197,7 +208,7 @@ class OrderImport
             'brand'=>trim((string)($row['brand']??'')), 'tags'=>$tags,
             'note'=>implode("\n",array_filter($notes,fn($v)=>$v!=='')),
             'price'=>$source['order']?null:($row['price']??null),
-            'min_quantity'=>$row['min_quantity']??null,'reminder_days'=>$row['reminder_days']??($this->store->setting('reminder_days')??7),
+            'min_quantity'=>$row['min_quantity']??null,'reminder_days'=>$row['reminder_days']??$this->store->defaultReminderDays(),
             'season'=>$row['season']??'','custom_values'=>$row['custom_values']??[],
             '_row'=>$source['row'],'_source_file'=>$source['file'],'_sheet'=>$source['sheet'],
             '_classification_reason'=>$reason,'_expiry_policy'=>$policy,'_quantity_defaulted'=>$defaulted

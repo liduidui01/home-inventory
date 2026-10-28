@@ -16,6 +16,7 @@ $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 $source='__MSI__'
+$upgradeSource='__UPGRADE_MSI__'
 $tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $token=[Guid]::NewGuid().ToString('N')
 $work=Join-Path $tempParent ('HomeInventory-InstallerSmoke-'+$token)
@@ -25,7 +26,28 @@ $registry='Software\HomeInventory\Installer'
 $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '家中物品.lnk'
 $menu=Join-Path ([Environment]::GetFolderPath('Programs')) '家中物品'
 $menuLink=Join-Path $menu '家中物品.lnk'
-$app=$null;$product='';$installed=$false;$script:count=0;$script:base=''
+$app=$null;$product='';$installedProduct='';$script:count=0;$script:base=''
+
+function Msi-Property([string]$file,[string]$property) {
+ $automation=$null;$db=$null;$query=$null;$row=$null
+ try {
+  $automation=New-Object -ComObject WindowsInstaller.Installer
+  $db=$automation.OpenDatabase($file,0)
+  $tick=[char]96
+  $sql='SELECT '+$tick+'Value'+$tick+' FROM '+$tick+'Property'+$tick+' WHERE '+$tick+'Property'+$tick+' = '+[char]39+$property+[char]39
+  $query=$db.OpenView($sql)
+  $null=$query.Execute();$row=$query.Fetch();return [string]$row.StringData(1)
+ } finally {
+  foreach($com in @($row,$query,$db,$automation)){
+   if($null -ne $com -and [Runtime.InteropServices.Marshal]::IsComObject($com)){$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($com)}
+  }
+ }
+}
+function Product-State([string]$code) {
+ $automation=New-Object -ComObject WindowsInstaller.Installer
+ try {return $automation.ProductState($code)}
+ finally {$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($automation)}
+}
 
 function Check([bool]$condition,[string]$message) {
  if(-not $condition){throw ('FAILED '+$message)}
@@ -108,7 +130,7 @@ try {
  [GC]::Collect();[GC]::WaitForPendingFinalizers()
  $properties=@('INSTALLFOLDER="'+$target+'"')
  Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'install.log')
- $installed=$true
+ $installedProduct=$product
  Check (Test-Path -LiteralPath (Join-Path $target '家中物品.exe')) 'MSI installs the standalone application in the selected directory'
  Check ((Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $menuLink)) 'desktop and Start-menu shortcuts are installed'
  $shell=New-Object -ComObject WScript.Shell
@@ -133,23 +155,49 @@ try {
  Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯') 'household inventory is usable after reinstalling program files'
  Stop-App
  Msi @('/x',$product) (Join-Path $work 'uninstall.log')
- $installed=$false
+ $installedProduct=''
  Check (-not (Test-Path -LiteralPath (Join-Path $target '家中物品.exe'))) 'uninstall removes the installed program'
  Check (-not (Test-Path -LiteralPath $desktop) -and -not (Test-Path -LiteralPath $menuLink)) 'uninstall removes desktop and Start-menu shortcuts'
  Check ((Test-Path -LiteralPath (Join-Path $data 'household.db')) -and (Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $before) 'uninstall preserves household data'
  # Reinstall the same package and prove that the preserved data is picked up again.
  Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'reinstall.log')
- $installed=$true
+ $installedProduct=$product
  Start-App
  Check (@((Api '/state').items)[0].quantity -eq 2) 'installing again can continue using the preserved household inventory'
  Stop-App
  Msi @('/x',$product) (Join-Path $work 'final-uninstall.log')
- $installed=$false
+ $installedProduct=''
+ if($upgradeSource){
+  $old=Join-Path $work '家中物品-v1.2.0.msi'
+  Copy-Item -LiteralPath $upgradeSource -Destination $old
+  $oldVersion=Msi-Property $old 'ProductVersion'
+  $newVersion=Msi-Property $msi 'ProductVersion'
+  $oldProduct=Msi-Property $old 'ProductCode'
+  if([version]$oldVersion -ge [version]$newVersion){throw 'Upgrade source must be older than the installer under test'}
+  if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
+  Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
+  $installedProduct=$oldProduct
+  Start-App
+  Check (@((Api '/state').items)[0].quantity -eq 2) 'the actual v1.2.0 installer can read the retained synthetic household data'
+  Stop-App
+  $upgradeHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
+  Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'major-upgrade.log')
+  $installedProduct=$product
+  $upgraded=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
+  Check ($upgraded.version -eq $newVersion -and (Product-State $oldProduct) -ne 5 -and (Product-State $product) -eq 5) 'major upgrade replaces the v1.2.0 product with the current version'
+  Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'major upgrade preserves the existing household database byte-for-byte'
+  Start-App
+  Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
+  Stop-App
+  Msi @('/x',$product) (Join-Path $work 'upgrade-uninstall.log')
+  $installedProduct=''
+  Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'uninstall after major upgrade still preserves household data'
+ }
  Write-Output ($script:count.ToString()+' installer lifecycle checks passed; only disposable synthetic data was used.')
 } finally {
  if($null -ne $app -and -not $app.HasExited){$app.Kill();$app.WaitForExit()}
- if($installed -and $product){Msi @('/x',$product) (Join-Path $work 'cleanup-uninstall.log');$installed=$false}
- if(-not $installed -and (Test-Path -LiteralPath $work)){
+ if($installedProduct){Msi @('/x',$installedProduct) (Join-Path $work 'cleanup-uninstall.log');$installedProduct=''}
+ if(-not $installedProduct -and (Test-Path -LiteralPath $work)){
   $full=[IO.Path]::GetFullPath($work)
   if(([IO.Path]::GetDirectoryName($full) -eq $tempParent) -and ([IO.Path]::GetFileName($full) -match '^HomeInventory-InstallerSmoke-[a-f0-9]{32}$')){
    if(Test-Path ('HKCU:\'+$registry)){Remove-Item -LiteralPath ('HKCU:\'+$registry) -Recurse -Force}
@@ -162,12 +210,17 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.2.0.msi')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.3.0.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real major upgrade from this older MSI (normally v1.2.0)')
     args=parser.parse_args()
     if not args.msi.is_file():
         parser.error('先生成 MSI 安装包')
     windows=subprocess.check_output(['wslpath','-w',str(args.msi.resolve())],text=True).strip()
-    script=SCRIPT.replace('__MSI__',windows.replace("'","''"))
+    old=''
+    if args.upgrade_from:
+        if not args.upgrade_from.is_file():parser.error('找不到旧版 MSI')
+        old=subprocess.check_output(['wslpath','-w',str(args.upgrade_from.resolve())],text=True).strip()
+    script=SCRIPT.replace('__MSI__',windows.replace("'","''")).replace('__UPGRADE_MSI__',old.replace("'","''"))
     entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false); [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())) } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
     command=base64.b64encode(entry.encode('utf-16le')).decode()
     result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=480)

@@ -14,6 +14,7 @@ import sys
 import tempfile
 from xml.sax.saxutils import escape
 import zipfile
+from browser_runtime import chrome_run
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,14 +80,14 @@ def main():
         )
         win = lambda path: subprocess.check_output(['wslpath', '-w', str(path)], text=True).strip()
         with api.server(router) as (url, _):
-            result = subprocess.run([
-                str(chrome), '--headless=new', '--disable-gpu', '--no-first-run',
+            result = chrome_run([
+                '--headless=new', '--disable-gpu', '--no-first-run',
                 '--no-default-browser-check', '--disable-background-networking', '--disable-sync',
-                '--log-level=3', '--user-data-dir=' + win(directory / 'profile'),
+                '--log-level=3', '--no-proxy-server',
                 '--virtual-time-budget=55000', '--window-size=1440,1500',
                 '--screenshot=' + win(Path('/tmp/household-order-browser.png')),
                 '--dump-dom', url + '/__order_ui_test',
-            ], capture_output=True, timeout=75)
+            ], timeout=75)
             dom = result.stdout.decode('utf-8', errors='replace')
             Path('/tmp/household-order-browser.html').write_text(dom)
             start = dom.find('<pre id="result"')

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from browser_runtime import chrome_run
 sys.dont_write_bytecode=True
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('api_checks',ROOT/'test/api.py');api=importlib.util.module_from_spec(spec);spec.loader.exec_module(api)
@@ -16,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix='household-browser-') as temp:
     router.write_text('<?php\nif(parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH)==="/__ui_test"){header("Content-Type: text/html; charset=UTF-8");readfile('+json.dumps(str(ROOT/'test/browser.html'))+');return;}\nreturn require '+json.dumps(str(ROOT/'router.php'))+';\n')
     win=lambda path:subprocess.check_output(['wslpath','-w',str(path)],text=True).strip()
     with api.server(router) as (url,_):
-        result=subprocess.run([str(chrome),'--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--log-level=3','--user-data-dir='+win(temp/'profile'),'--virtual-time-budget=40000','--window-size=1440,1300','--screenshot='+win(Path('/tmp/household-browser.png')),'--dump-dom',url+'/__ui_test'],capture_output=True,timeout=60)
+        result=chrome_run(['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--log-level=3','--virtual-time-budget=40000','--window-size=1440,1300','--screenshot='+win(Path('/tmp/household-browser.png')),'--dump-dom',url+'/__ui_test'],timeout=60)
         dom=result.stdout.decode('utf-8',errors='replace');Path('/tmp/household-browser.html').write_text(dom)
         start=dom.find('<pre id="result"');report=dom[start:dom.find('</pre>',start)];print(report)
         if 'data-status="passed"' not in report:

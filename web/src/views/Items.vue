@@ -1,20 +1,59 @@
 <script setup lang="ts">
-import { computed, reactive,ref,watch } from 'vue'
-import { Archive,History,MapPin,Minus,Pencil,Plus,RotateCcw,Search,Trash2 } from 'lucide-vue-next'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
+import type { Component } from 'vue'
+import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-vue-next'
 import { api,state,load,messageOf,daysText } from '../store'
-import type { Item } from '../types'
+import type { Item, Metadata } from '../types'
 import Modal from '../components/Modal.vue'
+import PageControls from '../components/PageControls.vue'
 const query=ref(''),location=ref(''),category=ref(''),tag=ref(''),brand=ref(''),itemState=ref(''),filter=ref('all')
 const showForm=ref(false),editing=ref<Item>(),busy=ref(false),error=ref(''),formError=ref(''),message=ref('')
 const form=reactive({name:'',location:'',category:'',quantity:1,unit:'件',min_quantity:'' as number|'',reminder_days:7,due_date:'',purchased_date:'',shelf_life_days:'' as number|'',price:'' as number|'',season:'',state:'',brand:'',tagsText:'',note:'',custom_values:{} as Record<string,string|number>})
 let initial=''
-const active=computed(()=>state.value.items.filter(i=>!i.archived_at)), archived=computed(()=>state.value.items.filter(i=>i.archived_at))
-const stats=computed(()=>[{key:'all',label:'家中物品',count:active.value.length},{key:'due',label:'到期提醒',count:active.value.filter(i=>i.attention).length},{key:'low',label:'库存不足',count:active.value.filter(i=>i.low_stock).length},{key:'archive',label:'已归档',count:archived.value.length}])
-const options=(kind:string)=>state.value.metadata.filter(m=>m.kind===kind)
-const config=computed(()=>options('category').find(m=>m.value===form.category))
-const fields=computed(()=>config.value?.fields??['expiry','purchase','price','brand','tags','state','note'])
-const customFields=computed(()=>config.value?.custom_fields??[])
-const filtered=computed(()=>(filter.value==='archive'?archived.value:active.value).filter(i=>(filter.value!=='due'||i.attention)&&(filter.value!=='low'||i.low_stock)&&(!location.value||i.location===location.value)&&(!category.value||i.category===category.value)&&(!brand.value||i.brand===brand.value)&&(!itemState.value||i.state===itemState.value)&&(!tag.value||i.tags.includes(tag.value))&&[i.name,i.location,i.category,i.note,i.brand,i.state,...i.tags].some(v=>v.toLowerCase().includes(query.value.trim().toLowerCase()))))
+const inventory = computed(() => {
+  const active:Item[] = [], archived:Item[] = []
+  let due = 0, low = 0
+  for (const item of state.value.items) {
+    if (item.archived_at) archived.push(item)
+    else { active.push(item); if (item.attention) due++; if (item.low_stock) low++ }
+  }
+  return {active, archived, due, low}
+})
+const stats = computed(() => [
+  {key:'all',label:'家中物品',count:inventory.value.active.length,icon:Boxes},
+  {key:'due',label:'到期提醒',count:inventory.value.due,icon:CalendarClock},
+  {key:'low',label:'库存不足',count:inventory.value.low,icon:PackageMinus},
+  {key:'archive',label:'已归档',count:inventory.value.archived.length,icon:Archive},
+])
+const emptyOptions:Metadata[] = []
+const metadataGroups = computed(() => {
+  const groups:Record<string,Metadata[]> = {}
+  for (const option of state.value.metadata) (groups[option.kind] ??= []).push(option)
+  return groups
+})
+const options = (kind:string) => metadataGroups.value[kind] || emptyOptions
+const categories = computed(() => new Map(options('category').map(option => [option.value, option])))
+const dailyCostCategories = computed(() => new Set(options('category').filter(option => option.fields.includes('daily_cost')).map(option => option.value)))
+const config = computed(() => categories.value.get(form.category))
+const fields = computed(() => config.value?.fields ?? ['expiry','purchase','price','brand','tags','state','note'])
+const customFields = computed(() => config.value?.custom_fields ?? [])
+const searchQuery = computed(() => query.value.trim().toLowerCase())
+// Build searchable strings once per inventory change, not once per item per keystroke.
+// This computed is lazy: normal browsing does not build the index at all.
+const searchIndex = computed(() => new Map(state.value.items.map(item => [item.id,
+  [item.name,item.location,item.category,item.note,item.brand,item.state,...item.tags].join('\n').toLowerCase()
+])))
+const filtered = computed(() => {
+  const source = filter.value === 'archive' ? inventory.value.archived : inventory.value.active
+  const needle = searchQuery.value
+  return source.filter(item =>
+    (filter.value !== 'due' || item.attention) && (filter.value !== 'low' || item.low_stock)
+    && (!location.value || item.location === location.value) && (!category.value || item.category === category.value)
+    && (!brand.value || item.brand === brand.value) && (!itemState.value || item.state === itemState.value)
+    && (!tag.value || item.tags.includes(tag.value)) && (!needle || searchIndex.value.get(item.id)?.includes(needle))
+  )
+})
+const categoryIcons:Record<string,Component> = {'食品':Utensils,'日用品':Bath,'衣物':Shirt,'药品':Pill,'工具':Wrench,'家电':Refrigerator}
 const page=ref(1),pageSize=60
 const pageCount=computed(()=>Math.max(1,Math.ceil(filtered.value.length/pageSize)))
 const visibleItems=computed(()=>filtered.value.slice((page.value-1)*pageSize,page.value*pageSize))
@@ -28,22 +67,44 @@ const consumeTarget=ref<Item>(),amount=ref(1),consumeError=ref('')
 function startConsume(i:Item){consumeTarget.value=i;amount.value=Math.min(1,i.quantity);consumeError.value=''}
 async function consume(){if(!consumeTarget.value||busy.value)return;busy.value=true;consumeError.value='';try{await api('/items/'+consumeTarget.value.id+'/consume','POST',{quantity:amount.value});consumeTarget.value=undefined;message.value='已更新剩余数量';await load()}catch(e){consumeError.value=messageOf(e)}finally{busy.value=false}}
 const historyTarget=ref<Item>(),history=ref<Array<{id:number;detail:string;member_name:string;created_at:string}>>([]),historyError=ref('')
-async function showHistory(i:Item){historyTarget.value=i;history.value=[];historyError.value='';try{history.value=await api('/items/'+i.id+'/history')}catch(e){historyError.value=messageOf(e)}}
+const historyLoading = ref(false), historyPage = ref(1), historyPageSize = 50
+const historyRows = computed(() => history.value.slice((historyPage.value-1)*historyPageSize,historyPage.value*historyPageSize))
+let historyRequest = 0
+async function showHistory(item:Item) {
+  const request = ++historyRequest
+  historyTarget.value = item; history.value = []; historyPage.value = 1; historyError.value = ''; historyLoading.value = true
+  try { const data = await api<typeof history.value>('/items/'+item.id+'/history'); if (request === historyRequest) history.value = data }
+  catch (e) { if (request === historyRequest) historyError.value = messageOf(e) }
+  finally { if (request === historyRequest) historyLoading.value = false }
+}
+function closeHistory() { historyRequest++; historyTarget.value = undefined }
+function historyDate(value:string) {
+  const normalized = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value) ? value.replace(' ','T')+'Z' : value
+  const date = new Date(normalized)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN',{hour12:false})
+}
+async function changePage(delta:number) {
+  page.value += delta
+  await nextTick()
+  const heading = document.querySelector<HTMLElement>('.item-card h2 button')
+  heading?.focus({preventScroll:true})
+  document.querySelector('.list-count')?.scrollIntoView({block:'start',behavior:'auto'})
+}
 function resetFilters(){query.value='';location.value='';category.value='';brand.value='';tag.value='';itemState.value='';filter.value='all'}
 </script>
 <template>
-  <div class="summary-grid"><button v-for="s in stats" :key="s.key" class="summary-card" :class="{selected:filter===s.key}" :aria-pressed="filter===s.key" @click="filter=s.key"><span>{{s.label}}</span><strong>{{s.count}}</strong></button></div>
-  <div class="toolbar"><label class="search-field"><span class="sr-only">搜索物品</span><Search :size="18" aria-hidden="true"/><input v-model="query" name="item-search" type="search" placeholder="搜索物品、位置、标签或备注…"/></label><label class="select-field"><span>位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label><button class="button primary" :disabled="busy" @click="openForm()"><Plus :size="18" aria-hidden="true"/>登记物品</button></div>
+  <div class="summary-grid"><button v-for="s in stats" :key="s.key" class="summary-card" :class="[{selected:filter===s.key},`summary-${s.key}`]" :aria-pressed="filter===s.key" @click="filter=s.key"><span class="summary-label"><component :is="s.icon" :size="18" aria-hidden="true"/>{{s.label}}</span><strong>{{s.count}}</strong></button></div>
+  <div class="toolbar inventory-toolbar"><label class="search-field"><span class="sr-only">搜索物品</span><Search :size="18" aria-hidden="true"/><input v-model="query" name="item-search" type="search" placeholder="搜索物品、位置、标签或备注…"/></label><label class="select-field"><span>位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label><button class="button primary" :disabled="busy" @click="openForm()"><Plus :size="18" aria-hidden="true"/>登记物品</button></div>
   <details class="more-filters"><summary>更多筛选</summary><div class="filter-row"><label class="select-field"><span>状态</span><select v-model="itemState"><option value="">所有状态</option><option v-for="m in options('state')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>品牌</span><select v-model="brand"><option value="">所有品牌</option><option v-for="m in options('brand')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>标签</span><select v-model="tag"><option value="">所有标签</option><option v-for="m in options('tag')" :key="m.id">{{m.value}}</option></select></label><button class="button secondary" @click="resetFilters">清除筛选</button></div></details>
   <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
-  <p class="list-count">{{filtered.length}} 条记录<span v-if="filter==='archive'"> · 已归档</span></p>
-  <section v-if="filtered.length" class="item-grid" aria-label="物品清单"><article v-for="item in visibleItems" :key="item.id" class="item-card" :data-item-id="item.id"><div class="item-card-top"><span class="item-kind">{{item.category||'未分类'}}</span><span v-if="!item.archived_at&&item.attention" class="status-badge" :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span></div><h2>{{item.name}}</h2><p class="item-location"><MapPin :size="16" aria-hidden="true"/>{{item.location||'未填写位置'}}</p><p class="item-quantity"><strong>{{item.quantity}}</strong> {{item.unit}} <span v-if="item.low_stock&&!item.archived_at" class="low-stock">需要补充</span></p><p v-if="item.due_date" class="item-expiry">{{item.due_date}} 到期</p><p v-if="item.purchased_date" class="item-expiry">购买于 {{item.purchased_date}}</p><div v-if="item.tags.length||item.brand||item.state||item.season" class="tag-row"><span v-if="item.state">{{item.state}}</span><span v-if="item.brand">{{item.brand}}</span><span v-if="item.season">{{item.season}}</span><span v-for="t in item.tags" :key="t">#{{t}}</span></div><p v-if="item.daily_cost!==null&&options('category').find(c=>c.value===item.category)?.fields.includes('daily_cost')" class="muted small">购买总价 ¥{{item.price}} · 日均 ¥{{item.daily_cost}}</p><p v-if="item.note" class="item-note">{{item.note}}</p><div class="item-actions"><template v-if="!item.archived_at"><button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)"><Pencil :size="16" aria-hidden="true"/>编辑</button><button class="button secondary compact" :disabled="busy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button><button class="icon-button subtle" :disabled="busy" :aria-label="`归档${item.name}`" title="归档" @click="action(item,'archive')"><Archive :size="17" aria-hidden="true"/></button></template><template v-else><button class="button secondary" :disabled="busy" @click="action(item,'restore')"><RotateCcw :size="16" aria-hidden="true"/>恢复</button><button class="icon-button" :disabled="busy" :aria-label="`永久删除${item.name}`" @click="action(item,'delete')"><Trash2 :size="17" aria-hidden="true"/></button></template><button class="icon-button subtle" :aria-label="`查看${item.name}的历史`" title="变更历史" @click="showHistory(item)"><History :size="17" aria-hidden="true"/></button></div></article></section>
-  <div v-else class="empty-state"><h2>{{state.items.length?'没有符合条件的物品':'先登记家里的一件物品'}}</h2><p>写下名称、位置和数量，其他信息按需要填写。</p><button class="button secondary" @click="resetFilters">清除筛选</button></div>
-  <nav v-if="pageCount>1" class="item-pagination" aria-label="物品清单分页"><span>第 {{(page-1)*pageSize+1}}–{{Math.min(page*pageSize,filtered.length)}} 条，共 {{filtered.length}} 条</span><div><button class="button secondary" :disabled="busy||page===1" @click="page--">上一页物品</button><span>{{page}} / {{pageCount}}</span><button class="button secondary" :disabled="busy||page===pageCount" @click="page++">下一页物品</button></div></nav>
+  <p class="list-count" role="status" aria-live="polite">{{filtered.length}} 条记录<span v-if="filter==='archive'"> · 已归档</span><span v-if="searchQuery"> · 搜索“{{query.trim()}}”</span></p>
+  <section v-if="filtered.length" class="item-grid" aria-label="物品清单"><article v-for="item in visibleItems" :key="item.id" v-memo="[item,busy,dailyCostCategories.has(item.category)]" class="item-card" :data-item-id="item.id"><div class="item-card-top"><span class="item-kind" :class="{'category-empty':!item.category||item.category==='未分类'}"><component :is="categoryIcons[item.category] || Package" :size="15" aria-hidden="true"/>{{item.category||'未分类'}}</span><span v-if="!item.archived_at&&item.attention" class="status-badge" :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span></div><h2 :title="item.name"><button class="item-title-button" :aria-label="`查看并编辑${item.name}`" @click="openForm(item)">{{item.name}}</button></h2><p class="item-location"><MapPin :size="16" aria-hidden="true"/>{{item.location||'未填写位置'}}</p><p class="item-quantity"><strong>{{item.quantity}}</strong> {{item.unit}} <span v-if="item.low_stock&&!item.archived_at" class="low-stock">需要补充</span></p><p v-if="item.due_date" class="item-expiry">{{item.due_date}} 到期</p><p v-if="item.purchased_date" class="item-expiry">购买于 {{item.purchased_date}}</p><div v-if="item.tags.length||item.brand||item.state||item.season" class="tag-row"><span v-if="item.state">{{item.state}}</span><span v-if="item.brand">{{item.brand}}</span><span v-if="item.season">{{item.season}}</span><span v-for="t in item.tags" :key="t">#{{t}}</span></div><p v-if="item.daily_cost!==null&&dailyCostCategories.has(item.category)" class="muted small">购买总价 ¥{{item.price}} · 日均 ¥{{item.daily_cost}}</p><details v-if="item.note" class="item-note"><summary>备注与来源</summary><p>{{item.note}}</p></details><div class="item-actions"><template v-if="!item.archived_at"><button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)"><Pencil :size="16" aria-hidden="true"/>编辑</button><button class="button secondary compact" :disabled="busy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button><button class="icon-button subtle" :disabled="busy" :aria-label="`归档${item.name}`" title="归档" @click="action(item,'archive')"><Archive :size="17" aria-hidden="true"/></button></template><template v-else><button class="button secondary" :disabled="busy" @click="action(item,'restore')"><RotateCcw :size="16" aria-hidden="true"/>恢复</button><button class="icon-button" :disabled="busy" :aria-label="`永久删除${item.name}`" @click="action(item,'delete')"><Trash2 :size="17" aria-hidden="true"/></button></template><button class="icon-button subtle" :aria-label="`查看${item.name}的历史`" title="变更历史" @click="showHistory(item)"><History :size="17" aria-hidden="true"/></button></div></article></section>
+  <div v-else class="empty-state"><span class="empty-icon"><Boxes :size="26" aria-hidden="true"/></span><h2>{{state.items.length?'没有符合条件的物品':'先登记家里的一件物品'}}</h2><p>{{state.items.length?'试试其他名称、位置或分类，也可以清除筛选查看全部物品。':'从常用的物品开始，写下名称、位置和数量就够了。'}}</p><button v-if="state.items.length" class="button secondary" @click="resetFilters">清除筛选</button><button v-else class="button primary" @click="openForm()"><Plus :size="17" aria-hidden="true"/>登记第一件物品</button></div>
+  <nav v-if="pageCount>1" class="item-pagination" aria-label="物品清单分页"><span>第 {{(page-1)*pageSize+1}}–{{Math.min(page*pageSize,filtered.length)}} 条，共 {{filtered.length}} 条</span><div><button class="button secondary" :disabled="busy||page===1" @click="changePage(-1)">上一页物品</button><span>{{page}} / {{pageCount}}</span><button class="button secondary" :disabled="busy||page===pageCount" @click="changePage(1)">下一页物品</button></div></nav>
   <Modal v-if="showForm" :title="editing?'编辑物品':'登记物品'" :busy="busy" @close="closeForm"><form @submit.prevent="save"><fieldset class="plain-fieldset" :disabled="busy"><div class="form-grid"><label class="full"><span>物品名称 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：牛奶、备用钥匙"/></label><label><span>分类</span><input v-model.trim="form.category" name="category" list="category-options" placeholder="选择或填写"/></label><label><span>存放位置</span><input v-model.trim="form.location" name="location" list="location-options" placeholder="例如：玄关 / 抽屉"/></label><label><span>数量 *</span><input v-model.number="form.quantity" name="quantity" type="number" min="0" step="0.01" required/></label><label><span>单位</span><input v-model.trim="form.unit" name="unit" placeholder="件、盒、瓶…"/></label></div>
   <details class="optional-fields" :open="Boolean(editing)"><summary>有效期、购买信息等（选填）</summary><p class="muted small">按分类显示适合的字段，可在设置中调整。</p><div class="form-grid"><template v-if="fields.includes('expiry')"><label><span>到期日期</span><input v-model="form.due_date" name="due-date" type="date"/></label><label><span>提前几天提醒</span><input v-model.number="form.reminder_days" name="reminder-days" type="number" min="0" step="1" required/></label></template><label><span>库存下限（留空不提醒）</span><input v-model.number="form.min_quantity" name="min-quantity" type="number" min="0" step="0.01" placeholder="例如：1"/></label><label v-if="fields.includes('purchase')"><span>购买时间</span><input v-model="form.purchased_date" name="purchased-date" type="date"/></label><label v-if="fields.includes('shelf_life')"><span>保质期（天）</span><input v-model.number="form.shelf_life_days" name="shelf-life-days" type="number" min="0" step="1"/></label><label v-if="fields.includes('price')"><span>购买总价（元）</span><input v-model.number="form.price" name="price" type="number" min="0" step="0.01"/></label><label v-if="fields.includes('season')"><span>使用季节</span><select v-model="form.season" name="season"><option value="">不限定</option><option>四季</option><option>春秋</option><option>夏季</option><option>冬季</option></select></label><label v-if="fields.includes('state')"><span>状态</span><input v-model.trim="form.state" name="state" list="state-options"/></label><label v-if="fields.includes('brand')"><span>品牌</span><input v-model.trim="form.brand" name="brand" list="brand-options"/></label><label v-if="fields.includes('tags')" class="full"><span>标签（用顿号或逗号分隔）</span><input v-model="form.tagsText" name="tags" placeholder="例如：常用、旅行"/></label><label v-for="f in customFields" :key="f.key"><span>{{f.label}}</span><input v-model="form.custom_values[f.key!]" :name="`custom-${f.key}`" :type="f.type==='number'?'number':f.type==='date'?'date':'text'" :step="f.type==='number'?'any':undefined"/></label><label v-if="fields.includes('note')" class="full"><span>备注</span><textarea v-model="form.note" name="note" rows="2"/></label></div></details></fieldset><datalist v-for="kind in ['category','location','state','brand']" :id="`${kind}-options`" :key="kind"><option v-for="m in options(kind)" :key="m.id" :value="m.value"/></datalist><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="closeForm">取消</button><button class="button primary" :disabled="busy" type="submit">{{busy?'正在保存…':'保存'}}</button></footer></form></Modal>
   <Modal v-if="consumeTarget" :title="`用掉“${consumeTarget.name}”`" :busy="busy" @close="consumeTarget=undefined"><form @submit.prevent="consume"><p>当前剩余 {{consumeTarget.quantity}} {{consumeTarget.unit}}</p><label class="standalone-field"><span>这次用掉多少</span><input v-model.number="amount" name="consume-quantity" type="number" min="0.01" :max="consumeTarget.quantity" step="0.01" required :disabled="busy"/></label><p class="muted small">用完后保留零库存记录，方便知道该补充什么。</p><p v-if="consumeError" class="field-error" role="alert">{{consumeError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="consumeTarget=undefined">取消</button><button class="button primary" type="submit" :disabled="busy">确认扣减</button></footer></form></Modal>
-  <Modal v-if="historyTarget" :title="historyTarget.name+'的记录'" @close="historyTarget=undefined"><p v-if="historyError" class="field-error" role="alert">{{historyError}}</p><ol class="history-list"><li v-for="h in history" :key="h.id"><div><strong>{{h.detail}}</strong><small>{{h.member_name}} · {{h.created_at}}</small></div></li></ol></Modal>
+  <Modal v-if="historyTarget" :title="historyTarget.name+'的记录'" @close="closeHistory"><p v-if="historyError" class="field-error" role="alert">{{historyError}}</p><p v-if="historyLoading" class="muted small" role="status">正在读取记录…</p><p v-else-if="!history.length&&!historyError" class="muted small">暂时没有操作记录。</p><ol class="history-list"><li v-for="h in historyRows" :key="h.id"><div><strong>{{h.detail}}</strong><small>{{h.member_name}} · {{historyDate(h.created_at)}}</small></div></li></ol><PageControls v-if="!historyLoading" v-model:page="historyPage" :total="history.length" :page-size="historyPageSize" label="物品记录"/></Modal>
 </template>
 
 <style scoped>

@@ -59,6 +59,7 @@ $sourceLogs = Split-Path -Parent $sourceRoot
 $tempParent = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath()).TrimEnd('\')
 $work = Join-Path $tempParent ('HomeInventory-WindowsSmoke-' + [Guid]::NewGuid().ToString('N'))
 $root = Join-Path $work '家中物品 测试'
+$env:HOME_INVENTORY_DATA = Join-Path $root 'data'
 $exe = Join-Path $root '家中物品.exe'
 $script:count = 0
 $script:launcher = $null

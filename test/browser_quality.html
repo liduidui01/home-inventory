@@ -1,0 +1,60 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>界面异常场景回归</title><style>iframe{width:100%;height:1000px;border:0}pre{white-space:pre-wrap}</style><pre id="result" data-status="running">正在检查草稿、并发和导出…</pre><iframe title="合成家庭应用"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[];
+const d=()=>frame.contentDocument,w=()=>frame.contentWindow;
+const wait=async(fn,label)=>{for(let n=0;n<400;n++){if(fn())return;await new Promise(r=>setTimeout(r,35));}throw Error(label+'；'+d()?.body?.innerText.slice(0,900));};
+const check=(value,label)=>{if(!value)throw Error(label);checks.push('PASS '+label);};
+const button=text=>[...d().querySelectorAll('main button')].find(b=>b.textContent.trim()===text);
+const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+const request=async(path,body,method)=>{const r=await fetch('/api/v1'+path,{method:method||(body?'POST':'GET'),headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw Error(data.error);return data;};
+const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'页面未切换');};
+const labelled=label=>[...d().querySelectorAll('[aria-label]')].find(el=>el.getAttribute('aria-label')===label);
+try{
+ const cup=await request('/items',{name:'合成水杯',quantity:3,unit:'个',category:'工具'});
+ const formula=await request('/items',{name:'=1+1',quantity:2,unit:'件',location:'+厨房',category:'日用品'});
+ const list=await request('/lists',{name:'合成并发清单'});
+ await request('/lists/'+list.id+'/entries',{item_id:cup.id,quantity:1});await request('/lists/'+list.id+'/entries',{title:'合成钥匙',quantity:1});
+ frame.src='/items';await wait(()=>d()?.querySelectorAll('.item-card').length===2,'物品页未就绪');
+ const original=w().fetch.bind(w());let releaseRefresh;
+ w().fetch=(url,options)=>String(url).endsWith('/api/v1/state')?new Promise(resolve=>{releaseRefresh=()=>resolve(new (w().Response)(JSON.stringify({error:'合成断线提示'}),{status:503,headers:{'Content-Type':'application/json'}}));}):original(url,options);
+ d().querySelector('[aria-label="刷新共享数据"]').click();await wait(()=>releaseRefresh,'刷新请求未开始');
+ const opener=button('登记物品');opener.focus();opener.click();await wait(()=>d().querySelector('dialog[open]'),'登记弹窗未打开');fill('name','仍未保存的合成草稿');
+ const dialog=d().querySelector('dialog'),rect=dialog.getBoundingClientRect();
+ dialog.dispatchEvent(new (w().MouseEvent)('click',{bubbles:true,clientX:rect.left+5,clientY:rect.top+5}));
+ check(d().querySelector('dialog[open]')&&d().querySelector('[name=name]').value==='仍未保存的合成草稿','点击弹窗内部留白不会误关草稿');
+ check(d().getElementById(dialog.getAttribute('aria-labelledby'))?.textContent==='登记物品','弹窗拥有可访问的标题关联');
+ releaseRefresh();await wait(()=>d().body.innerText.includes('合成断线提示'),'刷新错误未显示');
+ check(d().querySelector('dialog[open]')&&d().querySelector('[name=name]').value==='仍未保存的合成草稿','背景刷新失败不会卸载页面或丢失正在编辑的草稿');
+ w().confirm=()=>false;button('取消').click();check(!!d().querySelector('dialog[open]'),'放弃草稿需要用户确认');
+ w().confirm=()=>true;button('取消').click();await wait(()=>!d().querySelector('dialog'),'弹窗未关闭');
+ check(d().activeElement===opener,'关闭弹窗后键盘焦点回到原操作按钮');
+ w().fetch=original;d().querySelector('[aria-label="刷新共享数据"]').click();await wait(()=>!d().body.innerText.includes('合成断线提示'),'重试后错误未消失');
+ check(d().querySelectorAll('.item-card').length===2,'重试恢复可用状态且保留物品');
+
+ // An old history response must never populate a different item's dialog.
+ let releaseHistory;
+ w().fetch=(url,options)=>String(url).endsWith('/items/'+cup.id+'/history')?new Promise(resolve=>{releaseHistory=()=>resolve(new (w().Response)(JSON.stringify([{id:999,detail:'旧物品的过期响应',member_name:'测试者',created_at:'2026-01-01 00:00:00'}]),{status:200,headers:{'Content-Type':'application/json'}}));}):String(url).endsWith('/items/'+formula.id+'/history')?Promise.resolve(new (w().Response)(JSON.stringify([{id:1000,detail:'当前物品的合成记录',member_name:'测试者',created_at:'2026-01-02 00:00:00'}]),{status:200,headers:{'Content-Type':'application/json'}})):original(url,options);
+ labelled('查看合成水杯的历史').click();await wait(()=>releaseHistory&&d().querySelector('dialog[open]'),'历史请求未打开');labelled('关闭').click();await wait(()=>!d().querySelector('dialog'),'历史未关闭');
+ labelled('查看=1+1的历史').click();await wait(()=>d().querySelector('dialog')?.textContent.includes('当前物品的合成记录'),'新物品历史未显示');releaseHistory();await new Promise(r=>setTimeout(r,100));
+ check(d().querySelector('dialog').textContent.includes('当前物品的合成记录')&&!d().querySelector('dialog').textContent.includes('旧物品的过期响应'),'较晚返回的旧历史不会覆盖当前物品的记录');
+ labelled('关闭').click();await wait(()=>!d().querySelector('dialog'),'历史未关闭');w().fetch=original;
+
+ await nav('/lists');await wait(()=>d().querySelectorAll('.checklist-entries input[type=checkbox]').length===2,'清单未就绪');
+ let writes=0;
+ w().fetch=async(url,options)=>{const response=await original(url,options);if(String(url).includes('/list-entries/')&&options?.method==='PUT'){writes++;await new Promise(r=>setTimeout(r,writes===1?180:40));}return response;};
+ let boxes=[...d().querySelectorAll('.checklist-entries input[type=checkbox]')];boxes[0].click();await new Promise(r=>setTimeout(r,20));
+ check(!d().querySelectorAll('.checklist-entries input[type=checkbox]')[1].disabled,'勾选保存时其他清单项仍可操作');
+ d().querySelectorAll('.checklist-entries input[type=checkbox]')[1].click();
+ await wait(()=>writes===2&&[...d().querySelectorAll('.checklist-entries input[type=checkbox]')].every(b=>b.checked&&!b.disabled),'并发勾选未完成');
+ const actual=await request('/state');check(actual.lists[0].entries.every(e=>e.checked),'快速连续勾选两项均持久保存且无回弹');w().fetch=original;
+
+ await nav('/settings');let blob;
+ w().URL.createObjectURL=value=>{blob=value;return 'blob:quality-test';};const create=d().createElement.bind(d());
+ d().createElement=(tag,...args)=>{const element=create(tag,...args);if(tag==='a')element.click=()=>{};return element;};
+ button('导出 CSV').click();await wait(()=>blob,'CSV未生成');const csv=await blob.text();
+ check(csv.includes("\"'=1+1\"")&&csv.includes("\"'+厨房\""),'CSV将公式开头名称和位置导出为安全文本');
+ blob=undefined;button('下载完整备份').click();await wait(()=>blob,'备份未生成');const backup=JSON.parse(await blob.text());
+ check(backup.data.items.some(item=>item.name==='=1+1'&&item.location==='+厨房'),'JSON完整备份保留原始名称和位置，不改变库存资料');
+ result.dataset.status='passed';result.textContent=checks.join('\n')+'\n'+checks.length+' 项界面异常场景检查通过';
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\nFAIL '+(error.stack||error);}
+</script></html>
