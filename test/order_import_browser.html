@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>订单导入界面回归</title>
+<style>body{margin:0;font:14px system-ui;background:#f5f7f5}pre{white-space:pre-wrap;padding:12px;margin:0}iframe{border:0;width:100%;height:1200px}</style>
+<pre id="result" data-status="running">正在使用合成订单测试本机导入界面…</pre><iframe src="/settings" title="订单导入应用"></iframe>
+<script type="module">
+const frame = document.querySelector('iframe'), result = document.querySelector('#result'), checks = []
+const d = () => frame.contentDocument, w = () => frame.contentWindow
+const section = () => d()?.querySelector('.order-import')
+const wait = async (fn, label) => {
+  for (let n = 0; n < 360; n++) { if (fn()) return; await new Promise(resolve => setTimeout(resolve, 50)) }
+  throw new Error('超时：' + label + '；' + section()?.innerText.slice(0, 2000))
+}
+const check = (condition, message) => { if (!condition) throw new Error(message); checks.push('PASS ' + message) }
+const button = text => [...section().querySelectorAll('button')].find(element => element.textContent.trim() === text)
+const commitButton = () => section().querySelector('.order-import-commit > button')
+const count = label => [...section().querySelectorAll('.order-import-counts > div')].find(element => element.querySelector('span').textContent === label)?.querySelector('strong').textContent
+const tableRows = () => [...section().querySelectorAll('.order-import-table tbody tr')]
+const tick = () => new Promise(resolve => setTimeout(resolve, 50))
+const state = async () => (await w().fetch('/api/v1/state')).json()
+const choose = files => {
+  const input = section().querySelector('[name="order-import-files"]'), transfer = new (w().DataTransfer)()
+  files.forEach(file => transfer.items.add(file)); input.files = transfer.files
+  input.dispatchEvent(new (w().Event)('change', {bubbles:true}))
+}
+const makeFile = (fixture, name = fixture.name) => {
+  const bytes = Uint8Array.from(atob(fixture.content_base64), character => character.charCodeAt(0))
+  return new (w().File)([bytes], name, {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})
+}
+const preview = async () => {
+  await wait(() => button('预览并自动分类') && !button('预览并自动分类').disabled, '文件选择更新完成')
+  button('预览并自动分类').click()
+  await wait(() => section().querySelector('.import-result') && button('预览并自动分类') && !button('预览并自动分类').disabled, '预览完成')
+}
+try {
+  await wait(() => section()?.querySelector('[name="order-import-files"]'), '加载新版导入界面；请先构建 web')
+  const fixtures = await (await fetch('/__order_fixtures')).json()
+  let commits = 0, previews = 0, lastPreview
+  const nativeFetch = w().fetch.bind(w())
+  w().fetch = async (input, options) => {
+    const path = new URL(typeof input === 'string' ? input : input.url, w().location.href).pathname
+    if (path === '/api/v1/imports/commit') commits++
+    if (path === '/api/v1/imports/preview') previews++
+    const response = await nativeFetch(input, options)
+    if (path === '/api/v1/imports/preview') lastPreview = await response.clone().json()
+    return response
+  }
+  check((await state()).items.length === 0, '浏览器测试使用空的临时数据库')
+  check(section().textContent.includes('按购买件数保留') && section().textContent.includes('实际余量'), '导入说明区分购买件数与实际余量')
+
+  choose([makeFile(fixtures[0]), new (w().File)(['broken workbook'], '坏文件.xlsx')])
+  await preview()
+  check(lastPreview.errors.length > 0 && !lastPreview.can_commit && commitButton().disabled, '一个损坏文件会阻断整批导入')
+  commitButton().click(); await tick()
+  check(commits === 0 && (await state()).items.length === 0, '错误批次不会提交或写入有效文件的部分记录')
+
+  choose([makeFile(fixtures[0]), new (w().File)(['unsupported'], '不支持.xls')]); await tick()
+  check(section().querySelector('.order-import-error')?.textContent.includes('不是 XLSX') && !section().querySelector('.import-result') && button('预览并自动分类').disabled, '混入不支持的文件时清空整批选择和旧预览')
+
+  let releaseRead
+  const originalRead = w().File.prototype.arrayBuffer
+  w().File.prototype.arrayBuffer = function() {
+    if (this.name === fixtures[0].name) return new Promise(resolve => { releaseRead = () => originalRead.call(this).then(resolve) })
+    return originalRead.call(this)
+  }
+  choose([makeFile(fixtures[0]), makeFile(fixtures[0], '重复订单A.xlsx'), makeFile(fixtures[1])]); await tick()
+  check(section().querySelector('[aria-label="待导入文件"]').children.length === 3, '可以同时选择多个 Excel 文件')
+  const previewRequests = previews
+  button('预览并自动分类').click()
+  await wait(() => releaseRead && section().querySelector('[name="order-import-files"]').disabled, '读取文件时锁定输入')
+  check(button('CSV / JSON 表格').disabled && button('清空选择').disabled, '文件读取时禁止切换方式和清空，避免竞态')
+  choose([makeFile(fixtures[1])]); button('CSV / JSON 表格').click(); await tick()
+  check(section().querySelector('[name="order-import-files"]') && section().querySelector('[aria-label="待导入文件"]').children.length === 3 && previews === previewRequests, '读取中重选或切换不会改变当前批次')
+  w().File.prototype.arrayBuffer = originalRead
+  await releaseRead()
+  await wait(() => section().querySelector('.import-result') && button('预览并自动分类') && !button('预览并自动分类').disabled, '合成多文件预览')
+  check(lastPreview.records.length === 100 && lastPreview.summary.duplicates === 35, '预览保留全部 100 行并识别本批 35 条重复订单商品')
+  check(count('本次待导入') === '65' && commitButton().textContent === '全量导入 65 条物品', '待导入计数排除本批重复行')
+  check(tableRows().length === 30, '每页展示 30 条商品记录')
+  check(section().textContent.includes('保质期待补充') && section().textContent.includes('仅记录购买时间'), '日用品保质期待补充，衣物只记购买时间')
+  check(!section().textContent.includes('UI-ORDER-') && !section().textContent.includes('PRIVATE-SKU-NOT-FOR-DISPLAY'), '预览不显示原始订单号或 SKU')
+  const seen = new Set()
+  let sawDuplicate = false, pages = 0
+  for (;;) {
+    tableRows().forEach(row => { seen.add(row.querySelector('strong').textContent); if (row.textContent.includes('本批重复，跳过')) sawDuplicate = true })
+    pages++
+    if (button('下一页').disabled) break
+    const before = section().querySelector('[aria-label="物品预览分页"]').textContent
+    button('下一页').click()
+    await wait(() => section().querySelector('[aria-label="物品预览分页"]').textContent !== before, '翻到下一页')
+  }
+  check(pages === 4 && seen.size === 65 && tableRows().length === 10 && tableRows().at(-1).textContent.includes('合成测试065'), '可以翻到最后一页检查所有 65 种商品，末页记录完整')
+  check(sawDuplicate, '本批重复行显示明确的跳过状态')
+  frame.style.width = '375px'; await tick()
+  check(d().documentElement.scrollWidth <= 375, '375px 窄屏仅表格内部滚动，页面无横向溢出')
+  frame.style.width = '100%'; await tick()
+
+  commitButton().click(); commitButton().click()
+  await wait(() => section().querySelector('.success-message')?.textContent.includes('已导入 65 条物品'), '全量导入完成')
+  check(commits === 1, '双击全量导入仅发送一次提交请求')
+  check(section().querySelector('.success-message').textContent.includes('35 条重复订单商品'), '成功反馈使用实际导入和跳过数量')
+  const saved = (await state()).items
+  check(saved.length === 65 && saved.reduce((sum, item) => sum + item.quantity, 0) === 66, '全量写入 65 条和 66 件，未把四瓶装拆成额外数量')
+  check(saved.every(item => item.state === '待核对') && saved.some(item => item.category === '未分类'), '历史订单标记待核对，未知名称仍完整导入')
+  check(saved.every(item => item.purchased_date === '2026-01-03' && item.due_date === null), '购买日期全部保留，没有猜测到期日')
+
+  choose(fixtures.map(fixture => makeFile(fixture))); await preview()
+  check(count('本次待导入') === '0' && lastPreview.summary.already_imported === 65 && commitButton().disabled, '再次选择已导入订单显示零待导入并禁用提交')
+  commitButton().click(); await tick()
+  check(commits === 1 && (await state()).items.length === 65, '重复预览不能再次写入库存')
+
+  button('CSV / JSON 表格').click(); await tick()
+  const textarea = section().querySelector('[name="import-content"]')
+  textarea.value = '名称,数量\nCSV合成未知物品,3'; textarea.dispatchEvent(new (w().Event)('input', {bubbles:true}))
+  await preview()
+  check(lastPreview.records.length === 1 && lastPreview.records[0].quantity === 3 && count('本次待导入') === '1', '原有 CSV 文本导入仍可预览名称和数量')
+  check((await state()).items.length === 65, '选择文件和预览均不自动导入')
+  result.dataset.status = 'passed'
+  result.textContent = checks.join('\n') + '\n全部订单导入界面检查通过'
+} catch (error) {
+  result.dataset.status = 'failed'
+  result.textContent = checks.join('\n') + '\nFAIL ' + error.stack
+}
+</script></html>
