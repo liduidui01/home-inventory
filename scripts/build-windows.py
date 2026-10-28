@@ -16,7 +16,9 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.0.0'
+VERSION = '1.1.0'
+CEFSHARP_VERSION = '151.3.240'
+CEF_VERSION = '151.3.24'
 NAME = '家中物品'
 RUNTIME_FILES = (
     'php.exe', 'php8.dll', 'libsqlite3.dll',
@@ -24,7 +26,11 @@ RUNTIME_FILES = (
     'license.txt', 'readme-redist-bins.txt',
 )
 VC_FILES = ('vcruntime140.dll', 'vcruntime140_1.dll')
-
+DESKTOP_VC_FILES = (
+    'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
+    'msvcp140_atomic_wait.dll', 'msvcp140_codecvt_ids.dll',
+    'vcruntime140.dll', 'vcruntime140_1.dll', 'vcruntime140_threads.dll', 'concrt140.dll',
+)
 
 
 def sha256(path):
@@ -50,8 +56,13 @@ def compile_launcher(output):
     if not compiler.is_file():
         raise RuntimeError('需要 Windows 自带的 Framework64 C# 编译器；请在 Windows 或 WSL 中构建')
     arguments = [
-        '/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001',
+        '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
+        '/win32manifest:' + windows_path(ROOT/'desktop/windows/app.manifest'),
+        '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+        *['/reference:' + windows_path(output.parent/name)
+          for name in ('CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.WinForms.dll')],
         '/out:' + windows_path(output), windows_path(source),
+        windows_path(ROOT/'desktop/windows/DesktopWindow.cs'),
     ]
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)
@@ -78,15 +89,46 @@ def check_x64(path):
         raise RuntimeError('运行时必须为 Windows x64：' + str(path))
 
 
+def copy_desktop_runtime(nuget, stage):
+    common = nuget/'cefsharp.common'/CEFSHARP_VERSION
+    forms = nuget/'cefsharp.winforms'/CEFSHARP_VERSION
+    cef = nuget/'chromiumembeddedframework.runtime.win-x64'/CEF_VERSION
+    for name in ('CefSharp.dll', 'CefSharp.Core.dll'):
+        shutil.copyfile(common/'lib/net462'/name, stage/name)
+    shutil.copyfile(forms/'lib/net462/CefSharp.WinForms.dll', stage/'CefSharp.WinForms.dll')
+    for name in ('CefSharp.Core.Runtime.dll', 'CefSharp.BrowserSubprocess.exe', 'CefSharp.BrowserSubprocess.Core.dll'):
+        shutil.copyfile(common/'CefSharp/x64'/name, stage/name)
+    native = cef/'runtimes/win-x64/native'
+    for source in sorted(native.iterdir()):
+        if source.is_file():
+            shutil.copyfile(source, stage/source.name)
+    locales = stage/'locales'
+    locales.mkdir()
+    for locale in ('zh-CN', 'en-US'):
+        for suffix in ('', '_FEMININE', '_MASCULINE', '_NEUTER'):
+            filename = locale + suffix + '.pak'
+            shutil.copyfile(cef/'CEF/win-x64/locales'/filename, locales/filename)
+    shutil.copyfile(common/'LICENSE', stage/'licenses/CefSharp-LICENSE.txt')
+    shutil.copyfile(cef/'LICENSE.txt', stage/'licenses/CEF-LICENSE.txt')
+    for name in ('CefSharp.Core.Runtime.dll', 'libcef.dll', 'CefSharp.BrowserSubprocess.exe'):
+        check_x64(stage/name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--php-zip', type=Path, required=True)
     parser.add_argument('--vc-zip', type=Path, required=True)
+    parser.add_argument('--nuget-root', type=Path, default=Path.home()/'.nuget/packages',
+                        help='Offline NuGet cache containing pinned CefSharp and CEF packages')
     parser.add_argument('--skip-web-build', action='store_true', help='Use already-built public/app assets')
     options = parser.parse_args()
     for archive in (options.php_zip, options.vc_zip):
         if not archive.is_file():
             parser.error('找不到运行时压缩包：' + str(archive))
+    for package, version in (('cefsharp.common', CEFSHARP_VERSION), ('cefsharp.winforms', CEFSHARP_VERSION),
+                             ('chromiumembeddedframework.runtime.win-x64', CEF_VERSION)):
+        if not (options.nuget_root/package/version).is_dir():
+            parser.error('离线 NuGet 缓存缺少 '+package+'/'+version+'；请通过 --nuget-root 指定')
     if not options.skip_web_build:
         subprocess.run(['npm.cmd' if os.name == 'nt' else 'npm', 'run', 'build'], cwd=ROOT/'web', check=True)
 
@@ -104,6 +146,7 @@ def main():
         runtime.mkdir(parents=True)
         extract_selected(options.php_zip, RUNTIME_FILES, runtime)
         extract_selected(options.vc_zip, VC_FILES, runtime)
+        extract_selected(options.vc_zip, DESKTOP_VC_FILES, stage)
         for executable in ('php.exe', 'php8.dll', 'libsqlite3.dll'):
             check_x64(runtime / executable)
         shutil.copyfile(ROOT/'desktop/windows/php.ini', runtime/'php.ini')
@@ -122,14 +165,18 @@ def main():
             shutil.copyfile(ROOT/'web/node_modules'/dependency/'LICENSE', notices/(dependency+'-LICENSE.txt'))
         (notices/'运行组件说明.txt').write_text(
             '本程序包含 PHP 及 SQLite、libzip 等运行组件。PHP 及其依赖许可详见 runtime/php/license.txt 和 readme-redist-bins.txt。\n'
-            '同时附带 Microsoft Visual C++ 运行时文件 vcruntime140.dll 和 vcruntime140_1.dll。\n'
-            '浏览器前端使用 Vue、Vue Router、Lucide；许可文件位于本目录。\n', encoding='utf-8')
+            '同时附带 Microsoft Visual C++ 运行时文件。\n'
+            '桌面窗口使用 CefSharp 和 Chromium Embedded Framework，自带内嵌浏览器内核。\n'
+            '页面使用 Vue、Vue Router、Lucide；许可文件位于本目录。\n', encoding='utf-8')
+        copy_desktop_runtime(options.nuget_root, stage)
+        shutil.copyfile(ROOT/'desktop/windows/App.config', stage/(NAME+'.exe.config'))
         (stage/'data').mkdir()
         (stage/'.package-build').write_text('home-inventory-windows-portable\n', encoding='ascii')
         compile_launcher(stage/(NAME+'.exe'))
         check_x64(stage/(NAME+'.exe'))
         manifest = {
             'application': 'home-inventory', 'version': VERSION, 'platform': 'windows-x64',
+            'window': 'winforms-cefsharp', 'cefsharp': CEFSHARP_VERSION, 'cef': CEF_VERSION,
             'built_at': dt.datetime.now(dt.timezone.utc).isoformat(),
             'php_archive_sha256': sha256(options.php_zip),
             'vc_archive_sha256': sha256(options.vc_zip),
@@ -144,7 +191,7 @@ def main():
     distribution = ROOT / 'dist'
     distribution.mkdir(exist_ok=True)
     archive = distribution / f'{NAME}-Windows-x64-v{VERSION}.zip'
-    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as package:
+    with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as package:
         for path in sorted(output.rglob('*')):
             package.write(path, str(path.relative_to(output.parent)))
     checksum = archive.with_suffix(archive.suffix+'.sha256')

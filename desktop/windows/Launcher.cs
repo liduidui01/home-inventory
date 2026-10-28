@@ -10,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Windows.Forms;
 
 namespace HomeInventory.Desktop
 {
@@ -22,9 +23,9 @@ namespace HomeInventory.Desktop
         private static readonly Queue<string> RecentOutput = new Queue<string>();
         private static IntPtr jobHandle = IntPtr.Zero;
 
+        [STAThread]
         private static int Main(string[] args)
         {
-            Console.OutputEncoding = new UTF8Encoding(false);
             bool noBrowser = false;
             bool checkOnly = false;
             foreach (string argument in args)
@@ -37,6 +38,15 @@ namespace HomeInventory.Desktop
                     return 2;
                 }
             }
+            if (checkOnly || noBrowser)
+            {
+                try
+                {
+                    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
+                    Console.SetError(new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true });
+                }
+                catch (IOException) { }
+            }
 
             try
             {
@@ -46,6 +56,7 @@ namespace HomeInventory.Desktop
                 string ini = Path.Combine(runtime, "php.ini");
                 RequireFile(php, "随包附带的 PHP 运行程序");
                 RequireFile(ini, "随包附带的 PHP 配置");
+                CheckDesktopFiles(root);
                 if (checkOnly) return CheckRuntime(php, ini, runtime, Path.Combine(root, "app", "runtime-check.php"));
                 if (root.StartsWith("\\\\", StringComparison.Ordinal))
                     throw new InvalidOperationException("请把整个应用文件夹复制到 Windows 本地磁盘后再启动；此便携版不支持从 WSL 或网络共享目录直接运行，以避免数据库文件锁问题。");
@@ -59,6 +70,7 @@ namespace HomeInventory.Desktop
                 string stateFile = Path.Combine(data, ".launcher-state");
 
                 using (Mutex instance = new Mutex(false, MutexName(root)))
+                using (EventWaitHandle activation = new EventWaitHandle(false, EventResetMode.AutoReset, MutexName(root) + "-activate"))
                 {
                     bool ownsMutex;
                     try { ownsMutex = instance.WaitOne(0); }
@@ -69,13 +81,13 @@ namespace HomeInventory.Desktop
                         if (!WaitForExisting(stateFile, php, out existingUrl))
                             throw new InvalidOperationException("这个文件夹中的应用已在运行，但暂时无法连接。请查看已打开的应用控制台，关闭它后重试。");
                         Console.WriteLine("应用已在运行：" + existingUrl);
-                        if (!noBrowser) OpenBrowser(existingUrl);
+                        if (!noBrowser) activation.Set();
                         return 0;
                     }
                     try
                     {
                         Directory.CreateDirectory(data);
-                        return RunServer(php, ini, runtime, router, publicPath, data, stateFile, noBrowser);
+                        return RunServer(php, ini, runtime, router, publicPath, data, stateFile, noBrowser, activation);
                     }
                     finally { instance.ReleaseMutex(); }
                 }
@@ -83,11 +95,8 @@ namespace HomeInventory.Desktop
             catch (Exception error)
             {
                 Console.Error.WriteLine("家中物品启动失败：" + error.Message);
-                if (!checkOnly && !noBrowser && !Console.IsInputRedirected)
-                {
-                    Console.Error.WriteLine("按回车退出。");
-                    Console.ReadLine();
-                }
+                if (!checkOnly && !noBrowser)
+                    MessageBox.Show(error.Message, "家中物品启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
             finally { CloseJob(); }
@@ -122,7 +131,7 @@ namespace HomeInventory.Desktop
         }
 
         private static int RunServer(string php, string ini, string runtime, string router, string publicPath,
-            string data, string stateFile, bool noBrowser)
+            string data, string stateFile, bool noBrowser, WaitHandle activation)
         {
             int port = FindFreePort();
             string url = "http://127.0.0.1:" + port + "/items";
@@ -136,7 +145,7 @@ namespace HomeInventory.Desktop
                 StopRequested.Set();
             };
             EventHandler exit = delegate { CloseJob(); };
-            Console.CancelKeyPress += cancel;
+            if (noBrowser) Console.CancelKeyPress += cancel;
             AppDomain.CurrentDomain.ProcessExit += exit;
             try
             {
@@ -167,11 +176,15 @@ namespace HomeInventory.Desktop
                         }
                         ownState = process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n" + port + "\n";
                         WriteState(stateFile, ownState);
+                        if (!noBrowser)
+                        {
+                            DesktopWindow.Run(url, data, activation);
+                            return 0;
+                        }
                         Console.WriteLine("家中物品已启动");
                         Console.WriteLine("应用地址：" + url);
                         Console.WriteLine("数据保存在：" + data);
-                        Console.WriteLine("请保持此窗口打开；关闭窗口或按 Ctrl+C 会停止本机服务。");
-                        if (!noBrowser) OpenBrowser(url);
+                        Console.WriteLine("后台验证模式；退出启动器会停止本机服务。");
                         while (!StopRequested.WaitOne(500))
                         {
                             if (process.HasExited)
@@ -191,7 +204,7 @@ namespace HomeInventory.Desktop
             }
             finally
             {
-                Console.CancelKeyPress -= cancel;
+                if (noBrowser) Console.CancelKeyPress -= cancel;
                 AppDomain.CurrentDomain.ProcessExit -= exit;
                 if (ownState != null)
                 {
@@ -221,6 +234,16 @@ namespace HomeInventory.Desktop
         private static void RequireFile(string path, string description)
         {
             if (!File.Exists(path)) throw new FileNotFoundException("缺少" + description + "：" + path + "。请完整解压压缩包后再启动。");
+        }
+
+        private static void CheckDesktopFiles(string root)
+        {
+            foreach (string name in new[] {
+                "CefSharp.dll", "CefSharp.Core.dll", "CefSharp.Core.Runtime.dll", "CefSharp.WinForms.dll",
+                "CefSharp.BrowserSubprocess.exe", "CefSharp.BrowserSubprocess.Core.dll", "libcef.dll",
+                "chrome_elf.dll", "icudtl.dat", "resources.pak", "v8_context_snapshot.bin",
+                "locales/zh-CN.pak", "locales/en-US.pak"
+            }) RequireFile(Path.Combine(root, name.Replace('/', Path.DirectorySeparatorChar)), "桌面运行组件");
         }
 
         private static string MutexName(string root)
@@ -304,15 +327,6 @@ namespace HomeInventory.Desktop
                 File.Move(temporary, path);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
-        }
-
-        private static void OpenBrowser(string url)
-        {
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-            catch (Exception error)
-            {
-                Console.Error.WriteLine("无法自动打开浏览器，请手动打开上面的应用地址。" + error.Message);
-            }
         }
 
         private static void CaptureOutput(object sender, DataReceivedEventArgs eventArgs)

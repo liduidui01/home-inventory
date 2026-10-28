@@ -1,0 +1,267 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+using CefSharp;
+using CefSharp.WinForms;
+
+namespace HomeInventory.Desktop
+{
+    /// <summary>A small native window around the existing household application.</summary>
+    public sealed class DesktopWindow : Form
+    {
+        private readonly Uri applicationOrigin;
+        private readonly Label loading;
+        private readonly StatusStrip status;
+        private readonly ToolStripStatusLabel statusText;
+        private readonly System.Windows.Forms.Timer activationTimer;
+        private volatile bool mainLoadFailed;
+
+        public ChromiumWebBrowser Browser { get; private set; }
+
+        public static void InitializeRuntime(string dataDirectory)
+        {
+            string root = AppDomain.CurrentDomain.BaseDirectory;
+            string profile = Path.GetFullPath(Path.Combine(dataDirectory, "cef-userdata"));
+            Directory.CreateDirectory(profile);
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            CefSettings settings = new CefSettings();
+            settings.BrowserSubprocessPath = Path.Combine(root, "CefSharp.BrowserSubprocess.exe");
+            settings.ResourcesDirPath = root;
+            settings.LocalesDirPath = Path.Combine(root, "locales");
+            settings.RootCachePath = profile;
+            settings.CachePath = Path.Combine(profile, "default");
+            settings.PersistSessionCookies = true;
+            settings.Locale = "zh-CN";
+            settings.AcceptLanguageList = "zh-CN,zh,en-US,en";
+            settings.LogSeverity = LogSeverity.Error;
+            settings.LogFile = Path.Combine(dataDirectory, "cef.log");
+            if (!Cef.Initialize(settings, performDependencyCheck: true, browserProcessHandler: null))
+                throw new InvalidOperationException("内置浏览组件未能启动，请确认程序已完整解压到 Windows 本地磁盘。");
+        }
+
+        public static void Run(string url, string dataDirectory, WaitHandle activation = null)
+        {
+            InitializeRuntime(dataDirectory);
+            try
+            {
+                using (DesktopWindow window = new DesktopWindow(url, dataDirectory, activation))
+                    Application.Run(window);
+            }
+            finally { Cef.Shutdown(); }
+        }
+
+        public DesktopWindow(string url, string dataDirectory, WaitHandle activation = null)
+        {
+            applicationOrigin = new Uri(url, UriKind.Absolute);
+            Text = "家中物品";
+            Name = "HomeInventoryDesktop";
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(1200, 800);
+            MinimumSize = new Size(720, 540);
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Font = new Font("Microsoft YaHei UI", 9F);
+            BackColor = Color.FromArgb(246, 245, 241);
+
+            loading = new Label();
+            loading.Text = "正在打开家中物品…";
+            loading.TextAlign = ContentAlignment.MiddleCenter;
+            loading.Dock = DockStyle.Fill;
+            loading.Font = new Font(Font.FontFamily, 12F);
+
+            status = new StatusStrip();
+            status.SizingGrip = false;
+            status.Visible = false;
+            statusText = new ToolStripStatusLabel();
+            statusText.Spring = true;
+            statusText.TextAlign = ContentAlignment.MiddleLeft;
+            status.Items.Add(statusText);
+
+            Browser = new ChromiumWebBrowser(url);
+            Browser.Dock = DockStyle.Fill;
+            Browser.RequestHandler = new LocalNavigation(this);
+            Browser.LifeSpanHandler = new ManagedPopups(this);
+            Browser.DownloadHandler = new NativeDownloads(this);
+            Browser.LoadingStateChanged += LoadingStateChanged;
+            Browser.LoadError += LoadError;
+            Controls.Add(Browser);
+            Controls.Add(loading);
+            Controls.Add(status);
+            loading.BringToFront();
+
+            if (activation != null)
+            {
+                activationTimer = new System.Windows.Forms.Timer();
+                activationTimer.Interval = 200;
+                activationTimer.Tick += delegate
+                {
+                    if (!activation.WaitOne(0)) return;
+                    if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                    Show();
+                    Activate();
+                    BringToFront();
+                    SetForegroundWindow(Handle);
+                };
+                activationTimer.Start();
+            }
+        }
+
+        private void LoadingStateChanged(object sender, LoadingStateChangedEventArgs eventArgs)
+        {
+            if (eventArgs.IsLoading) { mainLoadFailed = false; return; }
+            Ui(delegate
+            {
+                if (mainLoadFailed) return;
+                loading.Visible = false;
+                Browser.Visible = true;
+                Browser.Focus();
+            });
+        }
+
+        private void LoadError(object sender, LoadErrorEventArgs eventArgs)
+        {
+            // Downloads and replaced navigations normally abort their originating navigation.
+            if (eventArgs.ErrorCode == CefErrorCode.Aborted || !eventArgs.Frame.IsMain) return;
+            mainLoadFailed = true;
+            Ui(delegate
+            {
+                loading.Text = "页面暂时无法打开。请关闭应用后重新启动。";
+                loading.Visible = true;
+                loading.BringToFront();
+            });
+        }
+
+        private bool IsApplicationUrl(string address)
+        {
+            Uri uri;
+            return Uri.TryCreate(address, UriKind.Absolute, out uri)
+                && uri.Scheme == applicationOrigin.Scheme
+                && String.Equals(uri.Host, applicationOrigin.Host, StringComparison.OrdinalIgnoreCase)
+                && uri.Port == applicationOrigin.Port;
+        }
+
+        private bool IsApplicationDownload(string address)
+        {
+            if (IsApplicationUrl(address)) return true;
+            return address != null && address.StartsWith("blob:", StringComparison.OrdinalIgnoreCase)
+                && IsApplicationUrl(address.Substring(5));
+        }
+
+        private void UserLink(string address, bool userGesture)
+        {
+            if (!userGesture) return;
+            Uri uri;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri)) return;
+            if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return;
+            Ui(delegate
+            {
+                try { Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true }); }
+                catch (Exception) { ShowStatus("无法打开链接，请稍后重试。"); }
+            });
+        }
+
+        private void ShowStatus(string text)
+        {
+            Ui(delegate { statusText.Text = text; status.Visible = true; });
+        }
+
+        private void Ui(Action action)
+        {
+            if (IsDisposed || Disposing || !IsHandleCreated) return;
+            try
+            {
+                if (InvokeRequired) BeginInvoke(action);
+                else action();
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (activationTimer != null) activationTimer.Dispose();
+                if (Browser != null)
+                {
+                    Browser.LoadingStateChanged -= LoadingStateChanged;
+                    Browser.LoadError -= LoadError;
+                    Browser.Dispose();
+                }
+            }
+            base.Dispose(disposing);
+        }
+
+        private sealed class LocalNavigation : CefSharp.Handler.RequestHandler
+        {
+            private readonly DesktopWindow owner;
+            public LocalNavigation(DesktopWindow owner) { this.owner = owner; }
+
+            protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser,
+                IFrame frame, IRequest request, bool userGesture, bool isRedirect)
+            {
+                if (request.Url == "about:blank" || owner.IsApplicationDownload(request.Url)) return false;
+                owner.UserLink(request.Url, userGesture);
+                return true;
+            }
+        }
+
+        private sealed class ManagedPopups : CefSharp.Handler.LifeSpanHandler
+        {
+            private readonly DesktopWindow owner;
+            public ManagedPopups(DesktopWindow owner) { this.owner = owner; }
+
+            protected override bool OnBeforePopup(IWebBrowser chromiumWebBrowser, IBrowser browser,
+                IFrame frame, string targetUrl, string targetFrameName, WindowOpenDisposition targetDisposition,
+                bool userGesture, IPopupFeatures popupFeatures, IWindowInfo windowInfo,
+                IBrowserSettings browserSettings, ref bool noJavascriptAccess, out IWebBrowser newBrowser)
+            {
+                newBrowser = null;
+                if (owner.IsApplicationUrl(targetUrl)) owner.Ui(delegate { owner.Browser.Load(targetUrl); });
+                else owner.UserLink(targetUrl, userGesture);
+                return true;
+            }
+        }
+
+        private sealed class NativeDownloads : CefSharp.Handler.DownloadHandler
+        {
+            private readonly DesktopWindow owner;
+            public NativeDownloads(DesktopWindow owner) { this.owner = owner; }
+
+            protected override bool CanDownload(IWebBrowser chromiumWebBrowser, IBrowser browser,
+                string url, string requestMethod)
+            {
+                return owner.IsApplicationDownload(url);
+            }
+
+            protected override bool OnBeforeDownload(IWebBrowser chromiumWebBrowser, IBrowser browser,
+                DownloadItem downloadItem, IBeforeDownloadCallback callback)
+            {
+                string name = Path.GetFileName(downloadItem.SuggestedFileName);
+                if (String.IsNullOrWhiteSpace(name)) name = "家庭数据备份.json";
+                string directory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                string suggestedPath = Path.Combine(directory, name);
+                owner.ShowStatus("请选择文件保存位置。");
+                using (callback)
+                {
+                    if (!callback.IsDisposed) callback.Continue(suggestedPath, showDialog: true);
+                }
+                return true;
+            }
+
+            protected override void OnDownloadUpdated(IWebBrowser chromiumWebBrowser, IBrowser browser,
+                DownloadItem downloadItem, IDownloadItemCallback callback)
+            {
+                if (downloadItem.IsComplete) owner.ShowStatus("已保存：" + Path.GetFileName(downloadItem.FullPath));
+                else if (downloadItem.IsCancelled) owner.ShowStatus("已取消保存。");
+                else if (downloadItem.IsInterrupted) owner.ShowStatus("文件未能保存，请重新导出。");
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr window);
+    }
+}

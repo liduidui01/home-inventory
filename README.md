@@ -71,20 +71,31 @@ npm --prefix web run build
 
 测试使用临时空库，不连接工作数据。浏览器测试使用 WSL 中已安装的 Windows Chrome 和独立临时配置，结果在 `/tmp/household-browser.html` 与 `/tmp/household-browser.png`。
 
-## Windows 浏览器启动包
+## Windows 免安装包
 
-提供 Windows x64 免安装包：`dist/家中物品-Windows-x64-v1.0.0.zip`。完整解压到 Windows 本地可写目录，双击 `家中物品.exe` 会打开默认浏览器。使用时保留启动窗口，关闭窗口或按 Ctrl+C 停止本机服务。程序自动选择本机空闲端口，重复启动会打开已有实例。
+当前提供 Windows x64 独立窗口版，输出为 `dist/家中物品-Windows-x64-v1.1.0.zip`。完整解压到 Windows 本地磁盘的可写目录后，双击 `家中物品.exe`，直接显示应用窗口。关闭窗口会释放内嵌浏览器并停止本机服务；重复启动会切换到已有窗口。启动不会打开默认浏览器或显示命令行窗口。
 
-包内自带 PHP、SQLite 和 Excel 读取组件，使用 Windows 系统浏览器。数据保存在解压目录的 `data` 中；发布包为空库，不含家庭数据或订单。现有家庭数据作为单独 JSON 备份，在设置中恢复即可迁移。
+包内包含 CefSharp/Chromium Embedded Framework 内嵌浏览器、PHP、SQLite 和 Excel 读取组件，不调用旧 Grocy 或 nginx，也无需安装 Node、PHP。运行系统为 Windows 10/11 64 位及 .NET Framework 4.8。自带浏览器内核，因此包大小高于此前的外部浏览器启动版。
 
-使用离线运行时重新构建：
+此便携版不从 WSL 路径或网络共享目录启动；Windows 访问 WSL 共享目录的 SQLite 文件时，实测出现文件锁错误。启动器会直接提示复制到 Windows 本地磁盘。该限制不影响在 Linux/WSL 中使用本机 PHP 运行源码。
+
+数据保存在解压目录的 `data` 子目录中，包默认不含试用数据或个人订单。现有家庭数据作为 ZIP 之外的独立 JSON 备份保存；在桌面版的设置中恢复即可迁移，也可以继续从预览导出备份。更新前先备份，保留自己的 `data` 文件夹。内嵌浏览器缓存位于 `data/cef-userdata`，不会进入完整 JSON 备份。导出备份和 CSV 时会显示原生文件保存对话框。
+
+源码运行不限定 Windows；当前亦在 Linux/WSL 验证。macOS 和 Linux 的桌面启动包尚未制作。局域网访问、设备间覆盖同步及“恢复上次覆盖”尚未实现。
+
+使用离线 PHP 与 VC 运行时压缩包重新构建（Windows 或 WSL）：
 
 ```bash
-python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip
+python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages
 python3 test/windows_package.py
+python3 test/windows_desktop.py
 ```
 
-启动器源码在 `desktop/windows/Launcher.cs`，采用 .NET Framework 自带库，负责本机 PHP 服务、浏览器启动和退出清理。源码的 PHP 应用也可在 Linux/WSL 运行；此版本不含内嵌桌面窗口和 MSI 安装器。
+Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本地临时目录复制一份空包，仅使用合成物品和订单数据；结束时清理该临时目录，不修改系统执行策略或权限。
+
+本工作区的 PHP 与 VC 输入文件位于相邻旧仓库的 `grocy-desktop/embedded_dependencies/php.zip` 和 `vcredist.zip`；CefSharp 151.3.240 与 CEF 151.3.24 来自已有 Windows NuGet 缓存。它们只用作构建材料，生成的包完全独立。脚本裁剪运行时和语言包、编译桌面窗口并生成文件清单与 SHA-256，不下载组件或修改系统配置。已有输出目录只要出现数据文件便拒绝覆盖。
+
+启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
 ## 版本记录
 
