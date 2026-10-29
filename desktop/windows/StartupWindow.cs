@@ -16,6 +16,7 @@ namespace HomeInventory.Desktop
         private StartupWindow()
         {
             Text = "家中物品 · 正在启动";
+            Icon = DesktopWindow.LoadApplicationIcon();
             ClientSize = new Size(420, 176);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;

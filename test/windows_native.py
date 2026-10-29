@@ -17,6 +17,7 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 $source=__PACKAGE__
 $replacement=__EXE__
+$icon=__ICON__
 $parent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $work=Join-Path $parent ('HomeInventory-NativeSmoke-'+[Guid]::NewGuid().ToString('N'))
 $root=Join-Path $work '家中物品 测试'
@@ -34,6 +35,14 @@ public static class NativeSmoke {
  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hwnd,int command);
  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hwnd);
+ [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
+ [DllImport("shell32.dll",CharSet=CharSet.Unicode)] private static extern uint ExtractIconEx(string file,int index,IntPtr large,IntPtr small,uint count);
+ public static bool HasExecutableIcon(string executable) {
+  return ExtractIconEx(executable,-1,IntPtr.Zero,IntPtr.Zero,0)>0;
+ }
+ public static bool HasWindowIcon(IntPtr hwnd) {
+  return SendMessage(hwnd,0x007f,new IntPtr(1),IntPtr.Zero)!=IntPtr.Zero;
+ }
 }
 '@
 function Check([bool]$condition,[string]$message) {
@@ -78,6 +87,14 @@ try {
  $null=New-Item -ItemType Directory -Path $work
  Copy-Item -LiteralPath $source -Destination $root -Recurse
  if($replacement){Copy-Item -LiteralPath $replacement -Destination (Join-Path $root '家中物品.exe') -Force}
+ Check ([NativeSmoke]::HasExecutableIcon((Join-Path $root '家中物品.exe'))) 'EXE contains a native Windows shell icon'
+ $assembly=[Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $root '家中物品.exe')))
+ $resource=$assembly.GetManifestResourceStream('HomeInventory.AppIcon')
+ if($null -eq $resource){throw 'Embedded application icon is missing'}
+ $sha=[Security.Cryptography.SHA256]::Create()
+ try {$embeddedHash=[BitConverter]::ToString($sha.ComputeHash($resource)).Replace('-','').ToLowerInvariant()}
+ finally {$resource.Dispose();$sha.Dispose()}
+ Check ($embeddedHash -eq (Get-FileHash -LiteralPath $icon -Algorithm SHA256).Hash.ToLowerInvariant()) 'embedded application ICO matches the shared artwork byte-for-byte'
  # One deliberately slow first health request reproduces the old invisible startup.
  $router=Join-Path $root 'app/router.php'
  $original=[IO.File]::ReadAllText($router,[Text.Encoding]::UTF8)
@@ -85,6 +102,7 @@ try {
  [IO.File]::WriteAllText($router,$delay+$original,(New-Object Text.UTF8Encoding($false)))
  $app=Child $root
  Check (Wait-Title $app '家中物品 · 正在启动' 2000) 'slow database startup shows an immediate native progress window'
+ Check ([NativeSmoke]::HasWindowIcon($app.MainWindowHandle)) 'startup window exposes its application icon to Windows'
  $children=@(Descendants $app.Id)
  $watch=[Diagnostics.Stopwatch]::StartNew()
  $null=$app.CloseMainWindow()
@@ -98,6 +116,7 @@ try {
  $app=Child $root
  Check (Wait-Title $app '家中物品' 25000) 'normal startup reaches the standalone application window'
  $app.Refresh();$hwnd=$app.MainWindowHandle;$bounds=New-Object NativeSmoke+Rect
+ Check ([NativeSmoke]::HasWindowIcon($hwnd)) 'main desktop window exposes its application icon to Windows'
  $null=[NativeSmoke]::GetWindowRect($hwnd,[ref]$bounds)
  $area=[Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea
  Check (($bounds.Right-$bounds.Left) -le $area.Width -and ($bounds.Bottom-$bounds.Top) -le $area.Height) 'initial desktop window fits the screen working area'
@@ -146,6 +165,7 @@ def main():
         return subprocess.check_output(['wslpath', '-w', str(path.resolve())], text=True).strip()
     quote=lambda value:"'"+value.replace("'","''")+"'"
     script=SCRIPT.replace('__PACKAGE__', quote(win(args.package))).replace('__EXE__', quote(win(args.exe)) if args.exe else "''")
+    script=script.replace('__ICON__', quote(win(ROOT/'desktop/windows/app.ico')))
     entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false); [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())) } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
     command=base64.b64encode(entry.encode('utf-16le')).decode()
     result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode('utf-8'),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=180)

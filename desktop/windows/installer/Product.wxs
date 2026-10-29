@@ -8,6 +8,8 @@
              Description="家中物品独立窗口安装包" />
     <MajorUpgrade DowngradeErrorMessage="已安装更新版本的家中物品。" Schedule="afterInstallInitialize" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="HomeInventory.ico" SourceFile="$(var.AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="HomeInventory.ico" />
     <Property Id="APP_REGISTRY_KEY" Value="Software\HomeInventory\Installer" Secure="yes" />
     <Property Id="INSTALLFOLDER" Secure="yes">
       <RegistrySearch Id="PreviousInstallLocation" Root="HKCU" Key="Software\HomeInventory\Installer" Name="InstallLocation" Type="raw" Win64="yes" />
@@ -37,8 +39,8 @@
     </DirectoryRef>
     <DirectoryRef Id="ApplicationProgramsFolder">
       <Component Id="AppShortcuts" Guid="CB5648C2-F841-414C-8C2C-071EB112F432" Win64="yes">
-        <Shortcut Id="StartMenuShortcut" Name="家中物品" Target="[INSTALLFOLDER]家中物品.exe" WorkingDirectory="INSTALLFOLDER" />
-        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="家中物品" Target="[INSTALLFOLDER]家中物品.exe" WorkingDirectory="INSTALLFOLDER" />
+        <Shortcut Id="StartMenuShortcut" Name="家中物品" Target="[INSTALLFOLDER]家中物品.exe" WorkingDirectory="INSTALLFOLDER" Icon="HomeInventory.ico" IconIndex="0" />
+        <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="家中物品" Target="[INSTALLFOLDER]家中物品.exe" WorkingDirectory="INSTALLFOLDER" Icon="HomeInventory.ico" IconIndex="0" />
         <RemoveFolder Id="RemoveMenuFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="[APP_REGISTRY_KEY]" Name="Shortcuts" Type="integer" Value="1" KeyPath="yes" />
       </Component>

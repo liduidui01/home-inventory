@@ -26,6 +26,15 @@ namespace HomeInventory.Desktop
 
         public ChromiumWebBrowser Browser { get; private set; }
 
+        public static Icon LoadApplicationIcon()
+        {
+            using (Stream resource = typeof(DesktopWindow).Assembly.GetManifestResourceStream("HomeInventory.AppIcon"))
+            {
+                if (resource == null) return null;
+                using (Icon icon = new Icon(resource)) return (Icon)icon.Clone();
+            }
+        }
+
         public static void PrepareApplication()
         {
             if (applicationPrepared) return;
@@ -71,6 +80,7 @@ namespace HomeInventory.Desktop
             applicationOrigin = new Uri(url, UriKind.Absolute);
             windowStatePath = Path.Combine(dataDirectory, "window-state.txt");
             Text = "家中物品";
+            Icon = LoadApplicationIcon();
             Name = "HomeInventoryDesktop";
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1200, 800);

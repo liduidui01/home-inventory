@@ -128,11 +128,12 @@ try {
  Copy-Item -LiteralPath $source -Destination $localPayload -Recurse
  Copy-Item -LiteralPath __PRODUCT__ -Destination (Join-Path $work 'Product.wxs')
  Copy-Item -LiteralPath __LICENSE__ -Destination (Join-Path $work 'License.rtf')
+ Copy-Item -LiteralPath __ICON__ -Destination (Join-Path $work 'app.ico')
  $xml=[IO.File]::ReadAllText(__FILES__,[Text.Encoding]::UTF8).Replace($source,$localPayload)
  [IO.File]::WriteAllText((Join-Path $work 'Files.wxs'),$xml,(New-Object Text.UTF8Encoding($false)))
  $extensions=@('-ext',(Join-Path $tools 'WixUIExtension.dll'),'-ext',(Join-Path $tools 'WixNetFxExtension.dll'))
  foreach($name in @('Product','Files')){
-  & (Join-Path $tools 'candle.exe') -nologo -arch x64 "-dAppVersion=__VERSION__" ("-dLicenseRtf="+(Join-Path $work 'License.rtf')) @extensions -out (Join-Path $work ($name+'.wixobj')) (Join-Path $work ($name+'.wxs'))
+  & (Join-Path $tools 'candle.exe') -nologo -arch x64 "-dAppVersion=__VERSION__" ("-dLicenseRtf="+(Join-Path $work 'License.rtf')) ("-dAppIcon="+(Join-Path $work 'app.ico')) @extensions -out (Join-Path $work ($name+'.wixobj')) (Join-Path $work ($name+'.wxs'))
   if($LASTEXITCODE -ne 0){throw 'WiX compilation failed'}
  }
  # ICE91 assumes an optional per-machine installation. This package is strictly
@@ -149,6 +150,7 @@ try {
 """
     for key, path in {'__PAYLOAD__': payload, '__TOOLS__': args.wix_bin.resolve(),
                       '__PRODUCT__': installer/'Product.wxs', '__LICENSE__': rtf,
+                      '__ICON__': ROOT/'desktop/windows/app.ico',
                       '__FILES__': files, '__OUTPUT__': msi}.items():
         script = script.replace(key, BUILDER.ps_quote(BUILDER.windows_path(path)))
     script = script.replace('__VERSION__', BUILDER.VERSION)

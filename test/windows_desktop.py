@@ -94,6 +94,7 @@ $source='__PACKAGE__'
 $probeSource='__PROBE_SOURCE__'
 $windowSource='__WINDOW_SOURCE__'
 $manifest='__MANIFEST__'
+$icon='__ICON__'
 $output='__OUTPUT__'
 $tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $work=Join-Path $tempParent ('HomeInventory-DesktopSmoke-'+[Guid]::NewGuid().ToString('N'))
@@ -194,7 +195,7 @@ try {
  $probeExe=Join-Path $root 'DesktopProbe.exe'
  $compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
  $refs=@('System.dll','System.Core.dll','System.Drawing.dll','System.Windows.Forms.dll','System.Web.Extensions.dll')
- $args=@('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',('/win32manifest:'+$manifest),('/out:'+$probeExe))
+ $args=@('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',('/win32manifest:'+$manifest),('/win32icon:'+$icon),('/resource:'+$icon+',HomeInventory.AppIcon'),('/out:'+$probeExe))
  foreach($reference in $refs){$args+=('/r:'+$reference)}
  foreach($reference in @('CefSharp.dll','CefSharp.Core.dll','CefSharp.WinForms.dll')){$args+=('/r:'+(Join-Path $root $reference))}
  $args+=$probeCs;$args+=$windowCs
@@ -252,6 +253,7 @@ def main():
         '__PROBE_SOURCE__': win(ROOT/'test/DesktopProbe.cs'),
         '__WINDOW_SOURCE__': win(ROOT/'desktop/windows/DesktopWindow.cs'),
         '__MANIFEST__': win(ROOT/'desktop/windows/app.manifest'),
+        '__ICON__': win(ROOT/'desktop/windows/app.ico'),
         '__OUTPUT__': win(output),
         '__JAVASCRIPT__': base64.b64encode(JAVASCRIPT.encode()).decode(),
         '__WORKBOOK__': workbook(),

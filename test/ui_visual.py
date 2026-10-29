@@ -57,9 +57,10 @@ try{
   d.querySelector('.import-result').scrollIntoView({block:'start',behavior:'auto'})
  }
  await new Promise(r=>setTimeout(r,130))
- const overflow=[...d.querySelectorAll('body *')].filter(el=>{const style=w.getComputedStyle(el),r=el.getBoundingClientRect();return style.position!=='fixed'&&style.display!=='none'&&r.width>0&&r.right>width+2&&!el.closest('.responsive-table')&&!el.closest('.checklist-nav')&&!el.closest('dialog:not([open])')}).slice(0,8).map(el=>({tag:el.tagName,class:el.className,right:el.getBoundingClientRect().right}))
- const values={route,mode,width:w.innerWidth,documentWidth:d.documentElement.scrollWidth,height:w.innerHeight,navCount:d.querySelectorAll('.main-nav a').length,itemCards:d.querySelectorAll('.item-card').length,reminderRows:d.querySelectorAll('.reminder-row').length,listEntries:d.querySelectorAll('.checklist-entries li').length,itemOptions:d.querySelector('[name=list-item]')?.options.length||0,historyRows:d.querySelectorAll('.history-list li').length,overflow}
- if(values.width!==width||values.documentWidth>width+2)throw Error('Horizontal overflow: '+JSON.stringify(values))
+ const clientWidth=d.documentElement.clientWidth
+ const overflow=[...d.querySelectorAll('body *')].filter(el=>{const style=w.getComputedStyle(el),r=el.getBoundingClientRect();return style.position!=='fixed'&&style.display!=='none'&&r.width>0&&r.right>clientWidth+2&&!el.closest('.responsive-table')&&!el.closest('.checklist-nav')&&!el.closest('dialog:not([open])')}).slice(0,8).map(el=>({tag:el.tagName,class:el.className,right:el.getBoundingClientRect().right}))
+ const values={route,mode,width:w.innerWidth,clientWidth,documentWidth:d.documentElement.scrollWidth,height:w.innerHeight,navCount:d.querySelectorAll('.main-nav a').length,itemCards:d.querySelectorAll('.item-card').length,reminderRows:d.querySelectorAll('.reminder-row').length,listEntries:d.querySelectorAll('.checklist-entries li').length,itemOptions:d.querySelector('[name=list-item]')?.options.length||0,historyRows:d.querySelectorAll('.history-list li').length,overflow}
+ if(values.width!==width||values.documentWidth>clientWidth+2)throw Error('Horizontal overflow: '+JSON.stringify(values))
  if(values.navCount!==4)throw Error('Expected four navigation destinations')
  if(values.itemCards>60||values.listEntries>50||values.reminderRows>90)throw Error('Visible rows exceed page limits')
  if(values.itemOptions>81)throw Error('Item picker created too many options')

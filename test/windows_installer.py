@@ -6,6 +6,7 @@ or shortcuts. Uses the actual installer; no execution policies are modified.
 """
 import argparse
 import base64
+import hashlib
 from pathlib import Path
 import subprocess
 
@@ -17,6 +18,7 @@ $ProgressPreference='SilentlyContinue'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 $source='__MSI__'
 $upgradeSource='__UPGRADE_MSI__'
+$expectedIconHash='__ICON_SHA256__'
 $tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $token=[Guid]::NewGuid().ToString('N')
 $work=Join-Path $tempParent ('HomeInventory-InstallerSmoke-'+$token)
@@ -123,6 +125,9 @@ try {
  while($record=$view.Fetch()){$files+=($record.StringData(1) -split '\|')[-1]};$view.Close()
  Check (($files | Where-Object {$_ -match '\.(db|sqlite|xlsx|csv)$'}).Count -eq 0) 'MSI contains program files only, with no personal databases or orders'
  Check ($files -contains 'installed-mode.txt') 'installer includes the separate-user-data mode marker'
+ $view=$database.OpenView('SELECT `Icon_`, `IconIndex` FROM `Shortcut`');$null=$view.Execute();$shortcutIcons=@()
+ while($record=$view.Fetch()){$shortcutIcons+=($record.StringData(1) -eq 'HomeInventory.ico' -and $record.IntegerData(2) -eq 0)};$view.Close()
+ Check ((Msi-Property $msi 'ARPPRODUCTICON') -eq 'HomeInventory.ico' -and $shortcutIcons.Count -eq 2 -and @($shortcutIcons|Where-Object {-not $_}).Count -eq 0) 'MSI assigns the shared icon to both shortcuts and the installed-program entry'
  foreach($com in @($view,$database,$installer)){
   if($null -ne $com -and [Runtime.InteropServices.Marshal]::IsComObject($com)){$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($com)}
  }
@@ -135,6 +140,15 @@ try {
  Check ((Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $menuLink)) 'desktop and Start-menu shortcuts are installed'
  $shell=New-Object -ComObject WScript.Shell
  Check ($shell.CreateShortcut($desktop).TargetPath -eq (Join-Path $target '家中物品.exe')) 'desktop shortcut points to the installed EXE'
+ $shortcutIconHashes=@($desktop,$menuLink)|ForEach-Object {
+  $location=$shell.CreateShortcut($_).IconLocation
+  $iconPath=($location -replace ',\s*-?\d+$','').Trim('"')
+  (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant()
+ }
+ Check (@($shortcutIconHashes|Where-Object {$_ -ne $expectedIconHash}).Count -eq 0) 'installed desktop and Start-menu shortcuts use the exact shared ICO'
+ $displayIcon=(Get-ItemProperty -LiteralPath ('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$product)).DisplayIcon
+ $displayIconPath=($displayIcon -replace ',\s*-?\d+$','').Trim('"')
+ Check ((Get-FileHash -LiteralPath $displayIconPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expectedIconHash) 'Windows installed-program entry uses the exact shared ICO'
  $manifest=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
  foreach($file in $manifest.files.PSObject.Properties){
   $hash=(Get-FileHash -LiteralPath (Join-Path $target $file.Name) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -168,7 +182,7 @@ try {
  Msi @('/x',$product) (Join-Path $work 'final-uninstall.log')
  $installedProduct=''
  if($upgradeSource){
-  $old=Join-Path $work '家中物品-v1.2.0.msi'
+  $old=Join-Path $work '家中物品-older.msi'
   Copy-Item -LiteralPath $upgradeSource -Destination $old
   $oldVersion=Msi-Property $old 'ProductVersion'
   $newVersion=Msi-Property $msi 'ProductVersion'
@@ -178,13 +192,13 @@ try {
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
   Start-App
-  Check (@((Api '/state').items)[0].quantity -eq 2) 'the actual v1.2.0 installer can read the retained synthetic household data'
+  Check (@((Api '/state').items)[0].quantity -eq 2) ('the actual v'+$oldVersion+' installer can read the retained synthetic household data')
   Stop-App
   $upgradeHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'major-upgrade.log')
   $installedProduct=$product
   $upgraded=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
-  Check ($upgraded.version -eq $newVersion -and (Product-State $oldProduct) -ne 5 -and (Product-State $product) -eq 5) 'major upgrade replaces the v1.2.0 product with the current version'
+  Check ($upgraded.version -eq $newVersion -and (Product-State $oldProduct) -ne 5 -and (Product-State $product) -eq 5) ('major upgrade replaces the v'+$oldVersion+' product with v'+$newVersion)
   Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'major upgrade preserves the existing household database byte-for-byte'
   Start-App
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
@@ -210,8 +224,8 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.3.0.msi')
-    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real major upgrade from this older MSI (normally v1.2.0)')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.3.1.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.3.0)')
     args=parser.parse_args()
     if not args.msi.is_file():
         parser.error('先生成 MSI 安装包')
@@ -221,6 +235,7 @@ def main():
         if not args.upgrade_from.is_file():parser.error('找不到旧版 MSI')
         old=subprocess.check_output(['wslpath','-w',str(args.upgrade_from.resolve())],text=True).strip()
     script=SCRIPT.replace('__MSI__',windows.replace("'","''")).replace('__UPGRADE_MSI__',old.replace("'","''"))
+    script=script.replace('__ICON_SHA256__',hashlib.sha256((ROOT/'desktop/windows/app.ico').read_bytes()).hexdigest())
     entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false); [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())) } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
     command=base64.b64encode(entry.encode('utf-16le')).decode()
     result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=480)

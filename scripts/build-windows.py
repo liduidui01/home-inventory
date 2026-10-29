@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.3.0'
+VERSION = '1.3.1'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -58,6 +58,8 @@ def compile_launcher(output):
     arguments = [
         '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
         '/win32manifest:' + windows_path(ROOT/'desktop/windows/app.manifest'),
+        '/win32icon:' + windows_path(ROOT/'desktop/windows/app.ico'),
+        '/resource:' + windows_path(ROOT/'desktop/windows/app.ico') + ',HomeInventory.AppIcon',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
         *['/reference:' + windows_path(output.parent/name)
           for name in ('CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.WinForms.dll')],

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>家中物品：屋檐下的收纳盒</title>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#28634e"/>
+  <path d="M14 28 32 14 50 28" fill="none" stroke="#f8fbf5" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="17" y="31" width="30" height="21" rx="4" fill="#f8fbf5"/>
+  <path d="M17 37H47" fill="none" stroke="#28634e" stroke-width="2"/>
+  <path d="M28 44H36" fill="none" stroke="#28634e" stroke-width="3" stroke-linecap="round"/>
+</svg>
