@@ -252,14 +252,21 @@ try {
   if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
-  # The earlier lifecycle used v1.4. Its local-only support table must not make
-  # this purported legacy-upgrade fixture accidentally start with a new schema.
-  # Use only the old package's PHP and this test's GUID-local data directory.
+  # Only this GUID-local fixture is reset. Create schema 2 using the actual old
+  # package's Store/PHP, so v1.5's preceding lifecycle cannot seed schema 3.
+  if([IO.Path]::GetFullPath([IO.Path]::GetDirectoryName($data)) -ne [IO.Path]::GetFullPath($work) -or [IO.Path]::GetFileName($data) -ne '家庭测试数据'){
+   throw 'Legacy fixture data is outside the owned installer test directory'
+  }
+  foreach($ownedDatabase in @('household.db','household.db-wal','household.db-shm','household.db-journal')){
+   $ownedPath=Join-Path $data $ownedDatabase
+   if(Test-Path -LiteralPath $ownedPath){Remove-Item -LiteralPath $ownedPath -Force}
+  }
   $legacyScript=Join-Path $work 'prepare-legacy-schema.php'
-  [IO.File]::WriteAllText($legacyScript,'<?php $db=new PDO("sqlite:".getenv("HOME_INVENTORY_DATA")."/household.db");$db->exec("DROP TABLE IF EXISTS local_state");echo $db->query("SELECT COUNT(*) FROM sqlite_master WHERE name=''local_state''")->fetchColumn();',[Text.Encoding]::UTF8)
+  $legacyPhp='<?php require $argv[1]; $store=new Household\Store(getenv("HOME_INVENTORY_DATA"));$store->saveItem(["name"=>"安装测试旅行杯","quantity"=>2,"unit"=>"个","note"=>"schema2升级保留","tags"=>["合成测试"]]);echo $store->db->query("PRAGMA user_version")->fetchColumn();'
+  [IO.File]::WriteAllText($legacyScript,$legacyPhp,[Text.UTF8Encoding]::new($false))
   $legacyInfo=New-Object Diagnostics.ProcessStartInfo
   $legacyInfo.FileName=Join-Path $target 'runtime/php/php.exe'
-  $legacyInfo.Arguments='-c "'+(Join-Path $target 'runtime/php/php.ini')+'" "'+$legacyScript+'"'
+  $legacyInfo.Arguments='-c "'+(Join-Path $target 'runtime/php/php.ini')+'" "'+$legacyScript+'" "'+(Join-Path $target 'app/server/Store.php')+'"'
   $legacyInfo.WorkingDirectory=Join-Path $target 'runtime/php'
   $legacyInfo.UseShellExecute=$false;$legacyInfo.CreateNoWindow=$true
   $legacyInfo.RedirectStandardOutput=$true;$legacyInfo.RedirectStandardError=$true
@@ -269,7 +276,7 @@ try {
    if(-not $legacyProcess.WaitForExit(30000)){throw 'Legacy schema fixture preparation timed out'}
    $legacyOutput=$legacyProcess.StandardOutput.ReadToEnd().Trim([char]0xFEFF).Trim()
    if($legacyProcess.ExitCode -ne 0){throw $legacyProcess.StandardError.ReadToEnd()}
-   Check ($legacyOutput -eq '0') 'legacy upgrade fixture has no v1.4 local authorization or recovery table'
+   Check ($legacyOutput -eq '2') 'legacy upgrade fixture is schema 2 created by the actual older package runtime'
   }finally{$legacyProcess.Dispose()}
   Start-App
   Check (@((Api '/state').items)[0].quantity -eq 2) ('the actual v'+$oldVersion+' installer can read the retained synthetic household data')
@@ -283,7 +290,16 @@ try {
   Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'major upgrade preserves the existing household database byte-for-byte'
   Start-App
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
-  Check (((Api '/backup').data|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'first upgraded launch preserves every household table while initializing local-only support state'
+  $upgradedSnapshot=Api '/backup'
+  $legacyEquivalent=[ordered]@{}
+  foreach($table in $upgradedSnapshot.data.PSObject.Properties){
+   if($table.Name -in @('item_photos','import_batches')){continue}
+   if($table.Name -in @('items','reminders')){
+    $legacyEquivalent[$table.Name]=@($table.Value|ForEach-Object {$_|Select-Object -Property * -ExcludeProperty reminder_time})
+   }else{$legacyEquivalent[$table.Name]=$table.Value}
+  }
+  Check (($legacyEquivalent|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'schema 3 migration preserves all original columns across every legacy household table'
+  Check ($upgradedSnapshot.version -eq 3 -and @($upgradedSnapshot.data.item_photos).Count -eq 0 -and @($upgradedSnapshot.data.import_batches).Count -eq 0 -and @($upgradedSnapshot.data.items|Where-Object {$_.reminder_time -ne '09:00'}).Count -eq 0) 'upgraded snapshot adds empty picture/import tables and default reminder clocks without fabricating data'
   Stop-App
   $upgradedHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi @('/x',$product) (Join-Path $work 'upgrade-uninstall.log')
@@ -324,8 +340,8 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.4.0.msi')
-    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.3.0)')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.5.0.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.4.0)')
     parser.add_argument('--isolated',action='store_true',help='Exercise identical payloads using isolated product/component/registry/shortcut identities')
     parser.add_argument('--prepare-isolated-only',action='store_true',help='Prepare and audit isolated copies for review; never invoke msiexec')
     args=parser.parse_args()

@@ -2,6 +2,7 @@ package app.homeinventory;
 
 import com.getcapacitor.BridgeActivity;
 import android.os.Bundle;
+import android.content.Intent;
 import android.graphics.Color;
 import android.view.WindowManager;
 import android.view.View;
@@ -11,9 +12,18 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 public class MainActivity extends BridgeActivity {
+    private void rememberNotificationRoute(Intent intent) {
+        if (intent != null && intent.getBooleanExtra("household_reminder_route", false)) {
+            getSharedPreferences("household-local-notifications", MODE_PRIVATE).edit().putString("pending_route", "/reminders").apply();
+            intent.removeExtra("household_reminder_route");
+            if (getBridge() != null && getBridge().getWebView() != null) getBridge().getWebView().evaluateJavascript("window.dispatchEvent(new Event('household-notification'))", null);
+        }
+    }
+    @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); rememberNotificationRoute(intent); }
     @Override public void onCreate(Bundle state) {
         registerPlugin(HouseholdPlugin.class);
         super.onCreate(state);
+        rememberNotificationRoute(getIntent());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         getWindow().setStatusBarColor(Color.rgb(246,245,241));
         getWindow().setNavigationBarColor(Color.rgb(246,245,241));

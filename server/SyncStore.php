@@ -82,6 +82,7 @@ trait SyncStore
         $point=json_decode($raw,true,512,JSON_THROW_ON_ERROR);unset($point['snapshot']);return $point;
     }
     public function validateSnapshot(array $snapshot):array{
+        if(strlen(json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR))>40*1024*1024)throw new InvalidArgumentException('整份同步数据含图片超过40 MiB，请减少图片后重试');
         $directory=sys_get_temp_dir().'/household-sync-check-'.bin2hex(random_bytes(12));
         try{
             $temporary=new self($directory);$temporary->restore($snapshot);

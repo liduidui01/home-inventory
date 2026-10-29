@@ -32,7 +32,7 @@ elseif($argv[1]==='removeLatest')$store->removeMember((int)$store->one('SELECT M
  [IO.File]::WriteAllText((Join-Path $work 'fixture.php'),$fixture,(New-Object Text.UTF8Encoding($false)))
  $compiler=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
  $exe=Join-Path $work 'SyncProbe.exe'
- & $compiler /nologo /target:exe /platform:x64 /codepage:65001 ('/out:'+$exe) /reference:System.Web.Extensions.dll ('/reference:'+(Join-Path $work '家中物品.exe')) $common $probe
+ & $compiler /nologo /target:exe /platform:x64 /codepage:65001 ('/out:'+$exe) /reference:System.Web.Extensions.dll /reference:System.Drawing.dll ('/reference:'+(Join-Path $work '家中物品.exe')) $common $probe
  if($LASTEXITCODE -ne 0){throw 'TLS probe compilation failed'}
  $info=New-Object Diagnostics.ProcessStartInfo;$info.FileName=$exe;$info.Arguments='"'+(Join-Path $work '合成数据')+'"';$info.WorkingDirectory=$work
  $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true

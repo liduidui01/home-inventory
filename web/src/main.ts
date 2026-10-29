@@ -1,7 +1,7 @@
 import { createApp } from 'vue'
 import { createRouter,createWebHistory,createWebHashHistory } from 'vue-router'
 import App from './App.vue'
-import {isAndroid} from './platform'
+import {isAndroid,getNotificationRoute} from './platform'
 import Items from './views/Items.vue'
 import Reminders from './views/Reminders.vue'
 import Lists from './views/Lists.vue'
@@ -13,5 +13,10 @@ async function boot(){
  const token=isAndroid?null:new URLSearchParams(location.hash.slice(1)).get('owner')
  if(token){history.replaceState(null,'',location.pathname+location.search);const r=await fetch('/api/v1/auth/owner',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});if(!r.ok)throw new Error('管理端初始化失败，请关闭后重新打开应用')}
  createApp(App).use(router).mount('#app')
+ if(isAndroid){
+  const openReminder=async()=>{try{const result=await getNotificationRoute();if(result.route==='/reminders')await router.push('/reminders')}catch{/* Notification routing must not prevent offline use. */}}
+  window.addEventListener('household-notification',()=>{void openReminder()})
+  await router.isReady();await openReminder()
+ }
 }
 boot().catch(e=>{document.querySelector('#app')!.textContent=e.message})

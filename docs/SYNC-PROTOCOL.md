@@ -45,7 +45,8 @@
 
 | `op` | `body` | 成功 `data` |
 | --- | --- | --- |
-| `pull` | `{}` | `{snapshot,source}`，完整 v2 家庭快照及电脑名称 |
+| `capabilities` | `{}` | `{snapshot_versions:[1,2,3],schema:3,app_version:"1.5.0",max_frame:41943040}` |
+| `pull` | `{snapshot_version:3}` | `{snapshot,source}`，完整 v3 家庭快照及电脑名称 |
 | `push` | `{transfer_id,snapshot}` | 原子覆盖结果 `{applied,transfer_id,hash,revision}` |
 | `status` | `{transfer_id}` | `{state:"pending"}`、`{state:"unknown"}` 或 `{state:"applied",result}` |
 | `unbind` | `{}` | 解除当前设备绑定的结果 |
@@ -63,3 +64,9 @@
 这些管理操作不存在局域网 HTTP 接口。读取本机状态不会开启监听；生成受邀二维码必须先手动开启监听。退出主应用会通过 Windows Job Object 结束其同步辅助进程和数据库子进程；辅助进程也检查启动父进程身份。停止监听会取消尚未批准的申请，不影响平时的本地物品管理。
 
 成员撤销、设备解绑及管理端身份是本地授权状态。恢复家庭快照或撤销一次数据覆盖不能恢复这些权限。已经完整下载到另一台设备的离线数据不执行远程删除。
+
+## v1.5.0 数据兼容
+
+传输帧及配对二维码版本仍为1，完整快照升级至household-backup v3，包含提醒时刻、主图与AI导入去重记录。pair成功也附snapshot_versions，既有绑定无需重新建立。新安卓在上传或下载前调用受设备凭据保护的capabilities确认能处理v3；旧电脑不支持此操作时要求双方升级，网络中断与身份撤销保留实际错误。
+
+电脑拒绝没有snapshot_version:3的pull以及v1/v2的push，避免旧客户端丢失新版字段；本地完整备份恢复仍兼容v1/v2。40MiB按实际UTF-8协议正文长度计算，包含图片base64及外层字段；超限在传输或应用前拒绝，取消、损坏、失败、重复请求仍不更换已有恢复点。照片BLOB和业务数据在同一SQLite事务内覆盖或恢复；权限和通知本机状态不随快照复活。

@@ -5,11 +5,12 @@ import QRCode from 'qrcode'
 import {isAndroid,syncCommand} from '../platform'
 import {load,reloadAfterExternalChange,messageOf,pendingWrites,state} from '../store'
 import Modal from './Modal.vue'
+import {useSuccessMessage} from '../lib/feedback'
 interface Peer{id:string;name:string;member_id?:number}
 interface Offer{id:string;kind:'pair'|'upload';name:string;items?:number;member_id?:number}
 interface Status{enabled?:boolean;qr?:string;peers?:Peer[];devices?:Peer[];pending?:Offer[];revision:string;recovery?:{at:string;source:string;items:number}|null}
 const unsupported=!isAndroid&&!(window as unknown as {CefSharp?:unknown}).CefSharp
-const status=ref<Status>({revision:''}),error=ref(''),message=ref(''),busy=ref(false),qrImage=ref(''),nickname=ref('我的手机')
+const status=ref<Status>({revision:''}),error=ref(''),message=useSuccessMessage(),busy=ref(false),qrImage=ref(''),nickname=ref('我的手机')
 const selectedMembers=ref<Record<string,number>>({})
 const confirmation=ref<{action:string;body:Record<string,unknown>;title:string;text:string}>()
 const qrExpired=computed(()=>{try{return JSON.parse(status.value.qr||'{}').expires_at*1000<=Date.now()}catch{return true}})

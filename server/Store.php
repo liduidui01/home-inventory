@@ -5,10 +5,11 @@ use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
 require_once __DIR__.'/SyncStore.php';
+require_once __DIR__.'/V150Store.php';
 
 class Store
 {
-    use SyncStore;
+    use SyncStore, V150Store;
     public PDO $db;
     public int $memberId;
     private array $statements = [];
@@ -20,7 +21,7 @@ class Store
         $this->db=new PDO('sqlite:'.$directory.'/household.db',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
         $this->db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
         $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
-        if($version>2)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
+        if($version>3)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
         if($version===0)$this->transaction(function(){
             $this->db->exec(file_get_contents(__DIR__.'/schema.sql'));
             $this->run("INSERT INTO settings VALUES('family_name','我的家')");
@@ -28,8 +29,13 @@ class Store
             foreach(['食品'=>['expiry','purchase','shelf_life','price','tags','note'],'药品'=>['expiry','purchase','shelf_life','brand','note'],'日用品'=>['expiry','purchase','shelf_life','price','brand','tags','note'],'衣物'=>['purchase','price','season','daily_cost','brand','tags','note'],'工具'=>['purchase','price','brand','tags','note'],'家电'=>['purchase','price','daily_cost','brand','note']] as $name=>$fields)$this->run("INSERT INTO metadata(kind,value,fields_json) VALUES('category',?,?)",[$name,json_encode($fields)]);
             foreach(['在用','备用','闲置','待处理'] as $value)$this->run("INSERT INTO metadata(kind,value) VALUES('state',?)",[$value]);
         });
+        $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
         if($version<2)$this->transaction(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS import_sources (source_key TEXT PRIMARY KEY, item_id INTEGER REFERENCES items(id) ON DELETE SET NULL, source_file TEXT NOT NULL, source_row INTEGER NOT NULL, imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=2");
+        });
+        if($version<3)$this->transaction(function(){
+            foreach(['items','reminders'] as $table){$columns=array_column($this->all("PRAGMA table_info($table)"),'name');if(!in_array('reminder_time',$columns,true))$this->db->exec("ALTER TABLE $table ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '09:00'");}
+            $this->db->exec("CREATE TABLE IF NOT EXISTS item_photos(item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,mime TEXT NOT NULL,data BLOB NOT NULL,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS import_batches(hash TEXT PRIMARY KEY,imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=3");
         });
         // Local authorization and recovery state never enters a family export.
         $this->db->exec('CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -72,7 +78,7 @@ class Store
             if(!$date)return null;
             return $dates[$date]??= (int)$today->diff(new DateTimeImmutable($date))->format('%r%a');
         };
-        $items=$this->all('SELECT i.*,m.name AS updated_by_name FROM items i LEFT JOIN members m ON m.id=i.updated_by ORDER BY i.updated_at DESC,i.id DESC');
+        $items=$this->all('SELECT i.*,m.name AS updated_by_name,p.hash AS photo_hash FROM items i LEFT JOIN members m ON m.id=i.updated_by LEFT JOIN item_photos p ON p.item_id=i.id ORDER BY i.updated_at DESC,i.id DESC');
         foreach($items as &$i){
             $i['tags']=$this->jsonArray($i['tags_json'],'物品标签');$i['custom_values']=$this->jsonArray($i['custom_json'],'物品自定义字段',true);unset($i['tags_json'],$i['custom_json']);
             $i['days_left']=$days($i['due_date']);$i['attention']=$i['days_left']!==null&&$i['days_left']<=(int)$i['reminder_days'];
@@ -86,12 +92,14 @@ class Store
         $lists=$this->all('SELECT * FROM lists ORDER BY id');foreach($lists as &$l)$l['entries']=$entries[$l['id']]??[];unset($l);
         $settings=array_column($this->all('SELECT key,value FROM settings'),'value','key');
         $members=$this->all("SELECT id,name,joined_at,CASE WHEN joined_at IS NOT NULL THEN 'active' WHEN invite_token IS NOT NULL THEN 'pending' ELSE 'removed' END AS status FROM members WHERE joined_at IS NOT NULL OR invite_token IS NOT NULL ORDER BY id");
-        return ['items'=>$items,'metadata'=>$metadata,'reminders'=>$reminders,'lists'=>$lists,'members'=>$members,'current_member_id'=>$this->memberId,'family_name'=>$settings['family_name']??'我的家','reminder_days'=>(int)($settings['reminder_days']??7),'demo'=>getenv('HOME_INVENTORY_PREVIEW')==='1'];
+        return ['items'=>$items,'metadata'=>$metadata,'reminders'=>$reminders,'lists'=>$lists,'members'=>$members,'current_member_id'=>$this->memberId,'family_name'=>$settings['family_name']??'我的家','reminder_days'=>(int)($settings['reminder_days']??7),'units'=>$this->units(),'demo'=>getenv('HOME_INVENTORY_PREVIEW')==='1'];
     }
     public function setting(string $key):?string{return $this->one('SELECT value FROM settings WHERE key=?',[$key])['value']??null;}
     public function saveSettings(array $d):array{
         $name=$this->text($d,'family_name','家庭名称');$days=$this->integer($d['reminder_days']??7,0,'提前提醒天数');
-        $this->transaction(function()use($name,$days){foreach(['family_name'=>$name,'reminder_days'=>(string)$days] as $k=>$v)$this->run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[$k,$v]);});return ['saved'=>true];
+        $values=['family_name'=>$name,'reminder_days'=>(string)$days];
+        if(array_key_exists('units',$d))$values['units']=json_encode($this->normalizeUnits($d['units']),JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $this->transaction(function()use($values){foreach($values as $k=>$v)$this->run('INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[$k,$v]);});return ['saved'=>true];
     }
     public function withItemContext(callable $fn):mixed{
         if($this->itemContext!==null)return $fn();
@@ -125,7 +133,7 @@ class Store
             if($field['type']==='number'&&(!is_numeric($v)||!is_finite((float)$v)))throw new InvalidArgumentException($field['label'].'需要填写数字');
             if($field['type']==='date')$this->date($v);
         }
-        $values=[$name,$this->optionalText($d['location']??'','位置'),$category,$this->optionalText($d['state']??'','状态'),$this->optionalText($d['brand']??'','品牌'),$quantity,$this->optionalText($d['unit']??'','单位')?:'件',$min,$this->integer($d['reminder_days']??$this->defaultReminderDays(),0,'提前天数'),$due,$purchase,$shelf,$price,$this->optionalText($d['season']??'','使用季节'),json_encode($tags,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),json_encode((object)$custom,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$this->optionalText($d['note']??'','备注',null,false),$this->memberId];
+        $values=[$name,$this->optionalText($d['location']??'','位置'),$category,$this->optionalText($d['state']??'','状态'),$this->optionalText($d['brand']??'','品牌'),$quantity,$this->optionalText($d['unit']??'','单位')?:'件',$min,$this->integer($d['reminder_days']??$this->defaultReminderDays(),0,'提前天数'),$due,$purchase,$shelf,$price,$this->optionalText($d['season']??'','使用季节'),json_encode($tags,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),json_encode((object)$custom,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$this->optionalText($d['note']??'','备注',null,false),$this->reminderTime($d['reminder_time']??null),$this->memberId];
         return [$values,$tags];
     }
     private function registerItemMetadata(string $kind,string $value):void{
@@ -136,11 +144,13 @@ class Store
     public function saveItem(array $d,?int $id=null):array{
         $existing=$id?$this->one('SELECT * FROM items WHERE id=?',[$id]):null;if($id&&!$existing)throw new InvalidArgumentException('物品不存在');
         [$values,$tags]=$this->prepareItem($d);
-        return $this->transaction(function()use($id,$values,$tags){
-            if($id)$this->run('UPDATE items SET name=?,location=?,category=?,state=?,brand=?,quantity=?,unit=?,min_quantity=?,reminder_days=?,due_date=?,purchased_date=?,shelf_life_days=?,price=?,season=?,tags_json=?,custom_json=?,note=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[...$values,$id]);
-            else{$this->run('INSERT INTO items(name,location,category,state,brand,quantity,unit,min_quantity,reminder_days,due_date,purchased_date,shelf_life_days,price,season,tags_json,custom_json,note,updated_by) VALUES('.implode(',',array_fill(0,18,'?')).')',$values);$id=(int)$this->db->lastInsertId();}
+        $photo=array_key_exists('photo',$d)?($d['photo']===null?null:$this->decodePhoto($d['photo'])):false;
+        return $this->transaction(function()use($id,$values,$tags,$photo){
+            if($id)$this->run('UPDATE items SET name=?,location=?,category=?,state=?,brand=?,quantity=?,unit=?,min_quantity=?,reminder_days=?,due_date=?,purchased_date=?,shelf_life_days=?,price=?,season=?,tags_json=?,custom_json=?,note=?,reminder_time=?,updated_by=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',[...$values,$id]);
+            else{$this->run('INSERT INTO items(name,location,category,state,brand,quantity,unit,min_quantity,reminder_days,due_date,purchased_date,shelf_life_days,price,season,tags_json,custom_json,note,reminder_time,updated_by) VALUES('.implode(',',array_fill(0,19,'?')).')',$values);$id=(int)$this->db->lastInsertId();}
             foreach(['location'=>$values[1],'category'=>$values[2],'state'=>$values[3],'brand'=>$values[4]] as $kind=>$value)$this->registerItemMetadata($kind,$value);
             foreach($tags as $tag)$this->registerItemMetadata('tag',$tag);
+            if($photo!==false)$this->writePhoto($id,$photo);
             $this->history($id,'save','保存物品资料');return ['id'=>$id];
         });
     }
@@ -164,13 +174,13 @@ class Store
     public function deleteMetadata(int $id):array{$this->run('DELETE FROM metadata WHERE id=?',[$id]);return ['deleted'=>true];}
     public function saveReminder(array $d,?int $id=null):array{
         $name=$this->text($d,'name','事项名称');$date=$this->date($d['due_date']??null);if(!$date)throw new InvalidArgumentException('请选择提醒日期');$days=$this->integer($d['reminder_days']??7,0,'提前天数');$interval=$this->integer($d['period_interval']??1,1,'重复间隔');$unit=$d['period_unit']??'none';if(!in_array($unit,['none','day','week','month','year'],true))throw new InvalidArgumentException('重复周期不正确');
-        $note=$this->optionalText($d['note']??'','备注',null,false);
-        if($id){if(!$this->one('SELECT id FROM reminders WHERE id=?',[$id]))throw new InvalidArgumentException('事项不存在');$this->run('UPDATE reminders SET name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=? WHERE id=?',[$name,$date,$days,$unit,$interval,$note,$id]);}
-        else{$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id) VALUES(?,?,?,?,?,?,?)',[$name,$date,$days,$unit,$interval,$note,bin2hex(random_bytes(12))]);$id=(int)$this->db->lastInsertId();}return ['id'=>$id];
+        $note=$this->optionalText($d['note']??'','备注',null,false);$time=$this->reminderTime($d['reminder_time']??null);
+        if($id){if(!$this->one('SELECT id FROM reminders WHERE id=?',[$id]))throw new InvalidArgumentException('事项不存在');$this->run('UPDATE reminders SET name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=?,reminder_time=? WHERE id=?',[$name,$date,$days,$unit,$interval,$note,$time,$id]);}
+        else{$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)',[$name,$date,$days,$unit,$interval,$note,bin2hex(random_bytes(12)),$time]);$id=(int)$this->db->lastInsertId();}return ['id'=>$id];
     }
     public function completeReminder(int $id,array $d=[]):array{
         return $this->transaction(function()use($id,$d){$r=$this->one('SELECT * FROM reminders WHERE id=? AND done=0',[$id]);if(!$r)throw new InvalidArgumentException('事项不存在或已完成');$next=null;
-            if(isset($d['renew_date'])){$next=$this->date($d['renew_date']);if(!$next||$next<=$r['due_date'])throw new InvalidArgumentException('续期日期应晚于原日期');$this->run('UPDATE reminders SET done=1 WHERE id=?',[$id]);$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id) VALUES(?,?,?,?,?,?,?)',[$r['name'],$next,$r['reminder_days'],$r['period_unit'],$r['period_interval'],$r['note'],$r['series_id']]);}
+            if(isset($d['renew_date'])){$next=$this->date($d['renew_date']);if(!$next||$next<=$r['due_date'])throw new InvalidArgumentException('续期日期应晚于原日期');$this->run('UPDATE reminders SET done=1 WHERE id=?',[$id]);$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)',[$r['name'],$next,$r['reminder_days'],$r['period_unit'],$r['period_interval'],$r['note'],$r['series_id'],$r['reminder_time']]);}
             elseif($r['period_unit']==='none')$this->run('UPDATE reminders SET done=1 WHERE id=?',[$id]);
             else{$next=self::nextDate(max($r['due_date'],date('Y-m-d')),$r['period_unit'],(int)$r['period_interval']);$this->run('UPDATE reminders SET due_date=? WHERE id=?',[$next,$id]);}
             $this->run('INSERT INTO reminder_logs(reminder_id,scheduled_date,next_date,member_id) VALUES(?,?,?,?)',[$id,$r['due_date'],$next,$this->memberId]);return ['next_date'=>$next];
@@ -249,16 +259,8 @@ class Store
     public function sharedBackup():array{
         $backup=$this->backup();foreach($backup['data']['members'] as &$member)$member['invite_token']=null;unset($member);return $backup;
     }
-    public function backup():array{
-        return $this->transaction(function(){$data=[];foreach(['settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources'] as $table)$data[$table]=$this->all("SELECT * FROM $table");return ['format'=>'household-backup','version'=>2,'exported_at'=>date(DATE_ATOM),'data'=>$data];});
-    }
-    public function restore(array $body):array{
-        if(($body['format']??'')!=='household-backup'||!in_array($body['version']??0,[1,2],true)||!is_array($body['data']??null))throw new InvalidArgumentException('不是此应用的完整备份');
-        $tables=['settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources'];if(($body['version']??0)===1)$body['data']['import_sources']=[];foreach($tables as $t)if(!is_array($body['data'][$t]??null))throw new InvalidArgumentException('备份缺少数据表：'.$t);
-        $this->validateBackup($body['data']);
-        if(!array_filter($body['data']['members'],fn($m)=>($m['id']??null)===1))throw new InvalidArgumentException('备份缺少家庭创建者');
-        return $this->transaction(function()use($tables,$body){$this->db->exec('PRAGMA defer_foreign_keys=ON');foreach(array_reverse($tables) as $t)$this->run("DELETE FROM $t");foreach($tables as $t){$columns=array_column($this->all("PRAGMA table_info($t)"),'name');foreach($body['data'][$t] as $row){if(!is_array($row)||array_diff(array_keys($row),$columns))throw new InvalidArgumentException('备份字段不正确');$names=array_keys($row);$this->run("INSERT INTO $t (".implode(',',$names).') VALUES('.implode(',',array_fill(0,count($names),'?')).')',array_values($row));}}$this->enforceRevocations();if($this->all('PRAGMA foreign_key_check'))throw new InvalidArgumentException('备份关联数据不完整');$this->rememberRestoredMemberAccess();return ['restored'=>true];});
-    }
+    public function backup():array{return $this->backupV3();}
+    public function restore(array $body):array{return $this->restoreV3($body);}
     public function previewImport(array $d):array{
         require_once __DIR__.'/OrderImport.php';
         return (new OrderImport($this))->preview($d);
@@ -361,7 +363,7 @@ class Store
             $this->number($row['quantity']??1,0,'备份物品数量');
             $this->optionalNumber($row['min_quantity']??null,'备份库存下限');
             $this->optionalNumber($row['price']??null,'备份购买总价');
-            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');
+            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');$this->reminderTime($row['reminder_time']??null);
             if(isset($row['shelf_life_days'])&&$row['shelf_life_days']!=='')$this->backupInteger($row['shelf_life_days'],0,'备份保质期');
             $this->date($row['due_date']??null);$this->date($row['purchased_date']??null);
             foreach($this->jsonArray($row['tags_json']??'[]','备份物品标签') as $tag)if(!is_string($tag))throw new InvalidArgumentException('备份物品标签应为文字');
@@ -370,7 +372,7 @@ class Store
         foreach($data['reminders'] as $row){
             $this->backupText($row,'name','备份提醒名称');
             if(!$this->date($row['due_date']??null))throw new InvalidArgumentException('备份提醒缺少日期');
-            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');
+            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');$this->reminderTime($row['reminder_time']??null);
             $this->backupInteger($row['period_interval']??1,1,'备份重复间隔');
             if(!in_array($row['period_unit']??'none',['none','day','week','month','year'],true))throw new InvalidArgumentException('备份重复周期不正确');
             if(!in_array($row['done']??0,[0,1,'0','1',false,true],true))throw new InvalidArgumentException('备份提醒完成状态不正确');
@@ -382,6 +384,9 @@ class Store
             $this->number($row['quantity']??1,0.000001,'备份清单数量');
             if(!in_array($row['checked']??0,[0,1,'0','1',false,true],true))throw new InvalidArgumentException('备份勾选状态不正确');
         }
+        if(isset($settings['units']))$this->normalizeUnits($this->jsonArray($settings['units'],'备份单位'));
+        foreach($data['item_photos']??[] as $row){$this->backupInteger($row['item_id']??0,1,'备份图片物品编号');$photo=$this->decodePhoto($row);if(!is_string($row['hash']??null)||!hash_equals($photo['hash'],$row['hash']))throw new InvalidArgumentException('备份图片校验失败');}
+        foreach($data['import_batches']??[] as $row)if(!is_string($row['hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$row['hash']))throw new InvalidArgumentException('备份导入批次标识不正确');
         foreach($data['import_sources'] as $row)if(!is_string($row['source_key']??null)||!preg_match('/^[a-f0-9]{64}$/',$row['source_key']))throw new InvalidArgumentException('备份订单来源标识不正确');
     }
     private function backupText(array $row,string $key,string $label):void{

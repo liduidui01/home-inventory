@@ -164,7 +164,7 @@ try {
 
     Start-App 'first'
     $health = Api '/health'
-    Check ($health.application -eq 'home-inventory' -and $health.schema -eq 2) 'packaged Windows PHP serves the independent household API'
+    Check ($health.application -eq 'home-inventory' -and $health.schema -eq 3) 'packaged Windows PHP serves the independent household API'
     $state = Api '/state'
     Check (@($state.items).Count -eq 0) 'portable package starts with an empty database'
     $pageRequest = [System.Net.HttpWebRequest]::Create($script:base + '/items')

@@ -125,7 +125,7 @@ def run(url):
     c.call(f'/items/{item}',method='DELETE',status=422);c.call(f'/items/{item}/archive',{})
     check(current()['archived_at'] is not None,'archive preserves records and history')
     c.call(f'/items/{item}/restore',{});check(current()['archived_at'] is None,'archive can be restored')
-    backup=c.call('/backup');check(set(backup['data'])=={'settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources'},'complete backup includes every household data table')
+    backup=c.call('/backup');check(set(backup['data'])=={'settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources','item_photos','import_batches'},'complete backup includes every household data table')
     c.call(f'/items/{item}/archive',{});c.call(f'/items/{item}',method='DELETE')
     check(listing()['entries'][0]['item_id'] is None,'permanent deletion preserves the checklist title without a dangling item reference')
     c.call('/backup/restore',backup)

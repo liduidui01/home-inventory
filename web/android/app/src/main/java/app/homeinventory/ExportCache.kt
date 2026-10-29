@@ -13,7 +13,12 @@ internal class ExportCache(context:Context) {
         val token=HouseholdStore.randomId()
         options.remove("content")
         options.put("exportToken",token)
-        val bytes=content.toByteArray(Charsets.UTF_8)
+        val encoding=options.optString("encoding","utf8")
+        require(encoding in setOf("utf8","base64")){"文件编码不受支持"}
+        val bytes=if(encoding=="base64"){
+            require(content.length<=55924056&&content.length%4==0&&Regex("^[A-Za-z0-9+/]*={0,2}$").matches(content)){"导出文件编码不正确或超过40MB"}
+            android.util.Base64.decode(content,android.util.Base64.NO_WRAP)
+        }else content.toByteArray(Charsets.UTF_8)
         require(bytes.size<=40*1024*1024){"导出文件超过40MB"}
         val file=File(directory,"$token.export");val atomic=AtomicFile(file);val out=atomic.startWrite()
         try{out.write(bytes);atomic.finishWrite(out)}catch(e:Exception){atomic.failWrite(out);throw e}

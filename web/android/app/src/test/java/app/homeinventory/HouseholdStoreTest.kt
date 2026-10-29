@@ -111,7 +111,7 @@ class HouseholdStoreTest {
         val future=store.backup().put("version",2.5);call("/backup/restore","POST",future,422);assertEquals(before,backupData())
     }
     @Test fun schemaOneBackupsAndAllHouseholdTablesRemainCompatible(){
-        item();val data=store.backup().getJSONObject("data");assertEquals(setOf("settings","members","metadata","items","item_history","reminders","reminder_logs","lists","list_entries","import_sources"),data.keys().asSequence().toSet())
+        item();val data=store.backup().getJSONObject("data");assertEquals(setOf("settings","members","metadata","items","item_history","reminders","reminder_logs","lists","list_entries","import_sources","item_photos","import_batches"),data.keys().asSequence().toSet())
         val old=store.backup().put("version",1);old.getJSONObject("data").remove("import_sources");store.restore(old);assertEquals(1,rows().length());assertFalse(store.state().getBoolean("can_manage_members"))
     }
     @Test fun overwriteAndUndoAreAtomicDurableAndIdempotent(){

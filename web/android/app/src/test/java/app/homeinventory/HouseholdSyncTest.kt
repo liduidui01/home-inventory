@@ -43,7 +43,7 @@ class HouseholdSyncTest {
     }
     @Before fun create(){context=ApplicationProvider.getApplicationContext();name="tls-test-${HouseholdStore.randomId()}.db";store=HouseholdStore(context,name);vault=MemoryVault();client=HouseholdSync(context,store,vault,true)}
     @After fun close(){if(::client.isInitialized)client.close();if(::store.isInitialized)store.close();listOf(name,"$name-journal","$name-wal","$name-shm").forEach{File(context.filesDir,it).delete()}}
-    private inner class Server(count:Int,val respond:(JSONObject,SSLSocket)->Unit):AutoCloseable {
+    private inner class Server(count:Int,val supportV3:Boolean=true,val respond:(JSONObject,SSLSocket)->Unit):AutoCloseable {
         private val executor=Executors.newSingleThreadExecutor()
         private val key=KeyStore.getInstance("PKCS12").apply{File(System.getProperty("household.test.tls")?:error("Synthetic TLS test key was not generated")).inputStream().use{load(it,"synthetic-only".toCharArray())}}
         private val managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply{init(key,"synthetic-only".toCharArray())}
@@ -52,10 +52,12 @@ class HouseholdSyncTest {
         val fingerprint=MessageDigest.getInstance("SHA-256").digest(key.getCertificate("synthetic-only").encoded).joinToString(""){"%02x".format(it)}
         val requests=ArrayList<JSONObject>()
         private val task=executor.submit{
-            try{repeat(count){(socket.accept() as SSLSocket).use{connection->
+            try{var remaining=count;while(remaining>0){(socket.accept() as SSLSocket).use{connection->
                 connection.soTimeout=15000;connection.startHandshake()
                 val input=DataInputStream(connection.inputStream);val length=input.readInt();require(length in 1..HouseholdSync.MAX_FRAME)
-                val bytes=ByteArray(length);input.readFully(bytes);val request=JSONObject(String(bytes,Charsets.UTF_8));synchronized(requests){requests.add(request)};respond(request,connection)
+                val bytes=ByteArray(length);input.readFully(bytes);val request=JSONObject(String(bytes,Charsets.UTF_8));synchronized(requests){requests.add(request)}
+                if(request.getString("op")=="capabilities"&&supportV3)reply(connection,obj("snapshot_versions" to org.json.JSONArray(listOf(1,2,3)),"schema" to 3,"max_frame" to HouseholdSync.MAX_FRAME))
+                else{remaining--;respond(request,connection)}
             }}}catch(e:Throwable){e.printStackTrace();throw e}
         }
         fun qr(pin:String=fingerprint)=obj("format" to "home-inventory-pair","version" to 1,"host" to "127.0.0.1","port" to socket.localPort,"computer_id" to computer,"name" to "合成电脑","fingerprint" to pin,"nonce" to "c".repeat(64),"expires_at" to (System.currentTimeMillis()/1000+120)).toString()
@@ -74,7 +76,7 @@ class HouseholdSyncTest {
         store.request("/items","POST",obj("name" to "手机原有物品"))
         val source=store.backup();source.getJSONObject("data").getJSONArray("items").getJSONObject(0).put("name","电脑物品")
         source.getJSONObject("data").getJSONArray("members").put(obj("id" to 2,"name" to "合成家人","invite_token" to JSONObject.NULL,"joined_at" to "2026-01-01 00:00:00"))
-        Server(2){request,socket->when(request.getString("op")){"pair"->reply(socket,pairResponse(request));"pull"->{assertEquals(secret,request.getString("secret"));reply(socket,obj("snapshot" to source,"source" to "合成电脑"))};else->error("unexpected RPC")}}.use{server->
+        Server(2){request,socket->when(request.getString("op")){"pair"->reply(socket,pairResponse(request));"pull"->{assertEquals(3,request.getJSONObject("body").getInt("snapshot_version"));assertEquals(secret,request.getString("secret"));reply(socket,obj("snapshot" to source,"source" to "合成电脑"))};else->error("unexpected RPC")}}.use{server->
             pair(server);val preview=client.execute("previewDownload",obj("id" to computer))
             assertEquals("手机原有物品",store.state().getJSONArray("items").getJSONObject(0).getString("name"));assertNull(store.recoveryInfo())
             client.execute("applyDownload",obj("id" to preview.getString("id")))
@@ -105,6 +107,21 @@ class HouseholdSyncTest {
             else->error("unexpected RPC")
         }}.use{server->
             pair(server);assertTrue(client.execute("upload",obj("id" to computer)).getBoolean("applied"));assertEquals("none",client.execute("checkTransfer",obj("id" to computer)).getString("state"));server.finish();assertEquals(1,server.requests.count{it.getString("op")=="push"})
+        }
+    }
+    @Test fun oldComputerIsRejectedBeforeSendingSnapshot(){
+        Server(2,false){request,socket->if(request.getString("op")=="pair")reply(socket,pairResponse(request)) else {val bytes=obj("ok" to false,"error" to "未知操作").toString().toByteArray();DataOutputStream(socket.outputStream).apply{writeInt(bytes.size);write(bytes);flush()}}}.use{server->
+            pair(server);val before=store.revision()
+            try{client.execute("upload",obj("id" to computer));fail("must require upgrade")}catch(expected:Exception){assertTrue(expected.message!!.contains("升级"))}
+            assertEquals(before,store.revision());assertEquals(0,server.requests.count{it.getString("op")=="push"});assertNull(store.recoveryInfo());server.finish()
+        }
+    }
+    @Test fun revokedIdentityDuringCapabilityCheckKeepsItsSpecificError(){
+        val revoked="家庭成员已被移除，设备不能继续同步"
+        Server(2,false){request,socket->if(request.getString("op")=="pair")reply(socket,pairResponse(request)) else{val bytes=obj("ok" to false,"error" to revoked).toString().toByteArray();DataOutputStream(socket.outputStream).apply{writeInt(bytes.size);write(bytes);flush()}}}.use{server->
+            pair(server);val before=store.revision()
+            try{client.execute("upload",obj("id" to computer));fail("must reject revoked identity")}catch(expected:Exception){assertEquals(revoked,expected.message)}
+            assertEquals(before,store.revision());assertEquals(0,server.requests.count{it.getString("op")=="push"});assertEquals("none",client.execute("checkTransfer",obj("id" to computer)).getString("state"));server.finish()
         }
     }
     @Test fun unknownUploadIsNotRepeatedAndRequiresExplicitMarkerClear(){

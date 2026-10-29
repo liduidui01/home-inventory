@@ -2,9 +2,12 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 
 interface HouseholdNative {
  request(options:{path:string;method:string;body?:unknown}):Promise<{status:number;content:string;etag?:string}>
- saveFile(options:{content:string;name:string;type:string}):Promise<{saved:boolean}>
+ saveFile(options:{content:string;name:string;type:string;encoding?:'base64'}):Promise<{saved:boolean}>
  sync(options:{action:string;body?:unknown}):Promise<{content:string}>
+ notifications(options:{action:'status'|'enable'|'disable'|'requestExact'|'requestSettings'}):Promise<NotificationStatus>
+ getLaunchRoute():Promise<{route?:string}>
 }
+export interface NotificationStatus {enabled:boolean;permission:'granted'|'denied'|'prompt';exact:boolean}
 const native=registerPlugin<HouseholdNative>('Household')
 export const isAndroid=Capacitor.getPlatform()==='android'
 export async function platformFetch(input:string,init:RequestInit={}):Promise<Response>{
@@ -17,6 +20,12 @@ export async function platformFetch(input:string,init:RequestInit={}):Promise<Re
  return new Response(result.content,{status:result.status,headers:result.etag?{ETag:result.etag}:{}})
 }
 export const saveNativeFile=(content:string,name:string,type:string)=>native.saveFile({content,name,type})
+export function saveNativeBinary(bytes:Uint8Array,name:string,type:string){
+ let binary='';for(let start=0;start<bytes.length;start+=8192)binary+=String.fromCharCode(...bytes.subarray(start,start+8192))
+ return native.saveFile({content:btoa(binary),name,type,encoding:'base64'})
+}
+export const notificationCommand=(action:'status'|'enable'|'disable'|'requestExact'|'requestSettings')=>native.notifications({action})
+export const getNotificationRoute=()=>native.getLaunchRoute()
 export async function syncCommand<T=Record<string,unknown>>(action:string,body?:unknown):Promise<T>{
  if(isAndroid){const r=await native.sync({action,body});return JSON.parse(r.content) as T}
  const w=window as unknown as {CefSharp?:{BindObjectAsync:(name:string)=>Promise<void>};householdSync?:{invoke:(json:string)=>Promise<string>}}

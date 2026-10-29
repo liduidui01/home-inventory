@@ -1,0 +1,15 @@
+{
+  "format": "household-import",
+  "version": 1,
+  "metadata": [
+    {"kind": "location", "value": "厨房 / 食品柜"},
+    {"kind": "location", "value": "卧室 / 衣柜"},
+    {"kind": "category", "value": "衣物（尺码）", "fields": ["purchase", "price", "season", "note"], "custom_fields": [{"key": "size", "label": "尺码", "type": "text"}]}
+  ],
+  "items": [
+    {"key": "kitchen-milk", "name": "牛奶", "quantity": 2, "unit": "盒", "location": "厨房 / 食品柜", "category": "食品", "min_quantity": 1, "due_date": "2026-12-01", "reminder_days": 7, "reminder_time": "08:30"},
+    {"key": "bedroom-shirt", "name": "棉质衬衫", "quantity": 1, "unit": "件", "location": "卧室 / 衣柜", "category": "衣物（尺码）", "purchased_date": "2026-10-01", "price": 99, "season": "春秋", "tags": ["通勤"], "custom_values": {"size": "M"}}
+  ],
+  "reminders": [{"name": "更换净水器滤芯", "due_date": "2027-01-01", "reminder_days": 3, "reminder_time": "19:00", "period_unit": "month", "period_interval": 3}],
+  "lists": [{"name": "出门准备", "entries": [{"title": "带一盒牛奶", "quantity": 1, "item_key": "kitchen-milk"}, {"title": "检查门窗", "checked": false}]}]
+}

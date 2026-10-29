@@ -1,5 +1,9 @@
 package app.homeinventory
 
+import android.Manifest
+import android.os.Build
+import android.net.Uri
+import android.provider.Settings
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.result.ActivityResult
@@ -9,17 +13,19 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-@CapacitorPlugin(name="Household")
+@CapacitorPlugin(name="Household",permissions=[Permission(alias="notifications",strings=[Manifest.permission.POST_NOTIFICATIONS])])
 class HouseholdPlugin:Plugin() {
     private val databaseExecutor=Executors.newSingleThreadExecutor()
     private val networkExecutor=Executors.newSingleThreadExecutor()
     private lateinit var store:HouseholdStore
     private lateinit var syncClient:HouseholdSync
     private var filePickerOpen=false
-    override fun load(){store=HouseholdStore(context);syncClient=HouseholdSync(context,store);ExportCache(context).cleanExpired()}
+    override fun load(){store=HouseholdStore(context);syncClient=HouseholdSync(context,store);ExportCache(context).cleanExpired();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
     private fun localOrigin():Boolean {
         val url=bridge.webView.url?:return false
         return try{val uri=android.net.Uri.parse(url);uri.scheme=="https"&&uri.host=="localhost"}catch(e:Exception){false}
@@ -29,13 +35,41 @@ class HouseholdPlugin:Plugin() {
     }
     @PluginMethod fun request(call:PluginCall) = authorized(call) {
         val path=call.getString("path")?:"";val method=call.getString("method","GET")?:"GET";val body=call.getObject("body")?:JSObject()
-        databaseExecutor.execute{try{val response=store.request(path,method,JSONObject(body.toString()));call.resolve(JSObject(response.toString()))}catch(e:Exception){call.reject("本地数据操作失败，请重试",e)}}
+        databaseExecutor.execute{try{val response=store.request(path,method,JSONObject(body.toString()));if(method!="GET"&&response.optInt("status")<400)HouseholdNotifications.rebuild(context);call.resolve(JSObject(response.toString()))}catch(e:Exception){call.reject("本地数据操作失败，请重试",e)}}
     }
     @PluginMethod fun sync(call:PluginCall) = authorized(call) {
         val action=call.getString("action")?:"";val body=call.getObject("body")?:JSObject()
         val executor=if(action in setOf("status","undo","applyDownload"))databaseExecutor else networkExecutor
-        executor.execute{try{val result=syncClient.execute(action,JSONObject(body.toString()));call.resolve(JSObject().put("content",result.toString()))}catch(e:Exception){call.reject(e.message?:"设备联动失败，原数据保留",e)}}
+        executor.execute{try{val result=syncClient.execute(action,JSONObject(body.toString()));if(action in setOf("undo","applyDownload"))HouseholdNotifications.rebuild(context);call.resolve(JSObject().put("content",result.toString()))}catch(e:Exception){call.reject(e.message?:"设备联动失败，原数据保留",e)}}
     }
+    @PluginMethod fun notifications(call:PluginCall) = authorized(call) {
+        when(call.getString("action","status")) {
+            "enable"->{
+                if(Build.VERSION.SDK_INT>=33&&androidx.core.content.ContextCompat.checkSelfPermission(context,Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                    context.getSharedPreferences("household-local-notifications",android.content.Context.MODE_PRIVATE).edit().putBoolean("enabled",true).apply()
+                    HouseholdNotifications.requested(context);requestPermissionForAlias("notifications",call,"notificationPermissionResult")
+                }else{HouseholdNotifications.executor.execute{HouseholdNotifications.setEnabled(context,true);call.resolve(JSObject(HouseholdNotifications.status(context).toString()))}}
+            }
+            "disable"->HouseholdNotifications.executor.execute{HouseholdNotifications.setEnabled(context,false);call.resolve(JSObject(HouseholdNotifications.status(context).toString()))}
+            "requestSettings"->{
+                activity.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,context.packageName))
+                call.resolve(JSObject(HouseholdNotifications.status(context).toString()))
+            }
+            "requestExact"->{
+                if(Build.VERSION.SDK_INT>=31&&!context.getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms())activity.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:"+context.packageName)))
+                call.resolve(JSObject(HouseholdNotifications.status(context).toString()))
+            }
+            "status"->call.resolve(JSObject(HouseholdNotifications.status(context).toString()))
+            else->call.reject("不支持的通知设置")
+        }
+    }
+    @PermissionCallback private fun notificationPermissionResult(call:PluginCall){HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context);call.resolve(JSObject(HouseholdNotifications.status(context).toString()))}}
+    @PluginMethod fun getLaunchRoute(call:PluginCall) = authorized(call) {
+        val preferences=context.getSharedPreferences("household-local-notifications",android.content.Context.MODE_PRIVATE)
+        val route=preferences.getString("pending_route",null);preferences.edit().remove("pending_route").apply()
+        call.resolve(JSObject().apply{if(route!=null)put("route",route)})
+    }
+    override fun handleOnResume(){super.handleOnResume();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
     @PluginMethod fun saveFile(call:PluginCall) = authorized(call) {
         if(filePickerOpen){call.reject("请先完成当前文件保存");return@authorized}
         val name=(call.getString("name")?:"家庭完整备份.json").map{if(it=='/'||it=='\\'||it.code<32)'_' else it}.joinToString("").take(150)

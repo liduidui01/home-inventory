@@ -11,3 +11,4 @@
 __pycache__/
 
 /web/android/app/src/main/assets/third-party-notices.txt
+/web/android/.kotlin/

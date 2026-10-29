@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { FileSpreadsheet, Upload } from 'lucide-vue-next'
 import { api, download, load, messageOf } from '../store'
+import {useSuccessMessage} from '../lib/feedback'
 
 interface ImportIssue { row:number; message:string; file?:string; sheet?:string }
 interface ImportSummary {
@@ -16,7 +17,7 @@ interface ImportPreview {
 }
 const source = ref<'orders'|'text'>('orders')
 const files = ref<File[]>([]), format = ref('csv'), content = ref('')
-const preview = ref<ImportPreview>(), error = ref(''), message = ref('')
+const preview = ref<ImportPreview>(), error = ref(''), message = useSuccessMessage()
 const stage = ref<'idle'|'reading'|'preview'|'commit'>('idle')
 const busy = computed(() => stage.value !== 'idle')
 const errorElement = ref<HTMLElement>(), resultElement = ref<HTMLElement>()

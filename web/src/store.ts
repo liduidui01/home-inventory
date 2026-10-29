@@ -4,7 +4,7 @@ import type { State } from './types'
 
 // Snapshots are replaced as a whole; forms keep independent drafts.
 export const state = shallowRef<State>({
-  items: [], metadata: [], reminders: [], lists: [], members: [],
+  items: [], metadata: [], reminders: [], lists: [], members: [], units: [],
   current_member_id: 1, family_name: '我的家', reminder_days: 7, demo: false,
 })
 export const loading = ref(true)
