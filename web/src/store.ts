@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef } from 'vue'
+import {platformFetch,isAndroid,saveNativeFile} from './platform'
 import type { State } from './types'
 
 // Snapshots are replaced as a whole; forms keep independent drafts.
@@ -36,7 +37,7 @@ export async function api<T = Record<string, unknown>>(
   const changesData = method !== 'GET' && method !== 'HEAD' && path !== '/imports/preview'
   if (changesData) pendingWrites.value++
   try {
-    const response = await fetch('/api/v1' + path, {
+    const response = await platformFetch('/api/v1' + path, {
       method, credentials: 'same-origin', cache: 'no-store',
       headers: encoded === undefined ? {} : { 'Content-Type': 'application/json' },
       body: encoded,
@@ -69,7 +70,7 @@ function readState(background: boolean): Promise<void> {
 
   request.promise = Promise.resolve().then(async () => {
     try {
-      const response = await fetch('/api/v1/state', {
+      const response = await platformFetch('/api/v1/state', {
         credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
         headers: etag ? { 'If-None-Match': etag } : {},
       })
@@ -123,10 +124,13 @@ export async function load(): Promise<void> {
   }
 }
 export const refreshState = (): Promise<void> => readState(true)
+// Native sync writes outside api(); an older in-flight read must not win afterward.
+export function reloadAfterExternalChange():Promise<void>{mutationEpoch++;etag=null;return load()}
 export const currentMember = computed(() => state.value.members.find(m => m.id === state.value.current_member_id)?.name || '我')
 export const messageOf = (error: unknown): string => connectionMessage(error)
 
-export function download(content: string, name: string, type = 'application/json') {
+export async function download(content: string, name: string, type = 'application/json') {
+  if(isAndroid){const result=await saveNativeFile(content,name,type);if(!result.saved)throw new Error('已取消保存');return}
   const url = URL.createObjectURL(new Blob([content], { type }))
   const link = document.createElement('a')
   link.href = url

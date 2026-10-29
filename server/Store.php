@@ -4,9 +4,11 @@ namespace Household;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use PDO;
+require_once __DIR__.'/SyncStore.php';
 
 class Store
 {
+    use SyncStore;
     public PDO $db;
     public int $memberId;
     private array $statements = [];
@@ -28,6 +30,12 @@ class Store
         });
         if($version<2)$this->transaction(function(){
             $this->db->exec("CREATE TABLE IF NOT EXISTS import_sources (source_key TEXT PRIMARY KEY, item_id INTEGER REFERENCES items(id) ON DELETE SET NULL, source_file TEXT NOT NULL, source_row INTEGER NOT NULL, imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=2");
+        });
+        // Local authorization and recovery state never enters a family export.
+        $this->db->exec('CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+        if(!$this->localValue('membership-initialized'))$this->transaction(function(){
+            $this->putLocal('membership-initialized','1');
+            foreach($this->all('SELECT id FROM members WHERE id<>1') as $row)$this->rememberMemberAccess((int)$row['id']);
         });
         $this->memberId=$memberId;
         if(!$this->one('SELECT id FROM members WHERE id=?',[$memberId]))$this->memberId=1;
@@ -77,7 +85,8 @@ class Store
         foreach($this->all('SELECT e.*,i.location,i.quantity AS available,i.unit,i.archived_at FROM list_entries e LEFT JOIN items i ON i.id=e.item_id ORDER BY e.id') as $entry)$entries[$entry['list_id']][]=$entry;
         $lists=$this->all('SELECT * FROM lists ORDER BY id');foreach($lists as &$l)$l['entries']=$entries[$l['id']]??[];unset($l);
         $settings=array_column($this->all('SELECT key,value FROM settings'),'value','key');
-        return ['items'=>$items,'metadata'=>$metadata,'reminders'=>$reminders,'lists'=>$lists,'members'=>$this->all('SELECT id,name,joined_at FROM members ORDER BY id'),'current_member_id'=>$this->memberId,'family_name'=>$settings['family_name']??'我的家','reminder_days'=>(int)($settings['reminder_days']??7),'demo'=>getenv('HOME_INVENTORY_PREVIEW')==='1'];
+        $members=$this->all("SELECT id,name,joined_at,CASE WHEN joined_at IS NOT NULL THEN 'active' WHEN invite_token IS NOT NULL THEN 'pending' ELSE 'removed' END AS status FROM members WHERE joined_at IS NOT NULL OR invite_token IS NOT NULL ORDER BY id");
+        return ['items'=>$items,'metadata'=>$metadata,'reminders'=>$reminders,'lists'=>$lists,'members'=>$members,'current_member_id'=>$this->memberId,'family_name'=>$settings['family_name']??'我的家','reminder_days'=>(int)($settings['reminder_days']??7),'demo'=>getenv('HOME_INVENTORY_PREVIEW')==='1'];
     }
     public function setting(string $key):?string{return $this->one('SELECT value FROM settings WHERE key=?',[$key])['value']??null;}
     public function saveSettings(array $d):array{
@@ -190,10 +199,56 @@ class Store
     public function resetList(int $id):array{$this->run('UPDATE list_entries SET checked=0 WHERE list_id=?',[$id]);return ['saved'=>true];}
     public function deleteList(int $id):array{$this->run('DELETE FROM lists WHERE id=?',[$id]);return ['deleted'=>true];}
     public function deleteEntry(int $id):array{$this->run('DELETE FROM list_entries WHERE id=?',[$id]);return ['deleted'=>true];}
-    public function invite(array $d):array{$name=$this->text($d,'name','成员昵称');$token=bin2hex(random_bytes(24));$this->run('INSERT INTO members(name,invite_token) VALUES(?,?)',[$name,$token]);return ['token'=>$token,'name'=>$name];}
-    public function invitation(string $token):array{$m=$this->one('SELECT id,name FROM members WHERE invite_token=?',[$token]);if(!$m)throw new InvalidArgumentException('邀请不存在');return ['name'=>$m['name'],'family_name'=>$this->setting('family_name'),'member_id'=>$m['id']];}
-    public function join(string $token):array{$m=$this->invitation($token);$this->run('UPDATE members SET joined_at=COALESCE(joined_at,CURRENT_TIMESTAMP) WHERE id=?',[$m['member_id']]);return ['member_id'=>$m['member_id']];}
-    public function switchMember(array $d):array{$id=(int)($d['member_id']??0);if(!$this->one('SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL',[$id]))throw new InvalidArgumentException('成员尚未加入');return ['member_id'=>$id];}
+    public function invite(array $d):array{return $this->transaction(function()use($d){$name=$this->text($d,'name','成员昵称');$token=bin2hex(random_bytes(24));$this->run('INSERT INTO members(name,invite_token) VALUES(?,?)',[$name,$token]);$id=(int)$this->db->lastInsertId();$this->rememberMemberAccess($id);return ['token'=>$token,'name'=>$name,'member_id'=>$id];});}
+    public function invitation(string $token):array{$m=$this->one('SELECT id,name FROM members WHERE invite_token=? AND id<>1',[$token]);$hash=hash('sha256',$token);if(!$m||$this->localValue('revoked:'.$m['id'])||$this->localValue('revoked-token:'.$hash)||$this->localValue('consumed-token:'.$hash))throw new InvalidArgumentException('邀请不存在、已使用或已撤销');return ['name'=>$m['name'],'family_name'=>$this->setting('family_name'),'member_id'=>$m['id']];}
+    public function join(string $token):array{return $this->transaction(function()use($token){$this->putLocal('membership-write-lock','1');$m=$this->invitation($token);$this->run('UPDATE members SET joined_at=COALESCE(joined_at,CURRENT_TIMESTAMP),invite_token=NULL WHERE id=?',[$m['member_id']]);$this->putLocal('consumed-token:'.hash('sha256',$token),'1');$this->rememberMemberAccess((int)$m['member_id']);return ['member_id'=>$m['member_id']];});}
+    public function switchMember(array $d):array{$id=(int)($d['member_id']??0);if(!$this->memberActive($id))throw new InvalidArgumentException('成员尚未加入或已移除');return ['member_id'=>$id];}
+    public function memberActive(int $id):bool{return !$this->localValue('revoked:'.$id)&&!!$this->one('SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL',[$id]);}
+    public function localValue(string $key):?string{return $this->one('SELECT value FROM local_state WHERE key=?',[$key])['value']??null;}
+    public function putLocal(string $key,string $value):void{$this->run('INSERT INTO local_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[$key,$value]);}
+    public function removeMember(int $id):array{
+        if($id===1)throw new InvalidArgumentException('不能移除家庭创建者');
+        return $this->transaction(function()use($id){
+            $member=$this->one('SELECT * FROM members WHERE id=?',[$id]);if(!$member)throw new InvalidArgumentException('成员不存在');
+            if($member['invite_token'])$this->putLocal('revoked-token:'.hash('sha256',$member['invite_token']),'1');
+            $this->putLocal('revoked:'.$id,json_encode(['name'=>$member['name'],'at'=>date(DATE_ATOM)],JSON_UNESCAPED_UNICODE));
+            $this->run('UPDATE members SET invite_token=NULL,joined_at=NULL WHERE id=?',[$id]);
+            $this->rememberMemberAccess($id);
+            foreach($this->all("SELECT key,value FROM local_state WHERE key LIKE 'device:%'") as $row){$device=json_decode($row['value'],true);if(($device['member_id']??null)===$id){$device['revoked']=true;$this->putLocal($row['key'],json_encode($device));}}
+            return ['removed'=>true,'member_id'=>$id];
+        });
+    }
+    private function enforceRevocations():void{
+        // Device and invitation authorization belongs to this computer. A
+        // redacted phone snapshot cannot cancel a pending local invitation or
+        // turn a pending nickname into an authenticated member.
+        foreach($this->all("SELECT value FROM local_state WHERE key LIKE 'member-access:%'") as $local){
+            $member=json_decode($local['value'],true,512,JSON_THROW_ON_ERROR);$id=(int)$member['id'];
+            if($id===1||$this->localValue('revoked:'.$id))continue;
+            if($member['invite_token']!==null){$hash=hash('sha256',$member['invite_token']);if($this->localValue('consumed-token:'.$hash)||$this->localValue('revoked-token:'.$hash))continue;}
+            $existing=$this->one('SELECT id FROM members WHERE id=?',[$id]);
+            if(!$existing)$this->run('INSERT INTO members(id,name,invite_token,joined_at,created_at) VALUES(?,?,?,?,?)',[$id,$member['name'],$member['invite_token'],$member['joined_at'],$member['created_at']]);
+            elseif($member['joined_at']===null)$this->run('UPDATE members SET joined_at=NULL,invite_token=? WHERE id=?',[$member['invite_token'],$id]);
+            else $this->run('UPDATE members SET joined_at=COALESCE(joined_at,?),invite_token=NULL WHERE id=?',[$member['joined_at'],$id]);
+        }
+        foreach($this->all("SELECT key FROM local_state WHERE key LIKE 'revoked:%'") as $row)$this->run('UPDATE members SET invite_token=NULL,joined_at=NULL WHERE id=?',[(int)substr($row['key'],8)]);
+        foreach($this->all('SELECT id,invite_token FROM members WHERE invite_token IS NOT NULL') as $row){
+            $hash=hash('sha256',$row['invite_token']);if($this->localValue('revoked-token:'.$hash)||$this->localValue('consumed-token:'.$hash))$this->run('UPDATE members SET invite_token=NULL WHERE id=?',[$row['id']]);
+        }
+    }
+    private function rememberMemberAccess(int $id):void{
+        if($id===1)return;
+        $member=$this->one('SELECT * FROM members WHERE id=?',[$id]);
+        if($member)$this->putLocal('member-access:'.$id,json_encode($member,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+    }
+    private function rememberRestoredMemberAccess():void{
+        foreach($this->all('SELECT id FROM members WHERE id<>1 AND (joined_at IS NOT NULL OR invite_token IS NOT NULL)') as $row){
+            if(!$this->localValue('member-access:'.$row['id'])&&!$this->localValue('revoked:'.$row['id']))$this->rememberMemberAccess((int)$row['id']);
+        }
+    }
+    public function sharedBackup():array{
+        $backup=$this->backup();foreach($backup['data']['members'] as &$member)$member['invite_token']=null;unset($member);return $backup;
+    }
     public function backup():array{
         return $this->transaction(function(){$data=[];foreach(['settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources'] as $table)$data[$table]=$this->all("SELECT * FROM $table");return ['format'=>'household-backup','version'=>2,'exported_at'=>date(DATE_ATOM),'data'=>$data];});
     }
@@ -202,7 +257,7 @@ class Store
         $tables=['settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources'];if(($body['version']??0)===1)$body['data']['import_sources']=[];foreach($tables as $t)if(!is_array($body['data'][$t]??null))throw new InvalidArgumentException('备份缺少数据表：'.$t);
         $this->validateBackup($body['data']);
         if(!array_filter($body['data']['members'],fn($m)=>($m['id']??null)===1))throw new InvalidArgumentException('备份缺少家庭创建者');
-        return $this->transaction(function()use($tables,$body){$this->db->exec('PRAGMA defer_foreign_keys=ON');foreach(array_reverse($tables) as $t)$this->run("DELETE FROM $t");foreach($tables as $t){$columns=array_column($this->all("PRAGMA table_info($t)"),'name');foreach($body['data'][$t] as $row){if(!is_array($row)||array_diff(array_keys($row),$columns))throw new InvalidArgumentException('备份字段不正确');$names=array_keys($row);$this->run("INSERT INTO $t (".implode(',',$names).') VALUES('.implode(',',array_fill(0,count($names),'?')).')',array_values($row));}}if($this->all('PRAGMA foreign_key_check'))throw new InvalidArgumentException('备份关联数据不完整');return ['restored'=>true];});
+        return $this->transaction(function()use($tables,$body){$this->db->exec('PRAGMA defer_foreign_keys=ON');foreach(array_reverse($tables) as $t)$this->run("DELETE FROM $t");foreach($tables as $t){$columns=array_column($this->all("PRAGMA table_info($t)"),'name');foreach($body['data'][$t] as $row){if(!is_array($row)||array_diff(array_keys($row),$columns))throw new InvalidArgumentException('备份字段不正确');$names=array_keys($row);$this->run("INSERT INTO $t (".implode(',',$names).') VALUES('.implode(',',array_fill(0,count($names),'?')).')',array_values($row));}}$this->enforceRevocations();if($this->all('PRAGMA foreign_key_check'))throw new InvalidArgumentException('备份关联数据不完整');$this->rememberRestoredMemberAccess();return ['restored'=>true];});
     }
     public function previewImport(array $d):array{
         require_once __DIR__.'/OrderImport.php';

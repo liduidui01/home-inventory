@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.3.1'
+VERSION = '1.4.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -61,11 +61,14 @@ def compile_launcher(output):
         '/win32icon:' + windows_path(ROOT/'desktop/windows/app.ico'),
         '/resource:' + windows_path(ROOT/'desktop/windows/app.ico') + ',HomeInventory.AppIcon',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+        '/reference:System.Web.Extensions.dll',
         *['/reference:' + windows_path(output.parent/name)
           for name in ('CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.WinForms.dll')],
         '/out:' + windows_path(output), windows_path(source),
         windows_path(ROOT/'desktop/windows/DesktopWindow.cs'),
         windows_path(ROOT/'desktop/windows/StartupWindow.cs'),
+        windows_path(ROOT/'desktop/windows/SyncCommon.cs'),
+        windows_path(ROOT/'desktop/windows/SyncBridge.cs'),
     ]
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)
@@ -74,6 +77,19 @@ def compile_launcher(output):
         command = '& ' + ps_quote(windows_path(compiler)) + ' ' + ' '.join(map(ps_quote, arguments))
         command += '; exit $LASTEXITCODE'
         subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', command], check=True)
+
+
+def compile_sync_host(output):
+    compiler = Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe' if os.name == 'nt' else Path('/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
+    arguments = ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001',
+                 '/reference:System.Web.Extensions.dll', '/reference:System.Security.dll',
+                 '/out:'+windows_path(output), windows_path(ROOT/'desktop/windows/SyncCommon.cs'),
+                 windows_path(ROOT/'desktop/windows/SyncHost.cs')]
+    if os.name == 'nt':
+        subprocess.run([str(compiler), *arguments], check=True)
+    else:
+        command = '& '+ps_quote(windows_path(compiler))+' '+' '.join(map(ps_quote, arguments))+'; exit $LASTEXITCODE'
+        subprocess.run(['/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command], check=True)
 
 
 def extract_selected(archive, names, destination):
@@ -167,16 +183,22 @@ def main():
         notices.mkdir()
         for dependency in ('vue', 'vue-router', 'lucide-vue-next'):
             shutil.copyfile(ROOT/'web/node_modules'/dependency/'LICENSE', notices/(dependency+'-LICENSE.txt'))
+        for dependency, filename in (('qrcode', 'license'), ('@capacitor/core', 'LICENSE'),
+                                     ('@capacitor/barcode-scanner', 'LICENSE'), ('html5-qrcode', 'LICENSE')):
+            shutil.copyfile(ROOT/'web/node_modules'/dependency/filename,
+                            notices/(dependency.replace('/', '-').replace('@', '')+'-LICENSE.txt'))
         (notices/'运行组件说明.txt').write_text(
             '本程序包含 PHP 及 SQLite、libzip 等运行组件。PHP 及其依赖许可详见 runtime/php/license.txt 和 readme-redist-bins.txt。\n'
             '同时附带 Microsoft Visual C++ 运行时文件。\n'
             '桌面窗口使用 CefSharp 和 Chromium Embedded Framework，自带内嵌浏览器内核。\n'
-            '页面使用 Vue、Vue Router、Lucide；许可文件位于本目录。\n', encoding='utf-8')
+            '页面使用 Vue、Vue Router、Lucide、QR Code、Capacitor；许可文件位于本目录。\n'
+            '局域网联动使用独立的 .NET Framework TLS 组件，家庭数据不经过云端。\n', encoding='utf-8')
         copy_desktop_runtime(options.nuget_root, stage)
         shutil.copyfile(ROOT/'desktop/windows/App.config', stage/(NAME+'.exe.config'))
         (stage/'data').mkdir()
         (stage/'.package-build').write_text('home-inventory-windows-portable\n', encoding='ascii')
         compile_launcher(stage/(NAME+'.exe'))
+        compile_sync_host(stage/'HomeInventory.Sync.exe')
         check_x64(stage/(NAME+'.exe'))
         manifest = {
             'application': 'home-inventory', 'version': VERSION, 'platform': 'windows-x64',

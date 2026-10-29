@@ -7,6 +7,7 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import secrets
 from pathlib import Path
 import socket
 import subprocess
@@ -17,6 +18,7 @@ import urllib.request
 
 ROOT=Path(__file__).resolve().parents[1]
 COUNT=0
+TOKENS={}
 
 def check(value,message):
     global COUNT
@@ -30,8 +32,14 @@ def server(router=None):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
         log=open(Path(directory)/'server.log','w+')
-        process=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','-t','public',str(router or ROOT/'router.php')],cwd=ROOT,env=dict(os.environ,HOME_INVENTORY_DATA=directory),stdout=log,stderr=log)
+        token=secrets.token_hex(32)
+        if router:
+            wrapper=Path(directory)/'fixture-router.php'
+            wrapper.write_text('<?php\n$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!str_starts_with($path,"/api/")&&!str_starts_with($path,"/join/")){session_save_path(getenv("HOME_INVENTORY_DATA"));session_name("HOUSEHOLDSID");session_start();if(!isset($_SESSION["principal_id"]))$_SESSION=["owner"=>true,"owner_issuer"=>hash("sha256",getenv("HOME_INVENTORY_OWNER_TOKEN")),"principal_id"=>1,"member_id"=>1];session_write_close();}return require '+json.dumps(str(router))+';')
+            router=wrapper
+        process=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','-t','public',str(router or ROOT/'router.php')],cwd=ROOT,env=dict(os.environ,HOME_INVENTORY_DATA=directory,HOME_INVENTORY_OWNER_TOKEN=token),stdout=log,stderr=log)
         url=f'http://127.0.0.1:{port}'
+        TOKENS[url]=token
         local=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             for _ in range(100):
@@ -42,10 +50,12 @@ def server(router=None):
             yield url,Path(directory)
         except Exception:
             log.flush();print((Path(directory)/'server.log').read_text()[-5000:]);raise
-        finally:process.terminate();process.wait(timeout=10);log.close()
+        finally:process.terminate();process.wait(timeout=10);log.close();TOKENS.pop(url,None)
 
 class Client:
-    def __init__(self,url):self.url=url;self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def __init__(self,url,owner=True):
+        self.url=url;self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        if owner and url in TOKENS:self.call('/auth/owner',{'token':TOKENS[url]})
     def call(self,path,body=None,method=None,status=200,headers=None):
         request=urllib.request.Request(self.url+('/api/v1'+path if not path.startswith('/api/') else path),data=json.dumps(body,ensure_ascii=False).encode() if body is not None else None,method=method or ('POST' if body is not None else 'GET'),headers={'Content-Type':'application/json',**(headers or {})})
         try:r=self.opener.open(request,timeout=10)

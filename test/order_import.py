@@ -25,7 +25,9 @@ def check(value,message):
     count+=1;print('PASS '+message,flush=True)
 
 class Client:
-    def __init__(self,url):self.url=url;self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    def __init__(self,url):
+        self.url=url;self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        if url in checks.TOKENS:self.call('/auth/owner',{'token':checks.TOKENS[url]})
     def call(self,path,body=None,method=None,status=200):
         request=urllib.request.Request(self.url+'/api/v1'+path,data=json.dumps(body,ensure_ascii=False).encode() if body is not None else None,method=method or ('POST' if body is not None else 'GET'),headers={'Content-Type':'application/json'})
         try:r=self.opener.open(request,timeout=120)

@@ -6,5 +6,5 @@ export interface Item { id:number; name:string; location:string; category:string
 export interface Reminder { id:number; name:string; due_date:string; reminder_days:number; period_unit:string; period_interval:number; note:string; done:number; days_left:number; attention:boolean }
 export interface ListEntry { id:number; item_id:number|null; title:string; quantity:number; checked:number; location:string|null; available:number|null; unit:string|null; archived_at:string|null }
 export interface Checklist { id:number; name:string; note:string; entries:ListEntry[] }
-export interface Member { id:number; name:string; joined_at:string|null }
-export interface State { items:Item[]; metadata:Metadata[]; reminders:Reminder[]; lists:Checklist[]; members:Member[]; current_member_id:number; family_name:string; reminder_days:number; demo:boolean }
+export interface Member { id:number; name:string; joined_at:string|null; status?:'active'|'pending'|'removed' }
+export interface State { items:Item[]; metadata:Metadata[]; reminders:Reminder[]; lists:Checklist[]; members:Member[]; current_member_id:number; family_name:string; reminder_days:number; demo:boolean; can_manage_members?:boolean }

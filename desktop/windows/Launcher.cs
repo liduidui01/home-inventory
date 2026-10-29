@@ -140,10 +140,13 @@ namespace HomeInventory.Desktop
             string data, string stateFile, bool noBrowser, WaitHandle activation)
         {
             int port = FindFreePort();
+            string ownerToken;
+            using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) { byte[] bytes = new byte[32]; random.GetBytes(bytes); ownerToken = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
             string url = "http://127.0.0.1:" + port + "/items";
             ProcessStartInfo info = PhpInfo(php, ini, runtime);
             info.Arguments += " -S 127.0.0.1:" + port + " -t " + Quote(publicPath) + " " + Quote(router);
             info.EnvironmentVariables["HOME_INVENTORY_DATA"] = data;
+            info.EnvironmentVariables["HOME_INVENTORY_OWNER_TOKEN"] = ownerToken;
             string ownState = null;
             ConsoleCancelEventHandler cancel = delegate(object sender, ConsoleCancelEventArgs eventArgs)
             {
@@ -188,11 +191,11 @@ namespace HomeInventory.Desktop
                             : StartupWindow.WaitFor(waitForServer, delegate { StopRequested.Set(); });
                         if (!ready) return 0;
                         ownState = process.Id + "\n" + process.StartTime.ToUniversalTime().Ticks + "\n" + port + "\n"
-                            + Process.GetCurrentProcess().Id + "\n" + php + "\n";
+                            + Process.GetCurrentProcess().Id + "\n" + php + "\nowner_token=" + ownerToken + "\n";
                         WriteState(stateFile, ownState);
                         if (!noBrowser)
                         {
-                            DesktopWindow.Run(url, data, activation, delegate { return !process.HasExited; });
+                            DesktopWindow.Run(url + "#owner=" + ownerToken, data, activation, delegate { return !process.HasExited; });
                             return 0;
                         }
                         Console.WriteLine("家中物品已启动");
@@ -411,6 +414,18 @@ namespace HomeInventory.Desktop
                 if (jobHandle == IntPtr.Zero) return;
                 CloseHandle(jobHandle);
                 jobHandle = IntPtr.Zero;
+            }
+        }
+
+        internal static void AttachSyncProcess(Process process)
+        {
+            lock (JobLock)
+            {
+                if (jobHandle != IntPtr.Zero && !AssignProcessToJobObject(jobHandle, process.Handle))
+                {
+                    try { process.Kill(); } catch (InvalidOperationException) { }
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
             }
         }
 

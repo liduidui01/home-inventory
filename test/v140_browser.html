@@ -1,0 +1,65 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>v1.4 家庭界面回归</title><style>iframe{width:100%;height:900px;border:0}pre{white-space:pre-wrap}</style><pre id="result" data-status="running">正在检查归档与成员管理…</pre><iframe title="合成家庭应用"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[];
+const d=()=>frame.contentDocument,w=()=>frame.contentWindow;
+const wait=async(fn,label)=>{for(let n=0;n<400;n++){if(fn())return;await new Promise(r=>setTimeout(r,35));}throw Error(label+'；'+d()?.body?.innerText.slice(0,1000));};
+const check=(value,label)=>{if(!value)throw Error(label);checks.push('PASS '+label);};
+const button=text=>[...d().querySelectorAll('main button')].find(b=>b.textContent.trim()===text);
+const labelled=label=>[...d().querySelectorAll('[aria-label]')].find(el=>el.getAttribute('aria-label')===label);
+const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));};
+const request=async(path,body,method)=>{const r=await fetch('/api/v1'+path,{method:method||(body?'POST':'GET'),headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw Error(data.error);return data;};
+const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'页面未切换');};
+const memberRow=name=>[...d().querySelectorAll('.family-member-list li')].find(row=>row.querySelector('strong')?.textContent===name);
+try{
+ frame.src='/items';await wait(()=>d()?.querySelectorAll('.item-card').length===1,'物品页未就绪');
+ w().confirm=()=>{throw Error('归档仍在调用浏览器确认框');};
+ labelled('归档等待归档的合成水杯').click();await wait(()=>d().querySelector('dialog[open]'),'应用内归档弹窗未打开');
+ const dialog=d().querySelector('dialog');
+ check(dialog.textContent.includes('等待归档的合成水杯')&&dialog.textContent.includes('厨房')&&dialog.textContent.includes('2 个')&&dialog.textContent.includes('保留记录'),'归档弹窗显示物品、位置、数量和可恢复说明');
+ button('取消').click();await wait(()=>!d().querySelector('dialog'),'取消归档未关闭');
+ check((await request('/state')).items.find(i=>i.name==='等待归档的合成水杯').archived_at===null,'取消归档不会修改库存');
+ labelled('归档等待归档的合成水杯').click();await wait(()=>button('确认归档'),'归档确认按钮未显示');button('确认归档').click();
+ await wait(()=>!d().querySelector('dialog')&&d().querySelectorAll('.item-card').length===0,'归档未成功');
+ check((await request('/state')).items.find(i=>i.name==='等待归档的合成水杯').archived_at!==null,'确认归档持久保存并移出当前物品');
+ [...d().querySelectorAll('.summary-card')].find(b=>b.textContent.includes('已归档')).click();
+ await wait(()=>d().querySelector('.archive-list')?.querySelectorAll('.item-card').length===3,'归档列表未显示');
+ check(d().querySelector('.archive-heading')?.textContent.includes('已归档的物品')&&d().querySelectorAll('.archived-stamp').length===3,'归档页面有独立标题和归档时间');
+ const names=[...d().querySelectorAll('.archive-list h2')].map(el=>el.textContent.trim());
+ check(names.indexOf('归档时间较新的旧编号')<names.indexOf('归档时间较旧的新编号'),'归档列表按归档时间排列而非物品编号');
+ const card=[...d().querySelectorAll('.archive-list .item-card')].find(row=>row.textContent.includes('等待归档的合成水杯'));
+ [...card.querySelectorAll('button')].find(b=>b.textContent.trim()==='恢复').click();
+ await wait(()=>d().querySelectorAll('.archive-list .item-card').length===2,'物品未从归档恢复');
+ check((await request('/state')).items.find(i=>i.name==='等待归档的合成水杯').archived_at===null,'恢复归档使物品重新可用');
+ labelled('永久删除归档时间较旧的新编号').click();await wait(()=>d().querySelector('dialog[open]'),'永久删除弹窗未显示');
+ check(d().querySelector('dialog').textContent.includes('无法恢复')&&button('永久删除').classList.contains('danger'),'永久删除使用独立危险操作确认');
+ button('取消').click();await wait(()=>!d().querySelector('dialog'),'删除取消未关闭');
+ check((await request('/state')).items.some(i=>i.name==='归档时间较旧的新编号'),'取消永久删除会保留物品');
+ labelled('永久删除归档时间较旧的新编号').click();await wait(()=>button('永久删除'),'删除按钮未显示');button('永久删除').click();
+ await wait(()=>!d().querySelector('dialog')&&d().querySelectorAll('.archive-list .item-card').length===1,'永久删除未完成');
+ check(!(await request('/state')).items.some(i=>i.name==='归档时间较旧的新编号'),'确认永久删除只移除目标归档物品');
+
+ await nav('/settings');await wait(()=>d().querySelector('[name="invite-name"]'),'电脑管理邀请入口未显示');
+ check(!memberRow('我')?.querySelector('.danger-quiet'),'创建者没有移除按钮');
+ fill('invite-name','待撤销合成邀请');button('生成邀请链接').click();await wait(()=>memberRow('待撤销合成邀请'),'待加入成员未显示');
+ const revokedToken=new URL(d().querySelector('[aria-label="家庭邀请链接"]').value).pathname.split('/').pop();
+ memberRow('待撤销合成邀请').querySelector('.danger-quiet').click();await wait(()=>d().querySelector('dialog[open]'),'撤销邀请弹窗未显示');
+ check(d().querySelector('dialog').textContent.includes('记录会保留'),'撤销权限前说明历史保留');button('确认撤销权限').click();
+ await wait(()=>!d().querySelector('dialog')&&!memberRow('待撤销合成邀请'),'待加入邀请未撤销');
+ const revoked=await fetch('/api/v1/invitations/'+revokedToken);
+ check(revoked.status===422,'界面撤销邀请后原链接立即失效');
+ memberRow('已加入待移除家人').querySelector('.danger-quiet').click();await wait(()=>d().querySelector('dialog[open]'),'移除成员弹窗未显示');
+ check(d().querySelector('dialog').textContent.includes('关联设备')&&button('确认撤销权限'),'移除已加入成员说明设备权限一并撤销');
+ button('取消').click();await wait(()=>!d().querySelector('dialog'),'取消移除未关闭');
+ check(!!memberRow('已加入待移除家人'),'取消移除会保留已加入成员');
+ memberRow('已加入待移除家人').querySelector('.danger-quiet').click();await wait(()=>button('确认撤销权限'),'移除确认未显示');button('确认撤销权限').click();
+ await wait(()=>!d().querySelector('dialog')&&!memberRow('已加入待移除家人'),'已加入成员未移除');
+ check(!(await request('/state')).members.some(m=>m.name==='已加入待移除家人'),'通过界面移除已加入成员后不可再被选择');
+ const joinedInvite=await request('/family/invite',{name:'已加入合成成员'});
+ await request('/invitations/'+joinedInvite.token,{}); // Separate ordinary identity begins here.
+ frame.src='/settings';await wait(()=>d()?.body?.textContent.includes('已加入合成成员')&&!d().querySelector('.page-state'),'普通成员设置未就绪');
+ check(!d().querySelector('[name="invite-name"]')&&!d().querySelector('.family-member-list .danger-quiet')&&!d().querySelector('[name="current-member"]'),'普通成员界面没有邀请、移除和身份切换控件');
+ const denied=await fetch('/api/v1/family/members/'+joinedInvite.member_id,{method:'DELETE'});
+ check(denied.status===403,'隐藏管理控件同时具有后端越权防护');
+ result.dataset.status='passed';result.textContent=checks.join('\n')+'\n'+checks.length+' 项 v1.4 界面检查通过';
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\nFAIL '+(error.stack||error);}
+</script></html>

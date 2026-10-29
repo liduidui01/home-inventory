@@ -23,6 +23,7 @@ namespace HomeInventory.Desktop
         private static bool applicationPrepared;
         private volatile bool mainLoadFailed;
         private bool serviceStopped;
+        private readonly SyncBridge syncBridge;
 
         public ChromiumWebBrowser Browser { get; private set; }
 
@@ -49,6 +50,10 @@ namespace HomeInventory.Desktop
             string profile = Path.GetFullPath(Path.Combine(dataDirectory, "cef-userdata"));
             Directory.CreateDirectory(profile);
             PrepareApplication();
+            // Native sync methods return Task so network/database work never runs
+            // on the renderer or WinForms UI thread. CefSharp requires this opt-in
+            // before constructing the first ChromiumWebBrowser.
+            CefSharpSettings.ConcurrentTaskExecution = true;
             CefSettings settings = new CefSettings();
             settings.BrowserSubprocessPath = Path.Combine(root, "CefSharp.BrowserSubprocess.exe");
             settings.ResourcesDirPath = root;
@@ -106,6 +111,8 @@ namespace HomeInventory.Desktop
             Browser = new ChromiumWebBrowser(url);
             Browser.Dock = DockStyle.Fill;
             Browser.RequestHandler = new LocalNavigation(this);
+            syncBridge = new SyncBridge(dataDirectory, delegate { return !IsDisposed && IsApplicationUrl(Browser.Address); });
+            Browser.JavascriptObjectRepository.Register("householdSync", syncBridge, isAsync: true, options: BindingOptions.DefaultBinder);
             Browser.LifeSpanHandler = new ManagedPopups(this);
             Browser.DownloadHandler = new NativeDownloads(this);
             Browser.LoadingStateChanged += LoadingStateChanged;
@@ -281,6 +288,7 @@ namespace HomeInventory.Desktop
             {
                 if (activationTimer != null) activationTimer.Dispose();
                 if (serviceTimer != null) serviceTimer.Dispose();
+                if (syncBridge != null) syncBridge.Dispose();
                 if (Browser != null)
                 {
                     Browser.LoadingStateChanged -= LoadingStateChanged;

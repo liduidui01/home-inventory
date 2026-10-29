@@ -32,6 +32,8 @@ const wait=async(test,message)=>{for(let n=0;n<300;n++){if(test())return;await n
 try{
  await wait(()=>frame.contentDocument?.querySelector('.main-nav')&&!frame.contentDocument.querySelector('.page-state'),'Page did not become ready')
  const d=frame.contentDocument,w=frame.contentWindow
+ if(mode==='archive'){d.querySelector('.summary-archive').click();await wait(()=>d.querySelector('.archive-heading'),'Archive did not open')}
+ if(mode==='archive-dialog'){d.querySelector('.item-card [title=归档]').click();await wait(()=>d.querySelector('dialog[open]'),'Archive confirmation did not open')}
  if(mode==='dialog'){
   ;[...d.querySelectorAll('button')].find(b=>b.textContent.trim()==='登记物品').click()
   await wait(()=>d.querySelector('dialog[open]'),'Item dialog did not open')
@@ -138,7 +140,7 @@ def main():
         router=temporary/'router.php';router.write_text('<?php\nif(parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH)==="/__visual"){header("Content-Type: text/html; charset=UTF-8");readfile('+json.dumps(str(html))+');return;}\nreturn require '+json.dumps(str(ROOT/'router.php'))+';\n')
         with server(router) as (url,data):
             seed(data,args.count)
-            cases=[('items',1200,''),('items',1440,''),('reminders',1200,''),('lists',1200,''),('settings',1200,''),('items',375,''),('settings',375,''),('lists',375,''),('reminders',320,''),('items',1200,'dialog'),('items',1200,'history'),('settings',1200,'import'),('settings',375,'import')]
+            cases=[('items',1200,''),('items',1440,''),('reminders',1200,''),('lists',1200,''),('settings',1200,''),('items',375,''),('settings',375,''),('lists',375,''),('reminders',320,''),('items',1200,'dialog'),('items',1200,'history'),('settings',1200,'import'),('settings',375,'import'),('items',1200,'archive'),('items',375,'archive'),('items',320,'archive-dialog')]
             for index,(route,width,mode) in enumerate(cases):
                 stem=route+'-'+str(width)+(('-'+mode) if mode else '')
                 win=lambda p:subprocess.check_output(['wslpath','-w',str(p)],text=True).strip()

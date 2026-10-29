@@ -95,7 +95,7 @@ try{
  for($i=0;$i -lt 250;$i++){
   if($server.HasExited){throw ('performance server exited: '+$server.StandardError.ReadToEnd())}
   $state=Join-Path $root 'data/.launcher-state'
-  if(Test-Path -LiteralPath $state){$lines=[IO.File]::ReadAllLines($state);if($lines.Length -ge 3){$url='http://127.0.0.1:'+([int]$lines[2])+'/items';break}}
+  if(Test-Path -LiteralPath $state){$lines=[IO.File]::ReadAllLines($state);if($lines.Length -ge 3){$url='http://127.0.0.1:'+([int]$lines[2])+'/items';$ownerLine=@($lines|Where-Object {$_.StartsWith('owner_token=')});if($ownerLine.Count -eq 1){$url+='#owner='+$ownerLine[0].Substring(12)};break}}
   Start-Sleep -Milliseconds 100
  }
  if(-not $url){throw 'performance server did not start'}

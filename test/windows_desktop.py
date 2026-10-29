@@ -132,6 +132,7 @@ function Wait-Healthy($process) {
    $lines=[IO.File]::ReadAllLines($stateFile)
    if($lines.Length -ge 3) {
     $script:phpId=[int]$lines[0];$script:base='http://127.0.0.1:'+([int]$lines[2])
+    $ownerLine=@($lines|Where-Object {$_.StartsWith('owner_token=')});$script:ownerFragment=if($ownerLine.Count -eq 1){'#owner='+$ownerLine[0].Substring(12)}else{''}
     try { $r=[Net.HttpWebRequest]::Create($script:base+'/api/v1/health');$r.Proxy=$null;$r.Timeout=1500;$a=$r.GetResponse();$a.Dispose();return } catch{}
    }
   }
@@ -198,13 +199,13 @@ try {
  $args=@('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',('/win32manifest:'+$manifest),('/win32icon:'+$icon),('/resource:'+$icon+',HomeInventory.AppIcon'),('/out:'+$probeExe))
  foreach($reference in $refs){$args+=('/r:'+$reference)}
  foreach($reference in @('CefSharp.dll','CefSharp.Core.dll','CefSharp.WinForms.dll')){$args+=('/r:'+(Join-Path $root $reference))}
- $args+=$probeCs;$args+=$windowCs
+ $args+=('/r:'+$exe);$args+=$probeCs
  & $compiler @args
  if($LASTEXITCODE -ne 0){throw 'Desktop probe C# compilation failed'}
  $js=Join-Path $work 'probe.js';$fixture=Join-Path $work '合成订单 空格.xlsx';$report=Join-Path $work 'report.json'
  [IO.File]::WriteAllText($js,[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__JAVASCRIPT__')),[Text.Encoding]::UTF8)
  [IO.File]::WriteAllBytes($fixture,[Convert]::FromBase64String('__WORKBOOK__'))
- $probeArguments='"'+$script:base+'/items" "'+(Join-Path $root 'data')+'" "'+$report+'" "'+$js+'" "'+$fixture+'"'
+ $probeArguments='"'+$script:base+'/items'+$script:ownerFragment+'" "'+(Join-Path $root 'data')+'" "'+$report+'" "'+$js+'" "'+$fixture+'"'
  $probe=Start-Child $probeExe $probeArguments
  if(-not $probe.WaitForExit(125000)){throw 'Embedded browser probe did not return'}
  if(-not (Test-Path -LiteralPath $report)){throw ('No browser report: '+$probe.StandardError.ReadToEnd())}

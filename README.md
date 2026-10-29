@@ -10,7 +10,7 @@
 ./start-preview.sh
 ```
 
-在本机浏览器打开 <http://localhost:8080/items>。首次启动生成少量演示物品，数据保存在 `data/preview`；再次启动会保留试用修改和导入的数据。终端按 Ctrl+C 停止。
+在本机浏览器打开脚本输出的完整地址（包含本次启动的本机管理凭据）。首次启动生成少量演示物品，数据保存在 `data/preview`；再次启动会保留试用修改和导入的数据。终端按 Ctrl+C 停止。
 
 开始空白使用：
 
@@ -37,7 +37,7 @@
 
 到期及库存提示在打开应用时显示，页面可见时会自动刷新共享数据，填写弹窗期间保留草稿。保质期天数用于记录；有确切到期日时请直接填写到期日期。日均成本为购买总价除以从购买日到今天的天数（含购买当天，至少一天）。
 
-v1.3.0 调整了四个页面的布局与窄屏显示，增加长清单和历史记录分页，并优化导入预览、后台刷新与桌面启动反馈。问题修复、性能对比及验证范围见 [v1.3.0 验证记录](docs/V1.3.0.md)。
+v1.4.0 增加安卓离线应用、扫码绑定、局域网双向手动覆盖与单份恢复点；电脑直接作为管理端，可撤销邀请、移除成员与解绑设备，并调整归档确认及列表。安装和使用见 [v1.4.0 说明](docs/V1.4.0.md)，既有性能对比见 [v1.3.0 记录](docs/V1.3.0.md)。
 
 v1.3.1 统一页面、窗口和 Windows 快捷方式的“屋檐＋收纳盒”图标，修整字体、按钮和导入提示的对齐，并明确右上角“刷新数据”的用途。见 [v1.3.1 修改与验证](docs/V1.3.1.md)。
 
@@ -50,7 +50,7 @@ npm run dev
 npm run build
 ```
 
-首次安装前端开发依赖可在 `web` 内运行 `yarn install --frozen-lockfile`。Vite 开发服务把 API 代理到本机 8080，需要同时启动 PHP 服务。
+首次安装前端开发依赖可在 `web` 内运行 `npm ci`。Vite 开发服务把 API 代理到本机 8080，需要同时启动 PHP 服务。
 
 主要目录：
 
@@ -80,9 +80,15 @@ npm --prefix web run build
 
 测试使用临时空库，不连接工作数据。浏览器测试使用 WSL 中已安装的 Windows Chrome 和独立临时配置，结果在 `/tmp/household-browser.html` 与 `/tmp/household-browser.png`。
 
+## 安卓安装包
+
+使用 `dist/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
+
+构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [安装、联动与构建](docs/V1.4.0.md)。
+
 ## Windows 安装包
 
-推荐使用 `dist/家中物品-安装包-Windows-x64-v1.3.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/家中物品-安装包-Windows-x64-v1.4.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -91,7 +97,9 @@ npm --prefix web run build
 ```bash
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
-python3 test/windows_installer.py --upgrade-from dist/家中物品-安装包-Windows-x64-v1.3.0.msi
+python3 test/windows_installer.py --upgrade-from dist/家中物品-安装包-Windows-x64-v1.3.1.msi
+# 本机已有真实安装时，保留原安装，使用隔离身份、相同载荷演练
+python3 test/windows_installer.py --isolated --upgrade-from dist/家中物品-安装包-Windows-x64-v1.3.1.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
@@ -108,7 +116,7 @@ Windows 启动器遵循 `HOME_INVENTORY_DATA` 环境变量指定的本地数据�
 
 数据保存在解压目录的 `data` 子目录中，包默认不含试用数据或个人订单。现有家庭数据作为 ZIP 之外的独立 JSON 备份保存；在桌面版的设置中恢复即可迁移，也可以继续从预览导出备份。更新前先备份，保留自己的 `data` 文件夹。内嵌浏览器缓存位于 `data/cef-userdata`，不会进入完整 JSON 备份。导出备份和 CSV 时会显示原生文件保存对话框。
 
-源码运行不限定 Windows；当前亦在 Linux/WSL 验证。macOS 和 Linux 的桌面启动包尚未制作。局域网访问、设备间覆盖同步及“恢复上次覆盖”尚未实现。
+源码运行不限定 Windows；当前亦在 Linux/WSL 验证。macOS 和 Linux 的桌面启动包尚未制作。Windows 和安卓应用支持局域网手动覆盖及单份覆盖前恢复；开启方式和数据规则见 v1.4.0 说明。
 
 使用离线 PHP 与 VC 运行时压缩包重新构建（Windows 或 WSL）：
 

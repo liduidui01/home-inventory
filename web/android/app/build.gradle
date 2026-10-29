@@ -1,0 +1,126 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def signingFile = System.getenv('HOUSEHOLD_KEYSTORE_FILE')
+def signingPassword = System.getenv('HOUSEHOLD_KEYSTORE_PASSWORD')
+def signingAlias = System.getenv('HOUSEHOLD_KEY_ALIAS') ?: 'household'
+def hasReleaseKey = signingFile && signingPassword
+
+android {
+    namespace = "app.homeinventory"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "app.homeinventory"
+        ndk { abiFilters 'arm64-v8a' }
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName "1.4.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+    if (hasReleaseKey) {
+        signingConfigs {
+            householdRelease {
+                storeFile file(signingFile)
+                storePassword signingPassword
+                keyAlias signingAlias
+                keyPassword signingPassword
+                storeType 'PKCS12'
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.householdRelease
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    kotlinOptions { jvmTarget = '21' }
+    testOptions { unitTests.includeAndroidResources = true }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/householdAssets'))
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation 'org.robolectric:robolectric:4.16.1'
+    testImplementation 'androidx.test:core:1.7.0'
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+tasks.register('copyHouseholdSchema', Copy) {
+    from rootProject.file('../../server/schema.sql')
+    into layout.buildDirectory.dir('generated/householdAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'copyHouseholdSchema' }
+
+// Disposable public test identity, unrelated to the APK signing key or user device keys.
+def syntheticTlsKey = layout.buildDirectory.file('generated/testTls/synthetic-only.p12')
+tasks.register('generateSyntheticTlsKey') {
+    outputs.file syntheticTlsKey
+    outputs.upToDateWhen { false }
+    doLast {
+        def target = syntheticTlsKey.get().asFile
+        target.parentFile.mkdirs()
+        target.delete()
+        exec {
+            commandLine new File(System.getProperty('java.home'), 'bin/keytool'), '-genkeypair', '-alias', 'synthetic-only',
+                '-keyalg', 'RSA', '-keysize', '2048', '-validity', '2', '-dname', 'CN=household-synthetic-test',
+                '-storetype', 'PKCS12', '-keystore', target, '-storepass', 'synthetic-only', '-keypass', 'synthetic-only', '-noprompt'
+        }
+    }
+}
+tasks.withType(Test).configureEach {
+    dependsOn 'generateSyntheticTlsKey'
+    // Robolectric's host Conscrypt provider reflects InetAddress on JDK 21.
+    // This applies only to the unit-test JVM, never the app or system JDK.
+    jvmArgs '--add-opens=java.base/java.net=ALL-UNNAMED'
+    systemProperty 'household.test.tls', syntheticTlsKey.get().asFile.absolutePath
+    systemProperty 'maven.repo.local', rootProject.file('../../.release/android-tools/robolectric').absolutePath
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    def proxyHost = System.getProperty('https.proxyHost') ?: System.getProperty('http.proxyHost')
+    def proxyPort = System.getProperty('https.proxyPort') ?: System.getProperty('http.proxyPort')
+    if (proxyHost && proxyPort) {
+        systemProperty 'robolectric.dependency.proxy.host', proxyHost
+        systemProperty 'robolectric.dependency.proxy.port', proxyPort
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (!hasReleaseKey && graph.allTasks.any { it.path == ':app:assembleRelease' || it.path == ':app:bundleRelease' }) {
+        throw new GradleException('发布包必须提供项目专用签名密钥；测试请使用 debug，不生成未签名发布包。')
+    }
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}

@@ -6,5 +6,8 @@
 /web/vite.config.d.ts
 /test/__pycache__/
 /.release/
+/.private/
 /dist/
 __pycache__/
+
+/web/android/app/src/main/assets/third-party-notices.txt

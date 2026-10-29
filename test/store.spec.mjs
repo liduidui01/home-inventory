@@ -73,6 +73,15 @@ try {
  handler=async()=>json(snapshot(4),'"four"');await store.load()
  check(store.state.value.items[0].quantity===4&&!store.refreshing.value,'post-save refresh applies the final quantity')
 
+ // Native snapshot replacement is not an api() mutation.
+ reads=[]
+ handler=()=>new Promise(resolve=>reads.push(resolve))
+ const beforeNative=store.load();await tick()
+ const afterNative=store.reloadAfterExternalChange();await tick()
+ reads[1](json(snapshot(9),'"native-nine"'));await afterNative
+ reads[0](json(snapshot(4),'"four"'));await beforeNative
+ check(store.state.value.items[0].quantity===9&&reads.length===2,'native snapshot replacement supersedes a previously running refresh')
+
  const originalTimeout=window.setTimeout
  window.setTimeout=(callback,delay,...args)=>originalTimeout(callback,delay===15000?10:delay,...args)
  handler=(_url,options)=>new Promise((_resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))))

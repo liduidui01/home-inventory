@@ -19,6 +19,10 @@ $ProgressPreference='SilentlyContinue'
 $source='__MSI__'
 $upgradeSource='__UPGRADE_MSI__'
 $expectedIconHash='__ICON_SHA256__'
+$isolated=__ISOLATED__
+$prepareOnly=__PREPARE_ONLY__
+$reviewDirectory='__REVIEW_DIRECTORY__'
+__ISOLATION_HELPERS__
 $tempParent=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $token=[Guid]::NewGuid().ToString('N')
 $work=Join-Path $tempParent ('HomeInventory-InstallerSmoke-'+$token)
@@ -28,7 +32,8 @@ $registry='Software\HomeInventory\Installer'
 $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) '家中物品.lnk'
 $menu=Join-Path ([Environment]::GetFolderPath('Programs')) '家中物品'
 $menuLink=Join-Path $menu '家中物品.lnk'
-$app=$null;$product='';$installedProduct='';$script:count=0;$script:base=''
+$app=$null;$product='';$installedProduct='';$script:count=0;$script:base='';$script:cookie=New-Object Net.CookieContainer
+$testInstalledHere=$false;$productionBaseline=$null;$sourceHashes=@{};$isolatedOld='';$review=$null
 
 function Msi-Property([string]$file,[string]$property) {
  $automation=$null;$db=$null;$query=$null;$row=$null
@@ -56,6 +61,10 @@ function Check([bool]$condition,[string]$message) {
  $script:count++;Write-Output ('PASS '+$message)
 }
 function Msi([string[]]$arguments,[string]$log) {
+ if($isolated -and $review){
+  $review.installer_invoked=$true;$review.last_msi_operation=[string]$arguments[0]
+  [IO.File]::WriteAllText((Join-Path $reviewDirectory 'audit.json'),($review|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+ }
  $info=New-Object Diagnostics.ProcessStartInfo
  $info.FileName=Join-Path $env:WINDIR 'System32/msiexec.exe'
  $info.Arguments=($arguments -join ' ')+' /qn /norestart /L*v "'+$log+'"'
@@ -75,6 +84,7 @@ function Start-App {
  $info.FileName=Join-Path $target '家中物品.exe'
  $info.WorkingDirectory=$target;$info.UseShellExecute=$false
  $info.EnvironmentVariables['HOME_INVENTORY_DATA']=$data
+ $script:cookie=New-Object Net.CookieContainer
  $script:app=[Diagnostics.Process]::Start($info)
  for($i=0;$i -lt 250;$i++){
   if($script:app.HasExited){throw 'Installed application exited during startup'}
@@ -83,7 +93,12 @@ function Start-App {
    $lines=[IO.File]::ReadAllLines($state)
    if($lines.Length -ge 3){
     $script:base='http://127.0.0.1:'+([int]$lines[2])
-    try {$null=Api '/health';$script:app.Refresh();if($script:app.MainWindowTitle -eq '家中物品'){return}}catch{}
+    try {
+     $null=Api '/health'
+     $ownerLine=@($lines|Where-Object {$_.StartsWith('owner_token=')})
+     if($ownerLine.Count -eq 1){$null=Api '/auth/owner' @{token=$ownerLine[0].Substring(12)}}
+     $script:app.Refresh();if($script:app.MainWindowTitle -eq '家中物品'){return}
+    }catch{}
    }
   }
   Start-Sleep -Milliseconds 100
@@ -99,7 +114,7 @@ function Stop-App {
 }
 function Api([string]$path,$body=$null) {
  $request=[Net.HttpWebRequest]::Create($script:base+'/api/v1'+$path)
- $request.Proxy=$null;$request.Timeout=5000
+ $request.Proxy=$null;$request.Timeout=5000;$request.CookieContainer=$script:cookie
  if($null -ne $body){
   $request.Method='POST';$request.ContentType='application/json'
   $bytes=[Text.Encoding]::UTF8.GetBytes(($body|ConvertTo-Json -Depth 40 -Compress))
@@ -111,12 +126,45 @@ function Api([string]$path,$body=$null) {
  finally{$response.Dispose()}
 }
 try {
- if((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $menu) -or (Test-Path 'HKCU:\Software\HomeInventory\Installer')){
+ if(-not $isolated -and ((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $menu) -or (Test-Path 'HKCU:\Software\HomeInventory\Installer'))){
   throw 'Existing household installation or shortcut detected; refusing to replace it during a test'
  }
  $null=New-Item -ItemType Directory -Path $work
  $msi=Join-Path $work '家中物品 安装测试.msi'
- Copy-Item -LiteralPath $source -Destination $msi
+ if($isolated){
+  $space=[Guid]::NewGuid().ToString('B').ToUpperInvariant()
+  $testName='家中物品验收-'+$token.Substring(0,8)
+  $registry='Software\HomeInventory\InstallerTest-'+$token
+  $desktop=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) ($testName+'.lnk')
+  $menu=Join-Path ([Environment]::GetFolderPath('Programs')) $testName
+  $menuLink=Join-Path $menu ($testName+'.lnk')
+  if((Test-Path -LiteralPath $desktop) -or (Test-Path -LiteralPath $menu) -or (Test-Path ('HKCU:\'+$registry))){throw 'Fresh isolated test namespace unexpectedly already exists'}
+  $sourceLocal=Join-Path $work 'source-current.msi';Copy-Item -LiteralPath $source -Destination $sourceLocal
+  $sourceUpgrade=Msi-Property $sourceLocal 'UpgradeCode'
+  $productionBaseline=Read-ProductionInstallationBaseline $sourceUpgrade
+  $sourceHashes[$source]=(Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+  $audits=@(New-IsolatedMsi $sourceLocal $msi $space $testName $registry);$audits[0].source_delivery=$source
+  if($audits[0].source_sha256.ToUpperInvariant() -ne $sourceHashes[$source]){throw 'Local current-source copy differs from original delivery MSI'}
+  if($upgradeSource){
+   $sourceHashes[$upgradeSource]=(Get-FileHash -LiteralPath $upgradeSource -Algorithm SHA256).Hash
+   $isolatedOld=Join-Path $work '家中物品-isolated-older.msi'
+   $oldLocal=Join-Path $work 'source-older.msi';Copy-Item -LiteralPath $upgradeSource -Destination $oldLocal
+   $audits+=New-IsolatedMsi $oldLocal $isolatedOld $space $testName $registry
+   $audits[$audits.Count-1].source_delivery=$upgradeSource
+   if($audits[$audits.Count-1].source_sha256.ToUpperInvariant() -ne $sourceHashes[$upgradeSource]){throw 'Local older-source copy differs from original delivery MSI'}
+  }
+  $proof=Assert-IsolatedMsiPair $audits $space $testName $registry
+  $null=New-Item -ItemType Directory -Path $reviewDirectory -Force
+  for($n=0;$n -lt $audits.Count;$n++){
+   $saved=Join-Path $reviewDirectory ('isolated-'+$n+'.msi')
+   Copy-Item -LiteralPath $audits[$n].clone -Destination $saved
+   $audits[$n].clone=$saved
+  }
+  $review=[ordered]@{proof=$proof;production_before=$productionBaseline;payloads=$audits;installer_invoked=$false}
+  [IO.File]::WriteAllText((Join-Path $reviewDirectory 'audit.json'),($review|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))
+  Write-Output ('PASS isolated metadata and unchanged cabinet audit: '+($proof|ConvertTo-Json -Depth 10 -Compress))
+  if($prepareOnly){Write-Output 'Preparation only: no msiexec operation was invoked.';return}
+ }else{Copy-Item -LiteralPath $source -Destination $msi}
  $installer=New-Object -ComObject WindowsInstaller.Installer
  $database=$installer.OpenDatabase($msi,0)
  $view=$database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
@@ -133,9 +181,20 @@ try {
  }
  $view=$null;$record=$null;$database=$null;$installer=$null
  [GC]::Collect();[GC]::WaitForPendingFinalizers()
+ # Check MSI registrations as well as shortcuts: a real user's installation
+ # remains protected even if they deleted its shortcuts or installer marker.
+ if((Product-State $product) -ge 0){throw 'The product under test is already registered; refusing to replace a real installation'}
+ $upgradeCode=Msi-Property $msi 'UpgradeCode'
+ $relatedInstaller=New-Object -ComObject WindowsInstaller.Installer
+ try{
+  foreach($related in @($relatedInstaller.RelatedProducts($upgradeCode))){
+   if($related -and ($relatedInstaller.ProductState([string]$related)) -ge 0){throw 'A related household version is already registered; refusing to upgrade it during a test'}
+  }
+ }finally{$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($relatedInstaller)}
  $properties=@('INSTALLFOLDER="'+$target+'"')
  Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'install.log')
  $installedProduct=$product
+ $testInstalledHere=$true
  Check (Test-Path -LiteralPath (Join-Path $target '家中物品.exe')) 'MSI installs the standalone application in the selected directory'
  Check ((Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $menuLink)) 'desktop and Start-menu shortcuts are installed'
  $shell=New-Object -ComObject WScript.Shell
@@ -146,7 +205,9 @@ try {
   (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant()
  }
  Check (@($shortcutIconHashes|Where-Object {$_ -ne $expectedIconHash}).Count -eq 0) 'installed desktop and Start-menu shortcuts use the exact shared ICO'
- $displayIcon=(Get-ItemProperty -LiteralPath ('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\'+$product)).DisplayIcon
+ $iconInstaller=New-Object -ComObject WindowsInstaller.Installer
+ try{$displayIcon=[Environment]::ExpandEnvironmentVariables([string]$iconInstaller.ProductInfo($product,'ProductIcon'))}
+ finally{$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($iconInstaller)}
  $displayIconPath=($displayIcon -replace ',\s*-?\d+$','').Trim('"')
  Check ((Get-FileHash -LiteralPath $displayIconPath -Algorithm SHA256).Hash.ToLowerInvariant() -eq $expectedIconHash) 'Windows installed-program entry uses the exact shared ICO'
  $manifest=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
@@ -183,7 +244,7 @@ try {
  $installedProduct=''
  if($upgradeSource){
   $old=Join-Path $work '家中物品-older.msi'
-  Copy-Item -LiteralPath $upgradeSource -Destination $old
+  Copy-Item -LiteralPath $(if($isolated){$isolatedOld}else{$upgradeSource}) -Destination $old
   $oldVersion=Msi-Property $old 'ProductVersion'
   $newVersion=Msi-Property $msi 'ProductVersion'
   $oldProduct=Msi-Property $old 'ProductCode'
@@ -191,8 +252,28 @@ try {
   if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
+  # The earlier lifecycle used v1.4. Its local-only support table must not make
+  # this purported legacy-upgrade fixture accidentally start with a new schema.
+  # Use only the old package's PHP and this test's GUID-local data directory.
+  $legacyScript=Join-Path $work 'prepare-legacy-schema.php'
+  [IO.File]::WriteAllText($legacyScript,'<?php $db=new PDO("sqlite:".getenv("HOME_INVENTORY_DATA")."/household.db");$db->exec("DROP TABLE IF EXISTS local_state");echo $db->query("SELECT COUNT(*) FROM sqlite_master WHERE name=''local_state''")->fetchColumn();',[Text.Encoding]::UTF8)
+  $legacyInfo=New-Object Diagnostics.ProcessStartInfo
+  $legacyInfo.FileName=Join-Path $target 'runtime/php/php.exe'
+  $legacyInfo.Arguments='-c "'+(Join-Path $target 'runtime/php/php.ini')+'" "'+$legacyScript+'"'
+  $legacyInfo.WorkingDirectory=Join-Path $target 'runtime/php'
+  $legacyInfo.UseShellExecute=$false;$legacyInfo.CreateNoWindow=$true
+  $legacyInfo.RedirectStandardOutput=$true;$legacyInfo.RedirectStandardError=$true
+  $legacyInfo.EnvironmentVariables['HOME_INVENTORY_DATA']=$data
+  $legacyProcess=[Diagnostics.Process]::Start($legacyInfo)
+  try{
+   if(-not $legacyProcess.WaitForExit(30000)){throw 'Legacy schema fixture preparation timed out'}
+   $legacyOutput=$legacyProcess.StandardOutput.ReadToEnd().Trim([char]0xFEFF).Trim()
+   if($legacyProcess.ExitCode -ne 0){throw $legacyProcess.StandardError.ReadToEnd()}
+   Check ($legacyOutput -eq '0') 'legacy upgrade fixture has no v1.4 local authorization or recovery table'
+  }finally{$legacyProcess.Dispose()}
   Start-App
   Check (@((Api '/state').items)[0].quantity -eq 2) ('the actual v'+$oldVersion+' installer can read the retained synthetic household data')
+  $upgradeFamily=((Api '/backup').data|ConvertTo-Json -Depth 100 -Compress)
   Stop-App
   $upgradeHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'major-upgrade.log')
@@ -202,21 +283,40 @@ try {
   Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'major upgrade preserves the existing household database byte-for-byte'
   Start-App
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
+  Check (((Api '/backup').data|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'first upgraded launch preserves every household table while initializing local-only support state'
   Stop-App
+  $upgradedHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi @('/x',$product) (Join-Path $work 'upgrade-uninstall.log')
   $installedProduct=''
-  Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'uninstall after major upgrade still preserves household data'
+  Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradedHash) 'uninstall after major upgrade still preserves household data'
  }
  Write-Output ($script:count.ToString()+' installer lifecycle checks passed; only disposable synthetic data was used.')
+ if($isolated){$review.installer_invoked=$true;$review.checks=$script:count}
 } finally {
  if($null -ne $app -and -not $app.HasExited){$app.Kill();$app.WaitForExit()}
  if($installedProduct){Msi @('/x',$installedProduct) (Join-Path $work 'cleanup-uninstall.log');$installedProduct=''}
+ if($isolated -and $review -and $review.installer_invoked){
+  foreach($ownedProduct in $review.proof.product_codes){
+   if((Product-State $ownedProduct) -ge 0){Msi @('/x',$ownedProduct) (Join-Path $work ('cleanup-owned-'+$ownedProduct.Trim('{}')+'.log'))}
+  }
+ }
  if(-not $installedProduct -and (Test-Path -LiteralPath $work)){
   $full=[IO.Path]::GetFullPath($work)
   if(([IO.Path]::GetDirectoryName($full) -eq $tempParent) -and ([IO.Path]::GetFileName($full) -match '^HomeInventory-InstallerSmoke-[a-f0-9]{32}$')){
-   if(Test-Path ('HKCU:\'+$registry)){Remove-Item -LiteralPath ('HKCU:\'+$registry) -Recurse -Force}
+   if($isolated){Get-ChildItem -LiteralPath $work -Filter '*.log' -File|ForEach-Object {Copy-Item -LiteralPath $_.FullName -Destination $reviewDirectory}}
+   if($testInstalledHere -and (Test-Path ('HKCU:\'+$registry))){
+    $location=[string](Get-ItemProperty -LiteralPath ('HKCU:\'+$registry)).InstallLocation
+    if(!$location -or $location.TrimEnd('\') -eq $target.TrimEnd('\')){Remove-Item -LiteralPath ('HKCU:\'+$registry) -Recurse -Force}
+   }
    Remove-Item -LiteralPath $full -Recurse -Force
   }
+ }
+ if($isolated -and $productionBaseline){
+  foreach($original in $sourceHashes.Keys){if((Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash -ne $sourceHashes[$original]){throw 'Original delivery MSI changed; no automatic repair will be attempted'}}
+  $productionAfter=Read-ProductionInstallationBaseline $sourceUpgrade
+  if(($productionAfter|ConvertTo-Json -Depth 20 -Compress) -cne ($productionBaseline|ConvertTo-Json -Depth 20 -Compress)){throw 'Production installation baseline changed; no automatic repair will be attempted'}
+  if($review){$review.production_after=$productionAfter;$review.production_unchanged=$true;[IO.File]::WriteAllText((Join-Path $reviewDirectory 'audit.json'),($review|ConvertTo-Json -Depth 30),[Text.UTF8Encoding]::new($false))}
+  Write-Output 'PASS real production registration, shortcuts, manifest program files and default household database unchanged.'
  }
 }
 """
@@ -224,8 +324,10 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.3.1.msi')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.4.0.msi')
     parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.3.0)')
+    parser.add_argument('--isolated',action='store_true',help='Exercise identical payloads using isolated product/component/registry/shortcut identities')
+    parser.add_argument('--prepare-isolated-only',action='store_true',help='Prepare and audit isolated copies for review; never invoke msiexec')
     args=parser.parse_args()
     if not args.msi.is_file():
         parser.error('先生成 MSI 安装包')
@@ -236,6 +338,12 @@ def main():
         old=subprocess.check_output(['wslpath','-w',str(args.upgrade_from.resolve())],text=True).strip()
     script=SCRIPT.replace('__MSI__',windows.replace("'","''")).replace('__UPGRADE_MSI__',old.replace("'","''"))
     script=script.replace('__ICON_SHA256__',hashlib.sha256((ROOT/'desktop/windows/app.ico').read_bytes()).hexdigest())
+    review=ROOT/'.release/installer-isolation';review.mkdir(parents=True,exist_ok=True)
+    review_windows=subprocess.check_output(['wslpath','-w',str(review.resolve())],text=True).strip()
+    script=script.replace('__ISOLATED__','$true' if args.isolated or args.prepare_isolated_only else '$false')
+    script=script.replace('__PREPARE_ONLY__','$true' if args.prepare_isolated_only else '$false')
+    script=script.replace('__REVIEW_DIRECTORY__',review_windows.replace("'","''"))
+    script=script.replace('__ISOLATION_HELPERS__',(ROOT/'test/msi_isolation.ps1').read_text())
     entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false); [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); try { & ([ScriptBlock]::Create([Console]::In.ReadToEnd())) } catch { [Console]::Error.WriteLine($_.Exception.ToString()); exit 1 }"
     command=base64.b64encode(entry.encode('utf-16le')).decode()
     result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=480)

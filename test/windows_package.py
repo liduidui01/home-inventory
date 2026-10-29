@@ -119,7 +119,16 @@ function Start-App([string]$suffix) {
         }
         if ($null -ne $url) {
             $script:base = $url
-            try { $health = Api '/health'; if ($health.status -eq 'ok') { return } } catch { }
+            try {
+                $health = Api '/health'
+                if ($health.status -eq 'ok') {
+                    $stateFile=Join-Path $root 'data/.launcher-state'
+                    $line=@([IO.File]::ReadAllLines($stateFile)|Where-Object { $_.StartsWith('owner_token=') })
+                    $script:cookie=New-Object System.Net.CookieContainer
+                    if($line.Count -eq 1){$null=Api '/auth/owner' @{token=$line[0].Substring(12)} 'POST'}
+                    return
+                }
+            } catch { }
         }
         if ($script:launcher.HasExited) {
             $errorText = if (Test-Path -LiteralPath $stderr) { Read-Log $stderr } else { '' }

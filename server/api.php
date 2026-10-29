@@ -10,6 +10,7 @@ header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 function respond(mixed $value,int $status=200):never{http_response_code($status);echo json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);exit;}
 try{
+    if(!str_starts_with($path,'/api/v1/'))respond(['error'=>'接口不存在'],404);
     if(!in_array($method,['GET','HEAD'],true)){
         $origin=$_SERVER['HTTP_ORIGIN']??'';$expected=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off'?'https://':'http://').($_SERVER['HTTP_HOST']??'');
         if($origin!==''&&$origin!==$expected)respond(['error'=>'不允许来自其他网站的修改请求'],403);
@@ -22,13 +23,38 @@ try{
     $data=getenv('HOME_INVENTORY_DATA')?:dirname(__DIR__).'/data';
     if(!is_dir($data))mkdir($data,0700,true);
     session_save_path($data);session_name('HOUSEHOLDSID');session_set_cookie_params(['httponly'=>true,'samesite'=>'Lax','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','path'=>'/']);session_start();
+    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>2]);
+    if($method==='POST'&&$path==='/api/v1/auth/owner'){
+        $expected=getenv('HOME_INVENTORY_OWNER_TOKEN')?:'';
+        if(strlen($expected)<48||!is_string($body['token']??null)||!hash_equals($expected,$body['token']))respond(['error'=>'管理端验证失败'],403);
+        new Store($data);
+        session_regenerate_id(true);$_SESSION=['owner'=>true,'owner_issuer'=>hash('sha256',$expected),'member_id'=>1,'principal_id'=>1];session_write_close();respond(['authenticated'=>true]);
+    }
     $store=new Store($data,(int)($_SESSION['member_id']??1));
+    $runtimeToken=getenv('HOME_INVENTORY_OWNER_TOKEN')?:'';
+    $owner=($_SESSION['owner']??false)===true&&strlen($runtimeToken)>=48&&is_string($_SESSION['owner_issuer']??null)&&hash_equals(hash('sha256',$runtimeToken),$_SESSION['owner_issuer']);
+    if(($_SESSION['owner']??false)===true&&!$owner)$_SESSION=[];
+    $invitationRoute=(bool)preg_match('#^/api/v1/invitations/[a-f0-9]{48}$#',$path);
+    if(!$owner&&!$invitationRoute){
+        if(!isset($_SESSION['principal_id']))respond(['error'=>'请从电脑管理端打开，或使用有效邀请加入','code'=>'AUTH_REQUIRED'],401);
+        if(!$store->memberActive((int)$_SESSION['principal_id'])){$_SESSION=[];session_destroy();respond(['error'=>'你已被移出家庭，无法继续访问电脑数据','code'=>'MEMBER_REMOVED'],403);}
+        $store->memberId=(int)$_SESSION['principal_id'];
+    }
+    if($owner&&$store->memberId!==1&&!$store->memberActive($store->memberId)){
+        // Removing the currently selected attribution nickname must not leave
+        // subsequent manager writes attributed to a removed household member.
+        $store->memberId=1;$_SESSION['member_id']=1;
+    }
+    $requireOwner=function()use($owner):void{if(!$owner)respond(['error'=>'此操作仅限电脑管理端'],403);};
+    if($path==='/api/v1/sync/status'&&$method==='GET'){$requireOwner();respond(['revision'=>$store->revision(),'recovery'=>$store->recoveryInfo(),'devices'=>$store->devices()]);}
+    if($path==='/api/v1/sync/undo'&&$method==='POST'){$requireOwner();respond($store->undoSnapshot((string)($body['expected_revision']??'')));}
+    if(preg_match('#^/api/v1/sync/devices/([a-f0-9]{32})$#',$path,$m)&&$method==='DELETE'){$requireOwner();respond($store->unbindDevice($m[1]));}
     $member=$store->memberId;
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
-    $setMember=function(int $id):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;session_write_close();};
+    $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
     if($method==='GET'&&$path==='/api/v1/state'){
-        $json=json_encode($store->state(),JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $state=$store->state();$state['can_manage_members']=$owner;$json=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $etag='"'.hash('sha256',$json).'"';
         header('ETag: '.$etag);
         // Conditional requests are kept in application memory, never in an HTTP cache.
@@ -57,11 +83,12 @@ try{
     if($method==='POST'&&$path==='/api/v1/lists')respond($store->saveList($body),201);
     if(preg_match('#^/api/v1/lists/([1-9][0-9]*)(?:/(entries|reset))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->saveList($body,(int)$m[1]));if($method==='DELETE'&&empty($m[2]))respond($store->deleteList((int)$m[1]));if($method==='POST'&&($m[2]??'')==='entries')respond($store->saveListEntry((int)$m[1],$body),201);if($method==='POST'&&($m[2]??'')==='reset')respond($store->resetList((int)$m[1]));}
     if(preg_match('#^/api/v1/list-entries/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->toggleEntry((int)$m[1],$body));if($method==='DELETE')respond($store->deleteEntry((int)$m[1]));}
-    if($method==='POST'&&$path==='/api/v1/family/invite')respond($store->invite($body),201);
-    if($method==='POST'&&$path==='/api/v1/family/switch'){$r=$store->switchMember($body);$setMember($r['member_id']);respond($r);}
-    if(preg_match('#^/api/v1/invitations/([a-f0-9]{48})$#',$path,$m)){if($method==='GET')respond($store->invitation($m[1]));if($method==='POST'){$r=$store->join($m[1]);$setMember($r['member_id']);respond($r);}}
-    if($method==='GET'&&$path==='/api/v1/backup')respond($store->backup());
-    if($method==='POST'&&$path==='/api/v1/backup/restore')respond($store->restore($body));
+    if($method==='POST'&&$path==='/api/v1/family/invite'){$requireOwner();respond($store->invite($body),201);}
+    if($method==='DELETE'&&preg_match('#^/api/v1/family/members/([1-9][0-9]*)$#',$path,$m)){$requireOwner();respond($store->removeMember((int)$m[1]));}
+    if($method==='POST'&&$path==='/api/v1/family/switch'){$requireOwner();$r=$store->switchMember($body);$setMember($r['member_id']);respond($r);}
+    if(preg_match('#^/api/v1/invitations/([a-f0-9]{48})$#',$path,$m)){if($method==='GET')respond($store->invitation($m[1]));if($method==='POST'){$r=$store->join($m[1]);$setMember($r['member_id'],true);respond($r);}}
+    if($method==='GET'&&$path==='/api/v1/backup')respond($owner?$store->backup():$store->sharedBackup());
+    if($method==='POST'&&$path==='/api/v1/backup/restore'){$requireOwner();respond($store->restore($body));}
     if($method==='POST'&&$path==='/api/v1/imports/preview')respond($store->previewImport($body));
     if($method==='POST'&&$path==='/api/v1/imports/commit')respond($store->commitImport($body));
     respond(['error'=>'接口不存在'],404);
