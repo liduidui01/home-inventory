@@ -8,8 +8,8 @@ try{
     $d=json_decode($raw,true,512,JSON_THROW_ON_ERROR);$store=new Household\Store(getenv('HOME_INVENTORY_DATA')?:dirname(__DIR__).'/data');
     $operation=$d['operation']??'';
     $result=match($operation){
-        'capabilities'=>['schema'=>3,'backup_versions'=>[1,2,3],'max_bytes'=>40*1024*1024],
-        'status'=>['schema'=>3,'backup_versions'=>[1,2,3],'revision'=>$store->revision(),'recovery'=>$store->recoveryInfo(),'devices'=>$store->devices()],
+        'capabilities'=>['schema'=>4,'backup_versions'=>[1,2,3,4],'max_bytes'=>40*1024*1024],
+        'status'=>['schema'=>4,'backup_versions'=>[1,2,3,4],'revision'=>$store->revision(),'recovery'=>$store->recoveryInfo(),'devices'=>$store->devices()],
         'authenticate'=>$store->authenticateDevice($d),
         'bind'=>$store->bindDevice($d),
         'approveDevice'=>$store->approveDevice($d),

@@ -1,0 +1,60 @@
+{
+  "format": "household-import",
+  "version": 1,
+  "items": [
+    {
+      "key": "shirt",
+      "name": "合成通勤衬衫",
+      "quantity": 2,
+      "category": "衣物",
+      "tags": [
+        "上身"
+      ],
+      "purchased_date": "2026-10-01"
+    }
+  ],
+  "lists": [
+    {
+      "name": "旧式出门清单",
+      "entries": [
+        {
+          "title": "衬衫",
+          "item_key": "shirt",
+          "checked": true
+        }
+      ]
+    },
+    {
+      "name": "通勤穿搭",
+      "kind": "outfit",
+      "scene": "travel",
+      "entries": [
+        {
+          "title": "衬衫",
+          "item_key": "shirt",
+          "slot": "upper"
+        },
+        {
+          "title": "丝巾",
+          "checked": true
+        },
+        {
+          "title": "帽子",
+          "slot": "invalid",
+          "item_key": "missing"
+        }
+      ]
+    },
+    {
+      "name": "选填错误兜底",
+      "kind": "wrong",
+      "scene": "wrong",
+      "entries": [
+        {
+          "title": "手机",
+          "slot": "upper"
+        }
+      ]
+    }
+  ]
+}

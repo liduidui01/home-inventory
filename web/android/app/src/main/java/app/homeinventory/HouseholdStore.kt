@@ -19,7 +19,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
-/** Native schema-3 household store. Every public operation is serialized, never a network wait. */
+/** Native schema-4 household store. Every public operation is serialized, never a network wait. */
 class HouseholdStore(private val context: Context, name: String = "household.db") : Closeable {
     private val db: SQLiteDatabase
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -33,7 +33,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         db = SQLiteDatabase.openOrCreateDatabase(file, null)
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA busy_timeout=5000",null).use{it.moveToFirst()}
-        require(db.version <= 3) { "数据库版本较新，请使用匹配的应用版本" }
+        require(db.version <= 4) { "数据库版本较新，请使用匹配的应用版本" }
         if (db.version == 0) transaction {
             context.assets.open("schema.sql").bufferedReader().use { source ->
                 source.readText().split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { db.execSQL(it) }
@@ -60,6 +60,13 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             exec("CREATE TABLE IF NOT EXISTS item_photos(item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,mime TEXT NOT NULL,data BLOB NOT NULL,hash TEXT NOT NULL)")
             exec("CREATE TABLE IF NOT EXISTS import_batches(hash TEXT PRIMARY KEY,imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             db.version=3
+        }
+        if (db.version < 4) transaction {
+            val listColumns=query("PRAGMA table_info(lists)").objects().map{it.getString("name")}.toSet()
+            if("kind" !in listColumns)exec("ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'outing'")
+            if("scene" !in listColumns)exec("ALTER TABLE lists ADD COLUMN scene TEXT DEFAULT 'custom'")
+            if(query("PRAGMA table_info(list_entries)").objects().none{it.getString("name")=="slot"})exec("ALTER TABLE list_entries ADD COLUMN slot TEXT")
+            db.version=4
         }
         exec("CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     }
@@ -174,7 +181,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
     private fun dispatch(path:String,method:String,d:JSONObject):Any {
-        if(path=="/health"&&method=="GET")return json("status" to "ok","application" to "home-inventory","schema" to 3)
+        if(path=="/health"&&method=="GET")return json("status" to "ok","application" to "home-inventory","schema" to 4)
         if(path=="/state"&&method=="GET")return state()
         if(path=="/backup"&&method=="GET")return backup()
         if(path=="/backup/restore"&&method=="POST"){restore(d);return json("restored" to true)}
@@ -244,13 +251,13 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             val id=m.groupValues[1].toLong();val action=m.groupValues[2]
             if(method=="PUT"&&action.isEmpty())return saveList(d,id)
             if(method=="DELETE"&&action.isEmpty()){exec("DELETE FROM lists WHERE id=?",id);return json("deleted" to true)}
-            if(method=="POST"&&action=="reset"){exec("UPDATE list_entries SET checked=0 WHERE list_id=?",id);return json("saved" to true)}
+            if(method=="POST"&&action=="reset"){val list=one("SELECT kind FROM lists WHERE id=?",id)?:bad("清单不存在");require(list.getString("kind")=="outing"){"穿搭不使用待办勾选"};exec("UPDATE list_entries SET checked=0 WHERE list_id=?",id);return json("saved" to true)}
             if(method=="POST"&&action=="entries")return saveEntry(id,d)
         }
         Regex("^/list-entries/([1-9][0-9]*)$").matchEntire(path)?.let { m ->
             val id=m.groupValues[1].toLong()
             if(method=="DELETE"){exec("DELETE FROM list_entries WHERE id=?",id);return json("deleted" to true)}
-            if(method=="PUT"){val checked=d.value("checked");require(checked is Boolean){"勾选状态不正确"};exec("UPDATE list_entries SET checked=? WHERE id=?",if(checked)1 else 0,id);return json("saved" to true)}
+            if(method=="PUT"){val entry=one("SELECT l.kind FROM list_entries e JOIN lists l ON l.id=e.list_id WHERE e.id=?",id)?:bad("清单项目不存在");require(entry.getString("kind")=="outing"){"穿搭不使用待办勾选"};val checked=d.value("checked");require(checked is Boolean){"勾选状态不正确"};exec("UPDATE list_entries SET checked=? WHERE id=?",if(checked)1 else 0,id);return json("saved" to true)}
         }
         throw NoRoute("接口不存在")
     }
@@ -344,18 +351,40 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         else{next=nextDate(maxOf(r.getString("due_date"),today().toString()),r.getString("period_unit"),r.getLong("period_interval"));exec("UPDATE reminders SET due_date=? WHERE id=?",next,id)}
         exec("INSERT INTO reminder_logs(reminder_id,scheduled_date,next_date,member_id) VALUES(?,?,?,?)",id,r.getString("due_date"),next,memberId());return json("next_date" to next)
     }
-    internal fun saveList(d:JSONObject,id:Long?):JSONObject {
-        val name=text(d,"name","清单名称");val note=optional(d.value("note"),"备注",false)
-        if(id!=null){require(one("SELECT id FROM lists WHERE id=?",id)!=null){"清单不存在"};exec("UPDATE lists SET name=?,note=? WHERE id=?",name,note,id);return idResult(id)}
-        return idResult(insert("INSERT INTO lists(name,note) VALUES(?,?)",name,note))
+    internal fun listKind(value:Any?):String {require(value is String&&value in setOf("outing","outfit")){"清单类型不正确"};return value}
+    internal fun listScene(kind:String,value:Any?):String? {
+        if(kind=="outfit")return null
+        val scene=if(value==null||value=="")"custom" else value
+        require(scene is String&&scene in setOf("travel","work","sport","custom")){"出门场景不正确"};return scene
     }
-    internal fun saveEntry(list:Long,d:JSONObject):JSONObject {
-        require(one("SELECT id FROM lists WHERE id=?",list)!=null){"清单不存在"}
+    internal fun listSlot(kind:String,value:Any?):String? {
+        if(kind=="outing"){require(value==null||value==""){"出门清单不使用穿搭部位"};return null}
+        require(value is String&&value in setOf("upper","lower","shoes","accessory")){"请选择有效的穿搭部位"};return value
+    }
+    private fun listEntryValues(kind:String,d:JSONObject):List<Any?> {
         val raw=d.value("item_id");val id=if(raw==null||raw==""||raw==0||raw==0L||raw=="0")null else integer(raw,1,"关联物品标识",Long.MAX_VALUE)
         val item=if(id!=null)one("SELECT * FROM items WHERE id=?",id)?:bad("关联物品不存在") else null
         val title=optional(d.value("title"),"清单项目").ifEmpty{item?.getString("name")?:""};require(title.isNotEmpty()){"请选择物品或填写清单项目"}
-        val amount=number(d.value("quantity",1),0.000001,"数量")
-        return idResult(insert("INSERT INTO list_entries(list_id,item_id,title,quantity) VALUES(?,?,?,?)",list,id,title,amount))
+        val amount=number(d.value("quantity",1),0.000001,"数量");val slot=listSlot(kind,d.value("slot"))
+        val checked=d.value("checked",false);require(checked is Boolean||checked in listOf(0,1,0L,1L)){"勾选状态不正确"}
+        val selected=checked==true||checked==1||checked==1L
+        require(kind!="outfit"||!selected){"穿搭不使用待办勾选"}
+        return listOf(id,title,amount,if(selected)1 else 0,slot)
+    }
+    internal fun saveList(d:JSONObject,id:Long?):JSONObject=transaction {
+        val existing=if(id!=null)one("SELECT * FROM lists WHERE id=?",id)?:bad("清单不存在") else null
+        val name=text(d,"name","清单名称");val note=optional(d.value("note"),"备注",false)
+        val kind=listKind(d.value("kind")?:existing?.value("kind")?:"outing")
+        val scene=listScene(kind,if(d.has("scene"))d.value("scene") else existing?.value("scene"))
+        val entries=if(d.has("entries")){val rows=d.value("entries");require(rows is JSONArray&&rows.length()<=20000){"清单项目应为最多20000项的数组"};rows.values().map{require(it is JSONObject){"清单项目应为对象"};listEntryValues(kind,it)}} else null
+        if(entries==null&&existing!=null&&existing.getString("kind")!=kind)query("SELECT * FROM list_entries WHERE list_id=?",id).objects().forEach{listEntryValues(kind,it)}
+        val list=if(id==null)insert("INSERT INTO lists(name,note,kind,scene) VALUES(?,?,?,?)",name,note,kind,scene) else {exec("UPDATE lists SET name=?,note=?,kind=?,scene=? WHERE id=?",name,note,kind,scene,id);id}
+        if(entries!=null){exec("DELETE FROM list_entries WHERE list_id=?",list);entries.forEach{values->insert("INSERT INTO list_entries(list_id,item_id,title,quantity,checked,slot) VALUES(?,?,?,?,?,?)",list,*values.toTypedArray())}}
+        idResult(list)
+    }
+    internal fun saveEntry(list:Long,d:JSONObject):JSONObject=transaction {
+        val row=one("SELECT kind FROM lists WHERE id=?",list)?:bad("清单不存在")
+        idResult(insert("INSERT INTO list_entries(list_id,item_id,title,quantity,checked,slot) VALUES(?,?,?,?,?,?)",list,*listEntryValues(row.getString("kind"),d).toTypedArray()))
     }
 
     internal fun reminderTime(value:Any?):String {
@@ -383,7 +412,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
 
     @Synchronized fun backup():JSONObject=transaction {
         val data=JSONObject();tables.forEach { data.put(it,query("SELECT * FROM $it")) }
-        json("format" to "household-backup","version" to 3,"exported_at" to OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),"data" to data)
+        json("format" to "household-backup","version" to 4,"exported_at" to OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),"data" to data)
     }
     @Synchronized fun revision():String=sha(backup().getJSONObject("data").toString())
     @Synchronized fun restore(snapshot:JSONObject) {
@@ -404,10 +433,12 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     private fun validateBackup(snapshot:JSONObject):JSONObject {
         val version=snapshot.value("version")
-        require(snapshot.optString("format")=="household-backup"&&(version is Int||version is Long)&&snapshot.getInt("version") in setOf(1,2,3)){"不是此应用的完整备份"}
+        require(snapshot.optString("format")=="household-backup"&&(version is Int||version is Long)&&snapshot.getInt("version") in setOf(1,2,3,4)){"不是此应用的完整备份"}
         val input=snapshot.optJSONObject("data")?:bad("备份缺少数据表")
         val data=JSONObject(input.toString());if(snapshot.getInt("version")==1)data.put("import_sources",JSONArray())
         if(snapshot.getInt("version")<3){data.put("item_photos",JSONArray()).put("import_batches",JSONArray());listOf("items","reminders").forEach{table->data.optJSONArray(table)?.objects()?.forEach{it.put("reminder_time","09:00")}}}
+        if(snapshot.getInt("version")<4){data.optJSONArray("lists")?.objects()?.forEach{it.put("kind","outing").put("scene","custom")};data.optJSONArray("list_entries")?.objects()?.forEach{it.put("slot",JSONObject.NULL)}}
+        require(data.keys().asSequence().all{it in tables}){"备份包含未知数据表"}
         tables.forEach{table->require(data.value(table) is JSONArray){"备份缺少数据表：$table"}}
         data.keys().forEach{table->val rows=data.value(table);require(rows is JSONArray){"备份数据表应为记录数组"};rows.values().forEach{row->require(row is JSONObject&&row.length()>0){"备份记录格式不正确"};row.keys().forEach{key->val v=row.value(key);require(v !is JSONArray&&v !is JSONObject){"备份字段格式不正确"}}}}
         require(data.getJSONArray("members").objects().any{(it.value("id") is Int||it.value("id") is Long)&&it.getLong("id")==1L}){"备份缺少家庭创建者"}
@@ -430,8 +461,9 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         }
         data.getJSONArray("reminders").objects().forEach{row->reminderTime(row.value("reminder_time"));text(row,"name","备份提醒名称",false);require(date(row.value("due_date"))!=null){"备份提醒缺少日期"};integer(row.value("reminder_days",7),0,"备份提前天数",Long.MAX_VALUE);integer(row.value("period_interval",1),1,"备份重复间隔",Long.MAX_VALUE);require(row.optString("period_unit","none") in units){"备份重复周期不正确"};flag(row.value("done",0),"备份提醒完成状态")}
         data.getJSONArray("reminder_logs").objects().forEach{date(it.value("scheduled_date"));date(it.value("next_date"))}
-        data.getJSONArray("lists").objects().forEach{text(it,"name","备份清单名称",false)}
-        data.getJSONArray("list_entries").objects().forEach{text(it,"title","备份清单项目",false);number(it.value("quantity",1),0.000001,"备份清单数量");flag(it.value("checked",0),"备份勾选状态")}
+        val listTypes=HashMap<Long,String>()
+        data.getJSONArray("lists").objects().forEach{val kind=listKind(it.value("kind"));val scene=it.value("scene");require(if(kind=="outfit")scene==null else scene is String&&scene in setOf("travel","work","sport","custom")){"备份清单场景不正确"};listTypes[it.getLong("id")]=kind;text(it,"name","备份清单名称",false)}
+        data.getJSONArray("list_entries").objects().forEach{val kind=listTypes[it.getLong("list_id")]?:bad("备份清单项目关联不完整");text(it,"title","备份清单项目",false);number(it.value("quantity",1),0.000001,"备份清单数量");flag(it.value("checked",0),"备份勾选状态");listSlot(kind,it.value("slot"));if(kind=="outfit")require(it.value("checked",0) in listOf(0,0L,"0",false)){"穿搭不使用待办勾选"}}
         data.getJSONArray("import_sources").objects().forEach{require(it.value("source_key") is String&&Regex("^[a-f0-9]{64}$").matches(it.getString("source_key"))){"备份订单来源标识不正确"}}
         data.getJSONArray("item_photos").objects().forEach { row ->
             integer(row.value("item_id"),1,"图片物品编号",Long.MAX_VALUE)

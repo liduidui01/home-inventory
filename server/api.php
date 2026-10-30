@@ -23,7 +23,7 @@ try{
     $data=getenv('HOME_INVENTORY_DATA')?:dirname(__DIR__).'/data';
     if(!is_dir($data))mkdir($data,0700,true);
     session_save_path($data);session_name('HOUSEHOLDSID');session_set_cookie_params(['httponly'=>true,'samesite'=>'Lax','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','path'=>'/']);session_start();
-    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>3,'backup_versions'=>[1,2,3]]);
+    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>4,'backup_versions'=>[1,2,3,4]]);
     if($method==='POST'&&$path==='/api/v1/auth/owner'){
         $expected=getenv('HOME_INVENTORY_OWNER_TOKEN')?:'';
         if(strlen($expected)<48||!is_string($body['token']??null)||!hash_equals($expected,$body['token']))respond(['error'=>'管理端验证失败'],403);
@@ -65,7 +65,7 @@ try{
         echo $json;
         exit;
     }
-    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>3,'backup_versions'=>[1,2,3]]);
+    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>4,'backup_versions'=>[1,2,3,4]]);
     if($method==='POST'&&$path==='/api/v1/items/batch')respond($store->batchItems($body));
     if($method==='POST'&&$path==='/api/v1/items/clear-archive')respond($store->clearArchive($body));
     if(preg_match('#^/api/v1/items/([1-9][0-9]*)/photo$#',$path,$m)){
@@ -85,6 +85,9 @@ try{
     if($method==='PUT'&&$path==='/api/v1/settings')respond($store->saveSettings($body));
     if($method==='POST'&&$path==='/api/v1/reminders')respond($store->saveReminder($body),201);
     if(preg_match('#^/api/v1/reminders/([1-9][0-9]*)(?:/(complete))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->saveReminder($body,(int)$m[1]));if($method==='DELETE'&&empty($m[2]))respond($store->deleteReminder((int)$m[1]));if($method==='POST'&&isset($m[2]))respond($store->completeReminder((int)$m[1],$body));}
+    if(in_array($method,['POST','PUT'],true)&&preg_match('#^/api/v1/lists(?:/[1-9][0-9]*)?$#',$path)&&array_key_exists('entries',$body)){
+        $typed=json_decode($raw);if(!is_array($typed->entries))throw new InvalidArgumentException('清单项目应为数组');
+    }
     if($method==='POST'&&$path==='/api/v1/lists')respond($store->saveList($body),201);
     if(preg_match('#^/api/v1/lists/([1-9][0-9]*)(?:/(entries|reset))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->saveList($body,(int)$m[1]));if($method==='DELETE'&&empty($m[2]))respond($store->deleteList((int)$m[1]));if($method==='POST'&&($m[2]??'')==='entries')respond($store->saveListEntry((int)$m[1],$body),201);if($method==='POST'&&($m[2]??'')==='reset')respond($store->resetList((int)$m[1]));}
     if(preg_match('#^/api/v1/list-entries/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->toggleEntry((int)$m[1],$body));if($method==='DELETE')respond($store->deleteEntry((int)$m[1]));}

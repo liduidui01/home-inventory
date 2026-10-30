@@ -43,7 +43,7 @@ class HouseholdSyncTest {
     }
     @Before fun create(){context=ApplicationProvider.getApplicationContext();name="tls-test-${HouseholdStore.randomId()}.db";store=HouseholdStore(context,name);vault=MemoryVault();client=HouseholdSync(context,store,vault,true)}
     @After fun close(){if(::client.isInitialized)client.close();if(::store.isInitialized)store.close();listOf(name,"$name-journal","$name-wal","$name-shm").forEach{File(context.filesDir,it).delete()}}
-    private inner class Server(count:Int,val supportV3:Boolean=true,val respond:(JSONObject,SSLSocket)->Unit):AutoCloseable {
+    private inner class Server(count:Int,val supportV4:Boolean=true,val respond:(JSONObject,SSLSocket)->Unit):AutoCloseable {
         private val executor=Executors.newSingleThreadExecutor()
         private val key=KeyStore.getInstance("PKCS12").apply{File(System.getProperty("household.test.tls")?:error("Synthetic TLS test key was not generated")).inputStream().use{load(it,"synthetic-only".toCharArray())}}
         private val managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply{init(key,"synthetic-only".toCharArray())}
@@ -56,7 +56,7 @@ class HouseholdSyncTest {
                 connection.soTimeout=15000;connection.startHandshake()
                 val input=DataInputStream(connection.inputStream);val length=input.readInt();require(length in 1..HouseholdSync.MAX_FRAME)
                 val bytes=ByteArray(length);input.readFully(bytes);val request=JSONObject(String(bytes,Charsets.UTF_8));synchronized(requests){requests.add(request)}
-                if(request.getString("op")=="capabilities"&&supportV3)reply(connection,obj("snapshot_versions" to org.json.JSONArray(listOf(1,2,3)),"schema" to 3,"max_frame" to HouseholdSync.MAX_FRAME))
+                if(request.getString("op")=="capabilities"&&supportV4)reply(connection,obj("snapshot_versions" to org.json.JSONArray(listOf(1,2,3,4)),"schema" to 4,"max_frame" to HouseholdSync.MAX_FRAME))
                 else{remaining--;respond(request,connection)}
             }}}catch(e:Throwable){e.printStackTrace();throw e}
         }
@@ -76,7 +76,7 @@ class HouseholdSyncTest {
         store.request("/items","POST",obj("name" to "手机原有物品"))
         val source=store.backup();source.getJSONObject("data").getJSONArray("items").getJSONObject(0).put("name","电脑物品")
         source.getJSONObject("data").getJSONArray("members").put(obj("id" to 2,"name" to "合成家人","invite_token" to JSONObject.NULL,"joined_at" to "2026-01-01 00:00:00"))
-        Server(2){request,socket->when(request.getString("op")){"pair"->reply(socket,pairResponse(request));"pull"->{assertEquals(3,request.getJSONObject("body").getInt("snapshot_version"));assertEquals(secret,request.getString("secret"));reply(socket,obj("snapshot" to source,"source" to "合成电脑"))};else->error("unexpected RPC")}}.use{server->
+        Server(2){request,socket->when(request.getString("op")){"pair"->reply(socket,pairResponse(request));"pull"->{assertEquals(4,request.getJSONObject("body").getInt("snapshot_version"));assertEquals(secret,request.getString("secret"));reply(socket,obj("snapshot" to source,"source" to "合成电脑"))};else->error("unexpected RPC")}}.use{server->
             pair(server);val preview=client.execute("previewDownload",obj("id" to computer))
             assertEquals("手机原有物品",store.state().getJSONArray("items").getJSONObject(0).getString("name"));assertNull(store.recoveryInfo())
             client.execute("applyDownload",obj("id" to preview.getString("id")))
@@ -114,6 +114,13 @@ class HouseholdSyncTest {
             pair(server);val before=store.revision()
             try{client.execute("upload",obj("id" to computer));fail("must require upgrade")}catch(expected:Exception){assertTrue(expected.message!!.contains("升级"))}
             assertEquals(before,store.revision());assertEquals(0,server.requests.count{it.getString("op")=="push"});assertNull(store.recoveryInfo());server.finish()
+        }
+    }
+    @Test fun schemaThreeComputerCannotDiscardTypedLists(){
+        Server(2,false){request,socket->if(request.getString("op")=="pair")reply(socket,pairResponse(request)) else reply(socket,obj("snapshot_versions" to org.json.JSONArray(listOf(1,2,3)),"schema" to 3))}.use{server->
+            pair(server);val before=store.revision()
+            try{client.execute("upload",obj("id" to computer));fail("must require schema4")}catch(expected:Exception){assertTrue(expected.message!!.contains("v1.6.0"))}
+            assertEquals(before,store.revision());assertEquals(0,server.requests.count{it.getString("op")=="push"});assertEquals("none",client.execute("checkTransfer",obj("id" to computer)).getString("state"));server.finish()
         }
     }
     @Test fun revokedIdentityDuringCapabilityCheckKeepsItsSpecificError(){

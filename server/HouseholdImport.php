@@ -83,9 +83,25 @@ class HouseholdImport
         }catch(\Throwable $e){$this->issue('', $e->getMessage(),true);}}
         $this->section='lists';
         foreach($document['lists']??[] as $index=>$raw){$this->row=$index+1;try{
-            $raw=$this->rowObject($raw);$r=['name'=>$this->text($raw['name']??'',true),'note'=>$this->optional($raw,'note','',fn($v)=>$this->longText($v)),'entries'=>[]];
+            $raw=$this->rowObject($raw);
+            $kind=$this->optional($raw,'kind','outing',function($v){if(!in_array($v,Store::LIST_KINDS,true))throw new InvalidArgumentException();return $v;});
+            $scene=$kind==='outfit'?null:$this->optional($raw,'scene','custom',function($v){if(!in_array($v,Store::LIST_SCENES,true))throw new InvalidArgumentException();return $v;});
+            if($kind==='outfit'&&isset($raw['scene'])&&$raw['scene']!=='')$this->issue('scene','穿搭不使用出门场景，已忽略');
+            $r=['name'=>$this->text($raw['name']??'',true),'note'=>$this->optional($raw,'note','',fn($v)=>$this->longText($v)),'kind'=>$kind,'scene'=>$scene,'entries'=>[]];
             $entries=$this->optional($raw,'entries',[],function($v){if(!is_array($v)||!array_is_list($v))throw new InvalidArgumentException();return $v;});
-            foreach($entries as $entryIndex=>$entry){try{$entry=$this->rowObject($entry);$e=['title'=>$this->text($entry['title']??'',true),'quantity'=>$this->optional($entry,'quantity',1,fn($v)=>$this->number($v,0.000001)),'checked'=>$this->optional($entry,'checked',false,function($v){if(!is_bool($v))throw new InvalidArgumentException();return $v;})];$key=$this->optional($entry,'item_key','',fn($v)=>$this->text($v));if($key!==''&&isset($keys[$key]))$e['item_key']=$key;elseif($key!=='')$this->issue('entries.item_key','清单关联不存在，作为普通文字项目');$r['entries'][]=$e;}catch(\Throwable $e){$this->issue('entries.'.($entryIndex+1),$e->getMessage(),true);}}
+            foreach($entries as $entryIndex=>$entry){try{
+                $entry=$this->rowObject($entry);
+                $checked=$this->optional($entry,'checked',false,function($v){if(!is_bool($v))throw new InvalidArgumentException();return $v;});
+                if($kind==='outfit'&&$checked){$this->issue('entries.checked','穿搭不使用待办勾选，已忽略');$checked=false;}
+                $slot=null;
+                if($kind==='outfit'){
+                    $slot=$this->optional($entry,'slot','accessory',function($v){if(!in_array($v,Store::OUTFIT_SLOTS,true))throw new InvalidArgumentException();return $v;});
+                    if(!isset($entry['slot'])||$entry['slot']==='')$this->issue('entries.slot','穿搭未填部位，暂放配饰');
+                }elseif(isset($entry['slot'])&&$entry['slot']!=='')$this->issue('entries.slot','出门清单不使用穿搭部位，已忽略');
+                $e=['title'=>$this->text($entry['title']??'',true),'quantity'=>$this->optional($entry,'quantity',1,fn($v)=>$this->number($v,0.000001)),'checked'=>$checked,'slot'=>$slot];
+                $key=$this->optional($entry,'item_key','',fn($v)=>$this->text($v));if($key!==''&&isset($keys[$key]))$e['item_key']=$key;elseif($key!=='')$this->issue('entries.item_key','清单关联不存在，作为普通文字项目');
+                $r['entries'][]=$e;
+            }catch(\Throwable $e){$this->issue('entries.'.($entryIndex+1),$e->getMessage(),true);}}
             $records['lists'][]=$r;
         }catch(\Throwable $e){$this->issue('', $e->getMessage(),true);}}
         $summary=['metadata'=>count($records['metadata']),'items'=>count($records['items']),'reminders'=>count($records['reminders']),'lists'=>count($records['lists']),'list_entries'=>array_sum(array_map(fn($r)=>count($r['entries']),$records['lists'])),'total_quantity'=>array_sum(array_column($records['items'],'quantity'))];
@@ -101,7 +117,7 @@ class HouseholdImport
             $records=$preview['records'];foreach($records['metadata'] as $record)$this->store->saveMetadata($record);
             $items=[];foreach($records['items'] as $record){$record['custom_values']=(array)$record['custom_values'];$result=$this->store->saveItem($record);if(isset($record['key']))$items[$record['key']]=$result['id'];}
             foreach($records['reminders'] as $record)$this->store->saveReminder($record);
-            foreach($records['lists'] as $record){$list=$this->store->saveList($record)['id'];foreach($record['entries'] as $entry){$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;$result=$this->store->saveListEntry($list,$entry);if($entry['checked'])$this->store->toggleEntry($result['id'],['checked'=>true]);}}
+            foreach($records['lists'] as $record){foreach($record['entries'] as &$entry)$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;unset($entry);$this->store->saveList($record);}
             $this->store->run('INSERT INTO import_batches(hash) VALUES(?)',[$preview['source_hash']]);
             return ['count'=>$preview['summary']['items'],'summary'=>$preview['summary'],'skipped'=>false,'duplicate'=>false];
         });

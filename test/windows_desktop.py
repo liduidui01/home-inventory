@@ -73,9 +73,11 @@ JAVASCRIPT = r'''
     await wait(()=>document.body.innerText.includes('已导入 3 条物品'),'Desktop full import did not finish');
     check((await getState()).items.length===4,'desktop import commits all XLSX rows without losing existing item');
 
-    window.confirm=()=>true;
     await wait(()=>!document.querySelector('[name="restore-file"]').disabled,'Restore action remained disabled');
     await realClick(document.querySelector('[name="restore-file"]').closest('label'));
+    await wait(()=>[...document.querySelectorAll('dialog[open]')].some(d=>d.textContent.includes('从完整备份恢复')),'Application restore confirmation did not open');
+    const confirmation=[...document.querySelectorAll('dialog[open]')].pop();
+    [...confirmation.querySelectorAll('button')].find(b=>b.textContent.trim()==='替换并恢复').click();
     await wait(()=>document.body.innerText.includes('备份已恢复'),'Desktop backup restore did not finish');
     const restored=(await getState()).items;
     check(restored.length===1&&restored[0].name==='桌面合成旅行杯','desktop JSON file picker restores the previously saved complete backup');

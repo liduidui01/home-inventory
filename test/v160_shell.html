@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>v1.6 搜索日历交互验收</title><style>iframe{width:100%;height:950px;border:0}pre{white-space:pre-wrap}</style><pre id="result" data-status="running">正在验证…</pre><iframe title="合成家庭应用"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[];
+const d=()=>frame.contentDocument,w=()=>frame.contentWindow,sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const wait=async(fn,label)=>{for(let n=0;n<400;n++){if(fn())return;await sleep(35)}throw Error(label+'；'+d()?.body.innerText.slice(0,1800))};
+const check=(condition,label)=>{if(!condition)throw Error(label);checks.push('PASS '+label)};
+const b=text=>[...d().querySelectorAll('button')].find(el=>el.textContent.trim()===text);
+const label=text=>[...d().querySelectorAll('[aria-label]')].find(el=>el.getAttribute('aria-label')===text);
+const top=()=>[...d().querySelectorAll('dialog[open]')].at(-1);
+const topButton=text=>[...top().querySelectorAll('button')].find(el=>el.textContent.trim()===text);
+const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))};
+const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'导航失败')};
+try{
+ frame.src='/items';await wait(()=>d()?.querySelector('.item-title-button'),'初始物品未读取');
+ d().querySelector('.global-search-trigger').click();await wait(()=>d().querySelector('[name="global-search"]'),'全局搜索未打开');fill('global-search','蓝色保温关键词');await wait(()=>d().querySelector('.global-result-open'),'备注搜索无结果');check(d().querySelector('.global-result-open').textContent.includes('日历牛奶'),'全局搜索能匹配备注并返回正确物品');
+ d().querySelector('.global-result-open').click();await wait(()=>d().querySelector('[name="name"]')?.value==='日历牛奶','未定位物品');check(w().location.search.includes('item='),'搜索使用精确编号定位并打开物品');
+ fill('name','未保存的牛奶草稿');topButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'未打开应用内放弃确认');check(top().textContent.includes('放弃修改'),'放弃修改使用应用确认框');topButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===1,'取消确认未返回草稿');check(d().querySelector('[name="name"]').value==='未保存的牛奶草稿','取消放弃保留底层草稿');
+ topButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'再次关闭未确认');topButton('放弃修改').click();await wait(()=>!top(),'确认后物品表单未关闭');
+ w().dispatchEvent(new (w().KeyboardEvent)('keydown',{key:'k',ctrlKey:true,bubbles:true}));await wait(()=>d().querySelector('[name="global-search"]'),'CtrlK未打开搜索');check(d().activeElement.name==='global-search','搜索快捷键聚焦输入框');fill('global-search','归档外套');await sleep(60);check(!d().querySelector('.global-result-open'),'默认搜索排除归档');d().querySelector('.search-archives input').click();await wait(()=>d().querySelector('.global-result-open'),'归档搜索无结果');d().querySelector('.global-result-open').click();await wait(()=>d().querySelector('[name="name"]')?.value==='归档外套','归档结果未打开');topButton('取消').click();await wait(()=>!top()&&d().querySelector('.archive-heading'),'归档编辑关闭后未保留范围');check(w().location.search.includes('scope=archive'),'关闭归档搜索结果保留原范围');d().querySelector('.global-search-trigger').click();await wait(()=>d().querySelector('[name="global-search"]'),'搜索未再次打开');fill('global-search','归档外套');d().querySelector('.search-archives input').click();await wait(()=>b('查看全部结果'),'搜索结果入口未显示');b('查看全部结果').click();await wait(()=>!top()&&d().querySelector('.archive-heading'),'归档结果未进入原物品页');check(d().querySelector('.item-title-button').textContent==='归档外套','归档范围和关键词被带入物品页');
+ await nav('/reminders');b('物品日历').click();await wait(()=>d().querySelector('.calendar-grid'),'日历未显示');
+ frame.src='/reminders?view=calendar&date=2028-02-29';await wait(()=>d()?.querySelector('[aria-label="2028-02-29，2条记录"]'),'闰年日历未显示');
+ check(d().querySelectorAll('.calendar-day button').length===0&&d().querySelectorAll('button.calendar-day').length===29,'闰年二月生成29个可选日期');check(d().querySelector('.calendar-detail').textContent.includes('日历牛奶')&&d().querySelector('.calendar-detail').textContent.includes('日历滤芯'),'日历同日显示到期物品和事项');check(!d().querySelector('.calendar-detail').textContent.includes('归档外套'),'到期日历排除归档物品');
+ fill('calendar-mode','purchase');await wait(()=>d().querySelector('.calendar-detail').textContent.includes('归档外套'),'购买日历未显示归档');check(d().querySelector('.calendar-detail').textContent.includes('已归档'),'购买日历保留归档标识');
+ label('下个月').click();await wait(()=>d().querySelector('.calendar-navigation h3').textContent.includes('3 月'),'月份切换失败');check(d().querySelectorAll('button.calendar-day').length===31,'三月日期数量正确');label('上个月').click();fill('calendar-mode','due');await wait(()=>label('2028-02-29，2条记录'),'到期模式未更新');label('2028-02-29，2条记录').click();await wait(()=>d().querySelector('.calendar-detail').textContent.includes('日历滤芯'),'事项明细未读取');
+ [...d().querySelectorAll('.calendar-detail button')].find(el=>el.textContent.includes('日历滤芯')).click();await wait(()=>d().querySelector('[name="name"]'),'日历事项未打开编辑');check(d().querySelector('[name="reminder-time"]').value==='19:30','日历编辑保持原提醒时刻');topButton('取消').click();await wait(()=>!top(),'关闭事项失败');
+ await nav('/settings');b('位置').click();await wait(()=>label('尾页位置'),'收纳资料首尾页未显示');label('尾页位置').click();await wait(()=>d().querySelectorAll('.metadata-list li').length===2,'尾页不正确');check(label('尾页位置').disabled,'尾页按钮正确禁用');label('首页位置').click();await wait(()=>d().querySelectorAll('.metadata-list li').length===40,'首页不正确');check(label('首页位置').disabled,'首页按钮正确禁用');
+ result.dataset.status='passed';result.textContent=checks.join('\n')+'\n'+checks.length+' shell checks passed';
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\nFAIL '+(error.stack||error)}
+</script></html>

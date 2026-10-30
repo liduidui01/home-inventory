@@ -4,13 +4,13 @@ const frame=document.querySelector('iframe'),result=document.querySelector('#res
 const d=()=>frame.contentDocument,w=()=>frame.contentWindow
 const wait=async(fn,label)=>{for(let n=0;n<300;n++){if(fn())return;await new Promise(r=>setTimeout(r,50))}throw new Error('超时：'+label+'；'+d()?.body?.innerText.slice(0,1200))}
 const check=(c,m)=>{if(!c)throw new Error(m);checks.push('PASS '+m)}
-const button=text=>[...d().querySelectorAll('main button')].find(b=>b.textContent.trim()===text)
+const button=text=>[...([...d().querySelectorAll('dialog[open]')].at(-1)||d()).querySelectorAll('button')].find(b=>b.textContent.trim()===text)
 const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);if(!el)throw new Error('缺少字段 '+name);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}
 const submit=()=>d().querySelector('dialog form').requestSubmit()
 const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'导航'+path)}
 const refresh=async()=>{d().querySelector('[aria-label="刷新共享数据"]').click();await new Promise(r=>setTimeout(r,150))}
 try{
- await wait(()=>d()?.querySelector('.summary-grid'),'首次加载');w().confirm=()=>true
+ await wait(()=>d()?.querySelector('.summary-grid'),'首次加载')
  check(d().querySelectorAll('.main-nav a').length===4,'只有物品、提醒、清单、设置四项导航')
  check(d().querySelectorAll('.summary-card').length===4,'主页提供全部、到期、库存不足、归档四个快捷面板')
  await nav('/settings');button('添加分类').click();await wait(()=>d().querySelector('dialog'),'分类弹窗');fill('value','旅行装备');button('增加字段').click();await wait(()=>d().querySelector('[aria-label="自定义字段1名称"]'),'自定义字段')
@@ -32,11 +32,11 @@ try{
  frame.style.width='320px';await new Promise(r=>setTimeout(r,100));check(d().documentElement.scrollWidth<=320,'320px 窄屏无横向溢出');frame.style.width='100%'
  await nav('/reminders');check(d().body.textContent.includes('旅行水杯')&&d().body.textContent.includes('需要补充'),'提醒页聚合物品到期和库存不足')
  button('添加事项').click();await wait(()=>d().querySelector('dialog'),'事项弹窗');fill('name','换滤芯');fill('due-date',new Date().toLocaleDateString('sv-SE'));fill('period-unit','month');await wait(()=>d().querySelector('[name=period-interval]'),'重复间隔展开');fill('period-interval',3);submit();await wait(()=>!d().querySelector('dialog')&&d().querySelector('[aria-label="完成换滤芯"]'),'周期已保存')
- d().querySelector('[aria-label="完成换滤芯"]').click();await wait(()=>d().body.textContent.includes('下次日期'),'事项完成');check(d().body.textContent.includes('下次日期'),'完成周期事项会显示下一次日期')
+ d().querySelector('[aria-label="完成换滤芯"]').click();await wait(()=>button('确认完成'),'事项应用内确认');button('确认完成').click();await wait(()=>d().body.textContent.includes('下次日期'),'事项完成');check(d().body.textContent.includes('下次日期'),'完成周期事项会显示下一次日期')
  await nav('/lists');button('新建清单').click();await wait(()=>d().querySelector('dialog'),'清单弹窗');fill('name','出门必带');submit();await wait(()=>!d().querySelector('dialog')&&d().querySelector('.entry-form'),'清单已保存')
- const select=d().querySelector('[name=list-item]');select.value=select.options[1].value;select.dispatchEvent(new Event('change',{bubbles:true}));await wait(()=>!d().querySelector('[name=entry-title]').required,'关联物品选择生效');d().querySelector('.entry-form').requestSubmit()
+ fill('entry-title','旅行水杯');d().querySelector('.entry-form').requestSubmit()
  await wait(()=>d().querySelector('.checklist-entries li'),'清单项目添加');const box=d().querySelector('.checklist-entries input[type=checkbox]');box.click();await wait(()=>d().querySelector('.checklist-entries label.done'),'勾选已保存');await refresh()
- check(d().querySelector('.checklist-entries input').checked,'组合清单关联物品，刷新后保留勾选')
+ check(d().querySelector('.checklist-entries input').checked,'出门清单手写项目，刷新后保留勾选')
  await nav('/settings');fill('invite-name','小林');d().querySelector('.invite-form').requestSubmit();await wait(()=>d().querySelector('[aria-label="家庭邀请链接"]'),'邀请链接')
  check(d().querySelector('[aria-label="家庭邀请链接"]').value.includes('/join/'),'家庭邀请生成可使用的本机链接')
  const invitationUrl=d().querySelector('[aria-label="家庭邀请链接"]').value

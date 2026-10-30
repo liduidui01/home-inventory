@@ -132,12 +132,12 @@ internal static class WindowsSyncProbe
                 Check(!(bool)Call(qr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", qr["nonce"], "name", "duplicate"))["ok"], "a used pairing QR cannot be replayed");
                 string secret = SyncJson.Text(first, "secret");
                 var capability = Result(Call(qr, "capabilities", firstId, secret, SyncJson.Map()));
-                Check(SyncJson.Number(capability, "schema") == 3 && SyncJson.Text(capability, "app_version") == "1.5.0", "authorized peers negotiate schema3 before transferring family data");
+                Check(SyncJson.Number(capability, "schema") == 4 && SyncJson.Text(capability, "app_version") == "1.6.0", "authorized peers negotiate schema4 before transferring family data");
                 Check(!(bool)Call(qr, "pull", firstId, secret, SyncJson.Map())["ok"], "old clients cannot download and silently discard reminder clocks or photographs");
-                var download = Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 3)));
+                var download = Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4)));
                 var snapshot = SyncJson.Object(download["snapshot"]);
-                Check(SyncJson.Number(snapshot, "version") == 3 && SyncJson.Text(snapshot, "format") == "household-backup", "an authenticated peer receives the complete v3 family backup format");
-                var legacy = SyncJson.Decode(SyncJson.Encode(snapshot)); legacy["version"] = 2;
+                Check(SyncJson.Number(snapshot, "version") == 4 && SyncJson.Text(snapshot, "format") == "household-backup", "an authenticated peer receives the complete v4 family backup format");
+                var legacy = SyncJson.Decode(SyncJson.Encode(snapshot)); legacy["version"] = 3;
                 Check(!(bool)Call(qr, "push", firstId, secret, SyncJson.Map("transfer_id", SyncJson.Random(16), "snapshot", legacy))["ok"], "old snapshots from network clients cannot overwrite the new family schema");
                 var tables = SyncJson.Object(snapshot["data"]);
                 tables["items"] = new object[] { SyncJson.Map("id", 1, "name", "合成旅行杯", "quantity", 2, "updated_by", 1, "tags_json", "[]", "custom_json", "{}", "reminder_time", "18:45") };
@@ -145,6 +145,8 @@ internal static class WindowsSyncProbe
                 using (var bitmap = new System.Drawing.Bitmap(2, 2))
                 using (var output = new MemoryStream()) { bitmap.SetPixel(0, 0, System.Drawing.Color.DarkGreen); bitmap.Save(output, System.Drawing.Imaging.ImageFormat.Jpeg); photo = output.ToArray(); }
                 tables["item_photos"] = new object[] { SyncJson.Map("item_id", 1, "mime", "image/jpeg", "data", Convert.ToBase64String(photo), "hash", SyncJson.Hash(photo)) };
+                tables["lists"] = new object[] { SyncJson.Map("id", 1, "name", "合成穿搭", "kind", "outfit", "scene", null) };
+                tables["list_entries"] = new object[] { SyncJson.Map("id", 1, "list_id", 1, "item_id", 1, "title", "合成衣物", "quantity", 1, "checked", 0, "slot", "upper") };
                 var refused = Task.Run(() => Call(qr, "push", firstId, secret, SyncJson.Map("transfer_id", SyncJson.Random(16), "snapshot", snapshot)));
                 var refusedOffer = Pending("upload"); Control("reject", SyncJson.Map("id", refusedOffer["id"]));
                 Check(!(bool)refused.GetAwaiter().GetResult()["ok"] && Items() == 0 && Control("status")["recovery"] == null, "rejecting a receive preserves inventory and does not create a recovery point");
@@ -158,6 +160,7 @@ internal static class WindowsSyncProbe
                 Check((bool)applied["applied"] && Items() == 1, "receiving approval applies the complete uploaded snapshot");
                 var received = SyncJson.Object(Snapshot()["data"]);
                 Check(SyncJson.Text(SyncJson.Object(((object[])received["items"])[0]), "reminder_time") == "18:45" && SyncJson.Text(SyncJson.Object(((object[])received["item_photos"])[0]), "hash") == SyncJson.Hash(photo), "TLS whole-snapshot overwrite retains reminder clocks and exact photograph bytes");
+                Check(SyncJson.Text(SyncJson.Object(((object[])received["lists"])[0]), "kind") == "outfit" && SyncJson.Text(SyncJson.Object(((object[])received["list_entries"])[0]), "slot") == "upper", "TLS overwrite retains typed outfit lists and clothing slots");
                 string recovery = SyncJson.Encode(Control("status")["recovery"]);
                 Check(Control("status")["recovery"] != null, "successful receive creates one local recovery point");
                 Result(Call(qr, "push", firstId, secret, pushBody));
@@ -180,7 +183,7 @@ internal static class WindowsSyncProbe
                 string secondId = SyncJson.Random(16);
                 var second = Pair(restartedQr, secondId, SyncJson.Number(first, "member_id"));
                 Result(Call(restartedQr, "unbind", secondId, SyncJson.Text(second, "secret"), SyncJson.Map()));
-                Check(!(bool)Call(restartedQr, "pull", secondId, SyncJson.Text(second, "secret"), SyncJson.Map("snapshot_version", 3))["ok"] && (bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 3))["ok"], "unbinding one device preserves the other device belonging to the same member");
+                Check(!(bool)Call(restartedQr, "pull", secondId, SyncJson.Text(second, "secret"), SyncJson.Map("snapshot_version", 4))["ok"] && (bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4))["ok"], "unbinding one device preserves the other device belonging to the same member");
                 var invite = SyncJson.Object(php.Call("invite", SyncJson.Map("name", "二维码受邀家人")));
                 var invitationQr = SyncJson.Decode(SyncJson.Text(Control("invitationQr", SyncJson.Map("token", invite["token"])), "qr"));
                 Check(SyncJson.Text(invitationQr, "invitation_token") == SyncJson.Text(invite, "token"), "a phone invitation QR retains its member-specific invitation token");
@@ -195,7 +198,7 @@ internal static class WindowsSyncProbe
                 Check(inviteRejected && !(bool)awaitingInvite.GetAwaiter().GetResult()["ok"], "revoking an invitation while pairing is pending prevents approval");
                 Check(!(bool)Call(invitationQr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", invitationQr["nonce"], "name", "失效邀请设备", "invitation_token", cancelledInvite["token"]))["ok"], "a revoked invitation never falls back to generic device binding");
                 Fixture("remove");
-                Check(!(bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 3))["ok"], "removing a member immediately rejects previously authorized TLS credentials");
+                Check(!(bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4))["ok"], "removing a member immediately rejects previously authorized TLS credentials");
                 var finalQr = SyncJson.Decode(SyncJson.Text(Control("refreshQr"), "qr"));
                 var closing = Task.Run(() => Call(finalQr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", finalQr["nonce"], "name", "关闭前未批准手机")));
                 Pending("pair");

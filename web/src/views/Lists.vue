@@ -1,70 +1,130 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
-import { ListChecks, Plus, RotateCcw, Trash2, Pencil, Search } from 'lucide-vue-next'
-import { api, state, load, messageOf } from '../store'
-import type { Checklist, ListEntry } from '../types'
+import {computed,reactive,ref,watch} from 'vue'
+import {ListChecks,Plus,RotateCcw,Trash2,Pencil,Search,Shirt,Package,ImagePlus} from 'lucide-vue-next'
+import {api,state,load,messageOf} from '../store'
+import type {Checklist,ListEntry,ListKind,OutfitSlot,OutingScene,Item} from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
-const selected = ref<number>()
-const current = computed(() => state.value.lists.find(list => list.id===selected.value) || state.value.lists[0])
-const busy=ref(false),error=ref(''),show=ref(false),editing=ref<Checklist>(),formError=ref('')
-const form=reactive({name:'',note:''}),entry=reactive({item_id:'',title:'',quantity:1})
-const itemQuery=ref(''),entryPage=ref(1),pageSize=50
+import ItemPhoto from '../components/ItemPhoto.vue'
+import {confirmAction as askConfirm} from '../lib/confirm'
+import {useSuccessMessage} from '../lib/feedback'
+import {preparePhoto} from '../lib/photos'
+import {scenes,slots} from '../lib/outings'
+import '../v160-views.css'
+interface DraftEntry {item_id:number|null;title:string;quantity:number;slot:OutfitSlot|null;checked:boolean}
+const selected=ref<number>(),typeFilter=ref<'all'|ListKind>('all')
+const lists=computed(()=>state.value.lists.filter(list=>typeFilter.value==='all'||list.kind===typeFilter.value))
+const current=computed(()=>lists.value.find(list=>list.id===selected.value)||lists.value[0])
+const busy=ref(false),error=ref(''),show=ref(false),editing=ref<Checklist>(),formError=ref(''),message=useSuccessMessage()
+const form=reactive({name:'',note:'',kind:'outing' as ListKind,scene:'custom' as OutingScene|null,entries:[] as DraftEntry[]})
+const entry=reactive({title:'',quantity:1}),entryPage=ref(1),draftPage=ref(1),pageSize=50
+const pickerSlot=ref<OutfitSlot>('upper'),itemQuery=ref(''),showUntagged=ref(false),pickerPage=ref(1)
 const checking=ref(new Set<number>()),checkedValues=ref(new Map<number,boolean>())
 const processing=computed(()=>busy.value||checking.value.size>0)
-const isChecked=(entry:ListEntry)=>checkedValues.value.get(entry.id)??Boolean(entry.checked)
-const doneCounts=computed(()=>new Map(state.value.lists.map(list=>[list.id,list.entries.reduce((count,entry)=>count+(isChecked(entry)?1:0),0)])))
+const isChecked=(row:ListEntry)=>checkedValues.value.get(row.id)??Boolean(row.checked)
+const doneCounts=computed(()=>new Map(state.value.lists.map(list=>[list.id,list.entries.reduce((n,row)=>n+(isChecked(row)?1:0),0)])))
 const readyCount=computed(()=>current.value?doneCounts.value.get(current.value.id)??0:0)
 const entryRows=computed(()=>current.value?.entries.slice((entryPage.value-1)*pageSize,entryPage.value*pageSize)||[])
-const available=computed(()=>state.value.items.filter(item=>!item.archived_at))
-const availableById=computed(()=>new Map(available.value.map(item=>[item.id,item])))
-const searchItems=computed(()=>available.value.map(item=>({item,search:(item.name+'\n'+item.location).toLowerCase()})))
-const itemMatches=computed(()=>{
-  const query=itemQuery.value.trim().toLowerCase()
-  return query?searchItems.value.filter(row=>row.search.includes(query)).map(row=>row.item):available.value
+const draftRows=computed(()=>form.entries.slice((draftPage.value-1)*pageSize,draftPage.value*pageSize))
+const itemsById=computed(()=>new Map(state.value.items.map(item=>[item.id,item])))
+const candidateItems=computed(()=>{
+ const text=itemQuery.value.trim().toLowerCase(),label=slots[pickerSlot.value]
+ return state.value.items.filter(item=>!item.archived_at&&(item.tags.includes(label)||(showUntagged.value&&!Object.values(slots).some(tag=>item.tags.includes(tag))))&&(!text||[item.name,item.location,item.category,...item.tags].join('\n').toLowerCase().includes(text)))
 })
-const itemChoices=computed(()=>{
-  const choices=itemMatches.value.slice(0,80)
-  const selected=availableById.value.get(Number(entry.item_id))
-  return selected&&!choices.some(item=>item.id===selected.id)?[selected,...choices.slice(0,79)]:choices
-})
-watch(()=>current.value?.id,()=>{entry.item_id='';entry.title='';entry.quantity=1;itemQuery.value='';entryPage.value=1})
+const pickerItems=computed(()=>candidateItems.value.slice((pickerPage.value-1)*30,pickerPage.value*30))
+const selectedKeys=computed(()=>new Set(form.entries.filter(row=>row.item_id!==null).map(row=>`${row.slot}:${row.item_id}`)))
+const outfitSections=computed(()=>Object.entries(slots).map(([key,label])=>({key:key as OutfitSlot,label,entries:current.value?.entries.filter(row=>row.slot===key)||[]})))
+watch([pickerSlot,itemQuery,showUntagged],()=>{pickerPage.value=1})
+watch(()=>current.value?.id,()=>{entry.title='';entry.quantity=1;entryPage.value=1})
 let initial=''
-function open(list?:Checklist){editing.value=list;form.name=list?.name||'';form.note=list?.note||'';formError.value='';initial=JSON.stringify(form);show.value=true}
-function close(){if(processing.value)return;if(JSON.stringify(form)!==initial&&!confirm('放弃尚未保存的修改？'))return;show.value=false}
-async function save(){if(processing.value)return;busy.value=true;formError.value='';try{const result=await api<{id:number}>('/lists'+(editing.value?'/'+editing.value.id:''),editing.value?'PUT':'POST',form);selected.value=result.id;show.value=false;await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}}
-async function add(){if(!current.value||processing.value)return;busy.value=true;error.value='';try{await api('/lists/'+current.value.id+'/entries','POST',entry);entry.item_id='';entry.title='';entry.quantity=1;itemQuery.value='';await load();entryPage.value=Math.max(1,Math.ceil((current.value?.entries.length||0)/pageSize))}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function toggle(entry:ListEntry,checked:boolean){
-  if(busy.value||checking.value.has(entry.id))return
-  checking.value.add(entry.id);checkedValues.value.set(entry.id,checked);error.value=''
-  try{await api('/list-entries/'+entry.id,'PUT',{checked});await load()}
-  catch(e){error.value=messageOf(e);await load()}
-  finally{checking.value.delete(entry.id);checkedValues.value.delete(entry.id)}
+function entryFrom(row:ListEntry):DraftEntry{return {item_id:row.item_id,title:row.title,quantity:row.quantity,slot:row.slot||null,checked:Boolean(row.checked)}}
+function open(list?:Checklist){
+ if(processing.value)return
+ editing.value=list;formError.value='';Object.assign(form,{name:list?.name||'',note:list?.note||'',kind:list?.kind||'outing',scene:list?.scene??(list?.kind==='outfit'?null:'custom'),entries:list?list.entries.map(entryFrom):[]})
+ itemQuery.value='';pickerSlot.value='upper';showUntagged.value=false;draftPage.value=pickerPage.value=1;initial=JSON.stringify(form);show.value=true
 }
-async function removeEntry(entry:ListEntry){if(processing.value)return;busy.value=true;error.value='';try{await api('/list-entries/'+entry.id,'DELETE');await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function removeList(){if(!current.value||processing.value||!confirm(`删除清单“${current.value.name}”？物品本身会保留。`))return;busy.value=true;error.value='';try{await api('/lists/'+current.value.id,'DELETE');selected.value=undefined;await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function reset(){if(!current.value||processing.value||!confirm('取消这张清单的全部勾选，准备下一次使用？'))return;busy.value=true;error.value='';try{await api('/lists/'+current.value.id+'/reset','POST');await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+async function close(){
+ if(processing.value)return
+ if(JSON.stringify(form)!==initial&&!await askConfirm({title:'放弃这张清单的修改？',message:'尚未保存的名称、项目和搭配将不保留。',confirmText:'放弃修改',danger:true}))return
+ if(!processing.value)show.value=false
+}
+async function changeKind(kind:ListKind){
+ if(editing.value||form.kind===kind||processing.value)return
+ if(form.entries.length&&!await askConfirm({title:'切换清单类型？',message:'切换后会清除这次尚未保存的项目。',confirmText:'切换类型'}))return
+ form.kind=kind;form.scene=kind==='outfit'?null:'custom';form.entries=[];draftPage.value=1
+}
+async function chooseScene(event:Event){
+ const value=(event.target as HTMLSelectElement).value as OutingScene,previous=form.scene||'custom'
+ if(form.entries.length&&!await askConfirm({title:'使用另一份场景模板？',message:'将用所选场景替换这次尚未保存的项目，之后仍可修改。',confirmText:'替换项目'})){(event.target as HTMLSelectElement).value=previous;return}
+ if(!form.name||form.name===scenes[previous].label+'清单')form.name=value==='custom'?'':scenes[value].label+'清单'
+ form.scene=value;form.entries=scenes[value].items.map(title=>({item_id:null,title,quantity:1,slot:null,checked:false}));draftPage.value=1
+}
+function addDraft(){form.entries.push({item_id:null,title:'',quantity:1,slot:null,checked:false});draftPage.value=Math.ceil(form.entries.length/pageSize)}
+function removeDraft(index:number){form.entries.splice(index,1);draftPage.value=Math.min(draftPage.value,Math.max(1,Math.ceil(form.entries.length/pageSize)))}
+function pick(item:Item){
+ const index=form.entries.findIndex(row=>row.slot===pickerSlot.value&&row.item_id===item.id)
+ if(index>=0)form.entries.splice(index,1)
+ else form.entries.push({item_id:item.id,title:item.name,quantity:1,slot:pickerSlot.value,checked:false})
+}
+async function tagItem(item:Item){
+ if(processing.value)return;busy.value=true;formError.value=''
+ try{const fresh=itemsById.value.get(item.id);if(!fresh)throw new Error('这件物品已不存在');await api('/items/'+item.id,'PUT',{...fresh,tags:[...new Set([...fresh.tags,slots[pickerSlot.value]])]});await load();message.value='已补充衣物部位标签'}catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+}
+async function uploadPhoto(item:Item,event:Event){
+ const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';if(!file||processing.value)return
+ busy.value=true;formError.value=''
+ try{await api('/items/'+item.id+'/photo','PUT',await preparePhoto(file));await load();message.value='衣物主图已保存，穿搭会引用这张图片'}catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+}
+async function save(){
+ if(processing.value)return;busy.value=true;formError.value=''
+ try{const result=await api<{id:number}>('/lists'+(editing.value?'/'+editing.value.id:''),editing.value?'PUT':'POST',{...form,entries:form.entries.map(row=>({...row,checked:form.kind==='outfit'?false:row.checked}))});selected.value=result.id;typeFilter.value='all';show.value=false;message.value=form.kind==='outfit'?'穿搭已保存':'出门清单已保存';await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+}
+async function add(){
+ if(!current.value||current.value.kind==='outfit'||processing.value)return;busy.value=true;error.value=''
+ try{await api('/lists/'+current.value.id+'/entries','POST',entry);entry.title='';entry.quantity=1;await load();entryPage.value=Math.max(1,Math.ceil((current.value?.entries.length||0)/pageSize))}catch(e){error.value=messageOf(e)}finally{busy.value=false}
+}
+async function toggle(row:ListEntry,checked:boolean){
+ if(!current.value||current.value.kind==='outfit'||busy.value||checking.value.has(row.id))return
+ checking.value.add(row.id);checkedValues.value.set(row.id,checked);error.value=''
+ try{await api('/list-entries/'+row.id,'PUT',{checked});await load()}catch(e){error.value=messageOf(e);await load()}finally{checking.value.delete(row.id);checkedValues.value.delete(row.id)}
+}
+async function removeEntry(row:ListEntry){if(processing.value)return;busy.value=true;error.value='';try{await api('/list-entries/'+row.id,'DELETE');await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+async function removeList(){
+ const list=current.value;if(!list||processing.value)return
+ if(!await askConfirm({title:list.kind==='outfit'?'删除这套穿搭？':'删除这张清单？',message:`将删除“${list.name}”及其项目，家中物品和衣物本身会保留。`,confirmText:'确认删除',danger:true})||processing.value)return
+ busy.value=true;error.value='';try{await api('/lists/'+list.id,'DELETE');selected.value=undefined;message.value='清单已删除';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}
+}
+async function reset(){
+ const list=current.value;if(!list||list.kind==='outfit'||processing.value)return
+ if(!await askConfirm({title:'重新准备这张清单？',message:'取消全部勾选，保留项目内容，方便下次复用。',confirmText:'重置勾选'})||processing.value)return
+ busy.value=true;error.value='';try{await api('/lists/'+list.id+'/reset','POST');message.value='清单已重置';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}
+}
 </script>
 <template>
-  <div class="list-tools"><p class="muted">把需要的东西放在一张清单里，准备好一件就勾选一件。</p><button class="button primary" :disabled="processing" @click="open()"><Plus :size="18" aria-hidden="true"/>新建清单</button></div>
-  <p v-if="error" class="action-message action-error" role="alert">{{error}}</p>
-  <div v-if="state.lists.length" class="checklist-layout">
-    <label class="select-field checklist-selector"><span>选择清单</span><select name="list-selection" :value="current?.id" :disabled="processing" @change="selected=Number(($event.target as HTMLSelectElement).value)"><option v-for="list in state.lists" :key="list.id" :value="list.id">{{list.name}}（{{doneCounts.get(list.id)||0}} / {{list.entries.length}}）</option></select></label>
-    <nav class="checklist-nav" aria-label="选择清单"><button v-for="list in state.lists" :key="list.id" class="checklist-choice" :class="{selected:current?.id===list.id}" :aria-pressed="current?.id===list.id" :disabled="processing" @click="selected=list.id"><ListChecks :size="18" aria-hidden="true"/><span>{{list.name}}<small>{{doneCounts.get(list.id)||0}} / {{list.entries.length}} 已准备</small></span></button></nav>
-    <section v-if="current" class="panel">
-      <div class="section-heading"><div><h2>{{current.name}}</h2><p v-if="current.note" class="muted small">{{current.note}}</p></div><div class="left-actions"><button class="icon-button" :aria-label="'编辑'+current.name" :disabled="processing" @click="open(current)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button" :aria-label="'删除'+current.name" :disabled="processing" @click="removeList"><Trash2 :size="17" aria-hidden="true"/></button></div></div>
-      <p class="list-count" aria-live="polite">已准备 {{readyCount}} / {{current.entries.length}} 项<span v-if="checking.size"> · 正在保存…</span></p>
-      <div v-if="current.entries.length" class="checklist-progress" aria-hidden="true"><span :style="{width:`${readyCount/current.entries.length*100}%`}"/></div>
-      <ul class="checklist-entries"><li v-for="entry in entryRows" :key="entry.id"><label :class="{done:isChecked(entry)}"><input type="checkbox" :checked="isChecked(entry)" :disabled="busy||checking.has(entry.id)" :aria-label="`勾选${entry.title}`" @change="toggle(entry,($event.target as HTMLInputElement).checked)"/><span><strong>{{entry.title}}</strong><small>{{entry.quantity}} {{entry.unit||'项'}}<template v-if="entry.item_id"> · {{entry.location||'未填写位置'}} · 现有 {{entry.available}} {{entry.unit}}<span v-if="entry.archived_at"> · 已归档</span></template></small></span></label><button class="icon-button subtle" :aria-label="'从清单移除'+entry.title" :disabled="processing" @click="removeEntry(entry)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul>
-      <p v-if="!current.entries.length" class="muted small">清单还是空的。在下方选择物品，或手写一个要准备的项目。</p>
-      <PageControls v-model:page="entryPage" :total="current.entries.length" :page-size="pageSize" :disabled="processing" label="清单项目"/>
-      <form class="entry-form" @submit.prevent="add">
-        <div class="item-picker"><label class="search-field"><Search :size="16" aria-hidden="true"/><span class="sr-only">查找要加入清单的物品</span><input v-model="itemQuery" name="list-item-search" type="search" :disabled="busy" placeholder="按物品名称或位置查找…"/></label><label class="select-field"><span>选择家中物品（可选）</span><select v-model="entry.item_id" name="list-item" :disabled="busy"><option value="">手写一个项目</option><option v-for="item in itemChoices" :key="item.id" :value="item.id">{{item.name}} · {{item.location||'未填写位置'}}</option></select></label><p v-if="itemMatches.length>80" class="muted small">显示前 80 条匹配物品，输入更具体的名称或位置可以继续查找。</p><p v-else-if="itemQuery&&!itemMatches.length" class="muted small">没有找到对应物品，仍可手写项目加入清单。</p></div>
-        <label class="standalone-field"><span>{{entry.item_id?'显示名称（留空沿用物品名）':'项目名称 *'}}</span><input v-model.trim="entry.title" name="entry-title" :required="!entry.item_id" :disabled="busy" placeholder="例如：身份证、出门关窗"/></label><label class="standalone-field"><span>数量</span><input v-model.number="entry.quantity" name="entry-quantity" type="number" min="0.01" step="0.01" required :disabled="busy"/></label><button class="button primary" :disabled="processing" type="submit">添加项目</button>
-      </form>
-      <button v-if="current.entries.length" class="button secondary" :disabled="processing" @click="reset"><RotateCcw :size="17" aria-hidden="true"/>重置勾选，再用一次</button>
-    </section>
-  </div>
-  <div v-else class="empty-state"><span class="empty-icon"><ListChecks :size="28" aria-hidden="true"/></span><h2>建立一张出门清单</h2><p>从出门必带的钥匙、证件开始，也可以整理旅行用品或应急包。</p><button class="button primary" @click="open()">新建第一张清单</button></div>
-  <Modal v-if="show" :title="editing?'编辑清单':'新建清单'" :busy="busy" @close="close"><form @submit.prevent="save"><fieldset class="plain-fieldset" :disabled="busy"><div class="form-grid"><label class="full"><span>清单名称 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：出门必带"/></label><label class="full"><span>备注</span><textarea v-model="form.note" rows="2"/></label></div></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal>
+ <div class="list-tools"><p class="muted">保存一套穿搭，或用一张出门清单准备好所需物品。</p><button class="button primary" :disabled="processing" @click="open()"><Plus :size="18" aria-hidden="true"/>新建清单</button></div>
+ <div class="metadata-tabs" role="group" aria-label="清单类型筛选"><button v-for="option in [{key:'all',label:'全部'},{key:'outfit',label:'衣物穿搭'},{key:'outing',label:'出门清单'}]" :key="option.key" class="button" :class="typeFilter===option.key?'primary':'secondary'" :aria-pressed="typeFilter===option.key" @click="typeFilter=option.key as typeof typeFilter">{{option.label}}</button></div>
+ <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
+ <div v-if="lists.length" class="checklist-layout">
+  <label class="select-field checklist-selector"><span>选择清单</span><select name="list-selection" :value="current?.id" :disabled="processing" @change="selected=Number(($event.target as HTMLSelectElement).value)"><option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}} · {{list.kind==='outfit'?'衣物穿搭':`${doneCounts.get(list.id)||0} / ${list.entries.length}`}}</option></select></label>
+  <nav class="checklist-nav" aria-label="选择清单"><button v-for="list in lists" :key="list.id" class="checklist-choice" :class="{selected:current?.id===list.id}" :aria-pressed="current?.id===list.id" :disabled="processing" @click="selected=list.id"><component :is="list.kind==='outfit'?Shirt:ListChecks" :size="18" aria-hidden="true"/><span>{{list.name}}<small>{{list.kind==='outfit'?`衣物穿搭 · ${list.entries.length} 件`:`${doneCounts.get(list.id)||0} / ${list.entries.length} 已准备`}}</small></span></button></nav>
+  <section v-if="current" class="panel">
+   <div class="section-heading list-detail-header"><div><span class="list-kind-chip">{{current.kind==='outfit'?'衣物穿搭':`出门清单 · ${scenes[current.scene||'custom']?.label||'自定义'}`}}</span><h2>{{current.name}}</h2><p v-if="current.note" class="muted small">{{current.note}}</p></div><div class="left-actions"><button class="icon-button" :aria-label="'编辑'+current.name" :disabled="processing" @click="open(current)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button" :aria-label="'删除'+current.name" :disabled="processing" @click="removeList"><Trash2 :size="17" aria-hidden="true"/></button></div></div>
+   <template v-if="current.kind==='outfit'"><p class="muted small">引用家中的衣物，不扣减库存。点击图片可以放大。</p><div class="outfit-sections"><section v-for="section in outfitSections" :key="section.key" class="outfit-slot-panel"><h3>{{section.label}} <span class="muted small">{{section.entries.length}} 件</span></h3><div class="outfit-pieces"><article v-for="piece in section.entries" :key="piece.id" class="outfit-piece"><ItemPhoto v-if="piece.item_id&&itemsById.get(piece.item_id)?.photo_hash" :id="piece.item_id" :hash="itemsById.get(piece.item_id)!.photo_hash!" :name="itemsById.get(piece.item_id)!.name"/><div v-else class="outfit-photo-empty"><Shirt :size="26" aria-hidden="true"/></div><strong>{{piece.item_id?itemsById.get(piece.item_id)?.name||piece.title:piece.title}}</strong><small>{{piece.quantity}} {{piece.unit||'件'}}<template v-if="piece.archived_at"> · 已归档</template><template v-if="!piece.item_id"> · 原衣物已删除</template><template v-if="piece.available===0"> · 当前库存为0</template></small><RouterLink v-if="piece.item_id" class="button secondary compact" :to="{path:'/items',query:{item:String(piece.item_id)}}">{{itemsById.get(piece.item_id)?.photo_hash?'查看衣物':'给衣物补图'}}</RouterLink></article></div><p v-if="!section.entries.length" class="muted small">尚未选择{{section.label}}。</p></section></div><button class="button secondary" :disabled="processing" style="margin-top:18px" @click="open(current)">调整这套搭配</button></template>
+   <template v-else><p class="list-count" aria-live="polite">已准备 {{readyCount}} / {{current.entries.length}} 项<span v-if="checking.size"> · 正在保存…</span></p><div v-if="current.entries.length" class="checklist-progress" aria-hidden="true"><span :style="{width:`${readyCount/current.entries.length*100}%`}"/></div>
+    <ul class="checklist-entries"><li v-for="row in entryRows" :key="row.id"><label :class="{done:isChecked(row)}"><input type="checkbox" :checked="isChecked(row)" :disabled="busy||checking.has(row.id)" :aria-label="`勾选${row.title}`" @change="toggle(row,($event.target as HTMLInputElement).checked)"/><span><strong>{{row.title}}</strong><small>{{row.quantity}} {{row.unit||'项'}}<template v-if="row.item_id"> · {{row.location||'未填写位置'}} · 现有 {{row.available}} {{row.unit}}<span v-if="row.archived_at"> · 已归档</span></template></small></span></label><button class="icon-button subtle" :aria-label="'从清单移除'+row.title" :disabled="processing" @click="removeEntry(row)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul>
+    <p v-if="!current.entries.length" class="muted small">清单还是空的，可以在下方手写一个项目。</p><PageControls v-model:page="entryPage" :total="current.entries.length" :page-size="pageSize" :disabled="processing" label="清单项目"/>
+    <form class="entry-form outing-entry-form" @submit.prevent="add"><label class="standalone-field"><span>项目名称 *</span><input v-model.trim="entry.title" name="entry-title" required :disabled="busy" placeholder="例如：身份证、出门关窗"/></label><label class="standalone-field"><span>数量</span><input v-model.number="entry.quantity" name="entry-quantity" type="number" min="0.000001" step="any" required :disabled="busy"/></label><button class="button primary" :disabled="processing" type="submit">添加项目</button></form><button v-if="current.entries.length" class="button secondary" :disabled="processing" @click="reset"><RotateCcw :size="17" aria-hidden="true"/>重置勾选，再用一次</button>
+   </template>
+  </section>
+ </div>
+ <div v-else class="empty-state"><span class="empty-icon"><ListChecks :size="28" aria-hidden="true"/></span><h2>{{state.lists.length?'还没有这种清单':'从出门准备或一套穿搭开始'}}</h2><p>旅游、上班、运动可以直接使用场景模板；穿搭按部位选择衣物。</p><button class="button primary" @click="open()">新建第一张清单</button></div>
+ <Modal v-if="show" :title="editing?'编辑清单':'新建清单'" :busy="processing" @close="close"><form @submit.prevent="save"><fieldset class="plain-fieldset" :disabled="processing">
+  <div v-if="!editing" class="list-kind-options" role="group" aria-label="新建清单类型"><button type="button" aria-label="新建出门清单" :aria-pressed="form.kind==='outing'" @click="changeKind('outing')"><strong>出门清单</strong><small>按场景准备，逐项勾选。</small></button><button type="button" aria-label="新建衣物穿搭" :aria-pressed="form.kind==='outfit'" @click="changeKind('outfit')"><strong>衣物穿搭</strong><small>按部位选衣物，保存整套搭配。</small></button></div>
+  <div class="form-grid"><label v-if="form.kind==='outing'"><span>出门场景</span><select name="list-scene" :value="form.scene" @change="chooseScene"><option v-for="(scene,key) in scenes" :key="key" :value="key">{{scene.label}}</option></select></label><label :class="{full:form.kind==='outfit'}"><span>清单名称 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：周末出游、周一通勤"/></label><label class="full"><span>备注</span><textarea v-model="form.note" name="list-note" rows="2"/></label></div>
+  <template v-if="form.kind==='outing'"><h3 class="subheading">核对项目</h3><p class="muted small">模板中的内容都可以调整；已有勾选及关联会保留。</p><ul class="outing-drafts"><li v-for="(row,index) in draftRows" :key="(draftPage-1)*pageSize+index"><input v-model.trim="row.title" :name="`draft-title-${(draftPage-1)*pageSize+index}`" :aria-label="`项目${(draftPage-1)*pageSize+index+1}名称`" required placeholder="项目名称"/><input v-model.number="row.quantity" type="number" min="0.000001" step="any" required :aria-label="`项目${index+1}数量`"/><button class="icon-button" type="button" :aria-label="'移除草稿项目'+row.title" @click="removeDraft((draftPage-1)*pageSize+index)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul><PageControls v-model:page="draftPage" :total="form.entries.length" :page-size="pageSize" :disabled="processing" label="清单草稿"/><button type="button" class="button secondary" @click="addDraft"><Plus :size="16" aria-hidden="true"/>增加项目</button></template>
+  <template v-else><h3 class="subheading outfit-form-heading">按部位搭配</h3><p class="muted small">每个部位可以选多件，未填齐也能保存；衣物本身和主图会被复用。</p><div class="outfit-picker-tabs" role="group" aria-label="选择搭配部位"><button v-for="(label,key) in slots" :key="key" class="button" type="button" :class="pickerSlot===key?'primary':'secondary'" :aria-pressed="pickerSlot===key" @click="pickerSlot=key">{{label}}</button></div><label class="search-field"><Search :size="17" aria-hidden="true"/><span class="sr-only">搜索搭配衣物</span><input v-model="itemQuery" name="outfit-search" type="search" placeholder="按衣物名称、位置或标签搜索"/></label><label class="outfit-untagged"><input v-model="showUntagged" name="outfit-untagged" type="checkbox"/>也显示尚未标记部位的物品</label>
+   <div class="outfit-picker-grid"><div v-for="item in pickerItems" :key="item.id" class="outfit-picker-card" :class="{'outfit-piece-selected':selectedKeys.has(`${pickerSlot}:${item.id}`)}"><label class="outfit-check"><input type="checkbox" :checked="selectedKeys.has(`${pickerSlot}:${item.id}`)" :aria-label="`选择${slots[pickerSlot]}衣物${item.name}`" @change="pick(item)"/></label><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name"/><Package v-else :size="26" aria-hidden="true"/><div class="outfit-picker-label"><strong>{{item.name}}</strong><small>{{item.location||'未填写位置'}} · {{item.quantity}} {{item.unit}}</small><small v-if="item.quantity===0">当前库存为0，仍可记录搭配</small><div class="outfit-picker-actions"><button v-if="!item.tags.includes(slots[pickerSlot])" type="button" class="button secondary compact" @click="tagItem(item)">标为{{slots[pickerSlot]}}</button><label class="button secondary compact photo-file-button"><ImagePlus :size="14" aria-hidden="true"/>{{item.photo_hash?'换图':'补图'}}<input type="file" accept="image/jpeg,image/png,image/webp" :aria-label="`给${item.name}补图`" @change="uploadPhoto(item,$event)"/></label></div></div></div></div><p v-if="!candidateItems.length" class="outfit-picker-empty">没有符合条件的衣物。可显示未标记物品，给衣物补上“{{slots[pickerSlot]}}”标签，再选择搭配。</p><PageControls v-model:page="pickerPage" :total="candidateItems.length" :page-size="30" :disabled="processing" label="候选衣物"/>
+   <h3 class="subheading">已选择 {{form.entries.length}} 件</h3><ul class="outfit-picked-list"><li v-for="(piece,index) in form.entries" :key="`${piece.slot}:${piece.item_id}:${index}`"><span>{{slots[piece.slot||'accessory']}} · {{piece.item_id?itemsById.get(piece.item_id)?.name||piece.title:piece.title}}<small v-if="!piece.item_id">（原衣物已删除）</small></span><button class="icon-button" type="button" :aria-label="'移除搭配'+piece.title" @click="form.entries.splice(index,1)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul>
+  </template>
+ </fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="processing" @click="close">取消</button><button class="button primary" :disabled="processing" type="submit">{{busy?'正在保存…':'保存'}}</button></footer></form></Modal>
 </template>

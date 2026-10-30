@@ -17,21 +17,47 @@ namespace HomeInventory.Desktop
         {
             Text = "家中物品 · 正在启动";
             Icon = DesktopWindow.LoadApplicationIcon();
-            ClientSize = new Size(420, 176);
+            ClientSize = new Size(460, 224);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             StartPosition = FormStartPosition.CenterScreen;
             MaximizeBox = false;
             MinimizeBox = false;
             Font = new Font("Microsoft YaHei UI", 10F);
             BackColor = Color.FromArgb(246, 245, 241);
-            message = new Label { Text = "正在打开你的家庭收纳空间…", AutoSize = false, Bounds = new Rectangle(24, 24, 372, 36) };
-            ProgressBar progress = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Bounds = new Rectangle(24, 70, 372, 8) };
-            cancel = new Button { Text = "取消启动", Bounds = new Rectangle(296, 112, 100, 34) };
+            AutoScaleMode = AutoScaleMode.Dpi;
+            Label heading = new Label { Text = "家中物品", Font = new Font(Font.FontFamily, 17F, FontStyle.Bold), ForeColor = Color.FromArgb(40, 99, 78), Bounds = new Rectangle(28, 24, 400, 40) };
+            message = new Label { Text = "正在打开你的家庭收纳空间…", AutoSize = false, ForeColor = Color.FromArgb(96,113,103), Bounds = new Rectangle(28, 76, 404, 36) };
+            ProgressBar progress = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Bounds = new Rectangle(28, 126, 404, 8) };
+            cancel = new Button { Text = "取消启动", Bounds = new Rectangle(320, 164, 112, 40), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.FromArgb(40,99,78) };
             cancel.Click += delegate { Close(); };
             CancelButton = cancel;
             Controls.Add(message);
+            Controls.Add(heading);
             Controls.Add(progress);
             Controls.Add(cancel);
+        }
+
+        public static void ShowFailure(string reason)
+        {
+            using (Form window = new Form())
+            {
+                window.Text = "家中物品 · 启动未完成";
+                window.Icon = DesktopWindow.LoadApplicationIcon();
+                window.Font = new Font("Microsoft YaHei UI", 10F);
+                window.AutoScaleMode = AutoScaleMode.Dpi;
+                window.ClientSize = new Size(540, 326);
+                window.FormBorderStyle = FormBorderStyle.FixedDialog;
+                window.StartPosition = FormStartPosition.CenterScreen;
+                window.MaximizeBox = false; window.MinimizeBox = false;
+                window.BackColor = Color.FromArgb(246,245,241);
+                Label title = new Label { Text = "暂时无法打开家中物品", Font = new Font(window.Font.FontFamily, 16F, FontStyle.Bold), ForeColor = Color.FromArgb(40,99,78), Bounds = new Rectangle(28,24,484,40) };
+                Label description = new Label { Text = "请查看原因后重新打开应用。已保存的家庭数据仍保留在本机。", ForeColor = Color.FromArgb(96,113,103), Bounds = new Rectangle(28,76,484,48) };
+                TextBox details = new TextBox { Text = reason, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(28,136,484,104) };
+                Button close = new Button { Text = "关闭", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(40,99,78), ForeColor = Color.White, Bounds = new Rectangle(400,262,112,40) };
+                window.Controls.Add(title); window.Controls.Add(description); window.Controls.Add(details); window.Controls.Add(close);
+                window.AcceptButton = close; window.CancelButton = close;
+                window.ShowDialog();
+            }
         }
 
         public static bool WaitFor(Func<bool> start, Action requestStop)

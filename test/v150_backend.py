@@ -34,7 +34,7 @@ def cli(directory,operation,**body):
 
 def run(url,directory):
     c=api.Client(url)
-    check(c.call('/health')['schema']==3,'health reports schema 3')
+    check(c.call('/health')['schema']==4,'health reports schema 4')
     item=c.call('/items',{'name':'带主图的食品','quantity':2,'unit':'千克','due_date':'2026-11-30','reminder_time':'19:35','photo':photo()},status=201)['id']
     s=c.state();row=next(x for x in s['items'] if x['id']==item)
     check(row['reminder_time']=='19:35' and row['photo_hash'] and 'data' not in row,'state includes reminder clock/photo hash without image payload')
@@ -106,12 +106,12 @@ def run(url,directory):
         check(not preview['can_commit'] and preview['errors'],'missing/invalid required inventory field blocks import '+str(item_doc))
     c.call('/household-import/preview',{'document':{'format':'household-import','version':1,'items':{}}},status=422)
     c.call(f'/items/{tea["id"]}/photo',photo(),method='PUT')
-    full=c.call('/backup');check(full['version']==3 and {'item_photos','import_batches'}<=set(full['data']),'v3 full snapshot includes photos and household import dedup records')
+    full=c.call('/backup');check(full['version']==4 and {'item_photos','import_batches'}<=set(full['data']),'v4 full snapshot includes photos and household import dedup records')
     c.call(f'/items/{tea["id"]}/photo',method='DELETE')
     c.call('/backup/restore',full)
-    check(c.call(f'/items/{tea["id"]}/photo')['data']==photo()['data'] and c.call('/backup')['data']==full['data'],'v3 restore reproduces photo bytes and every family table')
+    check(c.call(f'/items/{tea["id"]}/photo')['data']==photo()['data'] and c.call('/backup')['data']==full['data'],'v4 restore reproduces photo bytes and every family table')
     with sqlite3.connect(directory/'household.db') as db:
-        check(db.execute('SELECT typeof(data) FROM item_photos').fetchone()[0]=='blob','v3 restore retains native BLOB affinity for picture bytes')
+        check(db.execute('SELECT typeof(data) FROM item_photos').fetchone()[0]=='blob','v4 restore retains native BLOB affinity for picture bytes')
     corrupt=copy.deepcopy(full);corrupt['data']['item_photos'][0]['hash']='0'*64
     c.call('/backup/restore',corrupt,status=422)
     check(c.call('/backup')['data']==full['data'],'photo hash corruption cannot damage existing family data')
@@ -130,7 +130,7 @@ def run(url,directory):
     undone=cli(directory,'undo',expected_revision=cli(directory,'status')['data']['revision'])
     check(undone['ok'] and c.call('/backup')['data']==original['data'] and cli(directory,'status')['data']['recovery'] is None,'undo recovers exact photo snapshot and consumes the sole recovery point')
     # A schema-2 fixture must upgrade in place while retaining business identity.
-    check(c.call('/health')['backup_versions']==[1,2,3],'health advertises readable snapshot versions')
+    check(c.call('/health')['backup_versions']==[1,2,3,4],'health advertises readable snapshot versions')
 
 def migration():
     with tempfile.TemporaryDirectory(prefix='household-v150-migration-') as temp:
@@ -149,7 +149,7 @@ def migration():
         with sqlite3.connect(directory/'household.db') as db:
             after={table:db.execute('SELECT '+','.join(columns[table])+' FROM '+table).fetchall() for table in tables}
             check(after==before,'schema 2 migration preserves all existing columns and identities')
-            check(db.execute('PRAGMA user_version').fetchone()[0]==3 and db.execute('SELECT reminder_time FROM items').fetchone()[0]=='09:00' and db.execute('SELECT reminder_time FROM reminders').fetchone()[0]=='09:00','schema 3 migration supplies default reminder clocks')
+            check(db.execute('PRAGMA user_version').fetchone()[0]==4 and db.execute('SELECT reminder_time FROM items').fetchone()[0]=='09:00' and db.execute('SELECT reminder_time FROM reminders').fetchone()[0]=='09:00','schema 4 migration supplies default reminder clocks')
 
 if __name__=='__main__':
     migration()

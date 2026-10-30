@@ -112,12 +112,23 @@ internal class HouseholdImport(private val store:HouseholdStore) {
             row=index+1
             if(raw !is JSONObject){issue("","清单应为对象",true);return@forEachIndexed}
             val target=HouseholdStore.json("name" to requiredText(raw,"name"),"note" to optText(raw,"note"));val entries=JSONArray()
+            val kind=optional(raw,"kind","outing"){store.listKind(it)}
+            val scene=if(kind=="outfit")JSONObject.NULL else optional<Any>(raw,"scene","custom"){store.listScene(kind,it)?:"custom"}
+            if(kind=="outfit"&&raw.value("scene")!=null&&raw.value("scene")!="")issue("scene","穿搭不使用出门场景，已忽略")
+            target.put("kind",kind).put("scene",scene)
             val source=raw.value("entries")?:JSONArray()
             if(source !is JSONArray)issue("entries","清单项目应为数组，已忽略")
             else source.values().forEachIndexed{entryIndex,entry->
                 if(entry !is JSONObject){issue("entries.${entryIndex+1}","清单项目应为对象",true);return@forEachIndexed}
                 val title=requiredText(entry,"title")
                 val record=HouseholdStore.json("title" to title,"quantity" to optional(entry,"quantity",1.0){store.number(it,0.000001,"清单数量")},"checked" to optional(entry,"checked",false){require(it is Boolean){"勾选状态不正确"};it})
+                val slot=if(kind=="outfit"){
+                    if(entry.value("slot")==null||entry.value("slot")==""){issue("entries.${entryIndex+1}.slot","穿搭部位未填写，已作为配饰");"accessory"}
+                    else optional(entry,"slot","accessory"){store.listSlot(kind,it)?:"accessory"}
+                }else JSONObject.NULL
+                if(kind=="outing"&&entry.value("slot")!=null&&entry.value("slot")!="")issue("entries.${entryIndex+1}.slot","出门清单不使用穿搭部位，已忽略")
+                record.put("slot",slot)
+                if(kind=="outfit"&&record.getBoolean("checked")){issue("entries.${entryIndex+1}.checked","穿搭不使用待办勾选，已忽略");record.put("checked",false)}
                 val key=optText(entry,"item_key")
                 if(key.isNotEmpty()){if(key in keys)record.put("item_key",key) else issue("entries.${entryIndex+1}.item_key","关联物品不存在，已作为文字项目")}
                 entries.put(record)
@@ -141,8 +152,8 @@ internal class HouseholdImport(private val store:HouseholdStore) {
         records.getJSONArray("items").objects().forEach{d->val id=store.saveItem(d,null).getLong("id");d.value("key")?.let{ids[it.toString()]=id}}
         records.getJSONArray("reminders").objects().forEach{store.saveReminder(it,null)}
         records.getJSONArray("lists").objects().forEach{d->
-            val id=store.saveList(d,null).getLong("id")
-            d.getJSONArray("entries").objects().forEach{entry->entry.value("item_key")?.let{ids[it.toString()]?.let{id->entry.put("item_id",id)}};val item=store.saveEntry(id,entry).getLong("id");if(entry.optBoolean("checked"))store.exec("UPDATE list_entries SET checked=1 WHERE id=?",item)}
+            d.getJSONArray("entries").objects().forEach{entry->entry.value("item_key")?.let{ids[it.toString()]?.let{id->entry.put("item_id",id)}}}
+            store.saveList(d,null)
         }
         store.exec("INSERT INTO import_batches(hash) VALUES(?)",preview.getString("source_hash"))
         HouseholdStore.json("count" to records.getJSONArray("items").length(),"summary" to preview.getJSONObject("summary"),"skipped" to false,"duplicate" to false)

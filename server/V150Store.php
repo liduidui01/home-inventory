@@ -65,13 +65,17 @@ trait V150Store
         $photo=$d===null?null:$this->decodePhoto($d);
         return $this->transaction(function()use($id,$photo){if(!$this->one('SELECT id FROM items WHERE id=?',[$id]))throw new InvalidArgumentException('物品不存在');$this->writePhoto($id,$photo);$this->run('UPDATE items SET updated_at=CURRENT_TIMESTAMP,updated_by=? WHERE id=?',[$this->memberId,$id]);$this->history($id,'photo',$photo===null?'移除物品主图':'保存物品主图');return ['saved'=>true,'photo_hash'=>$photo['hash']??null];});
     }
-    private function backupV3():array{
-        return $this->transaction(function(){$data=[];foreach(self::BACKUP_TABLES as $table){$data[$table]=$this->all("SELECT * FROM $table");if($table==='item_photos')foreach($data[$table] as &$row)$row['data']=base64_encode($row['data']);unset($row);}return ['format'=>'household-backup','version'=>3,'exported_at'=>date(DATE_ATOM),'data'=>$data];});
+    private function backupCurrent():array{
+        return $this->transaction(function(){$data=[];foreach(self::BACKUP_TABLES as $table){$data[$table]=$this->all("SELECT * FROM $table");if($table==='item_photos')foreach($data[$table] as &$row)$row['data']=base64_encode($row['data']);unset($row);}return ['format'=>'household-backup','version'=>4,'exported_at'=>date(DATE_ATOM),'data'=>$data];});
     }
-    private function restoreV3(array $body):array{
-        if(($body['format']??'')!=='household-backup'||!in_array($body['version']??0,[1,2,3],true)||!is_array($body['data']??null))throw new InvalidArgumentException('不是此应用的完整备份，较新格式请升级应用');
+    private function restoreCurrent(array $body):array{
+        if(($body['format']??'')!=='household-backup'||!in_array($body['version']??0,[1,2,3,4],true)||!is_array($body['data']??null))throw new InvalidArgumentException('不是此应用的完整备份，较新格式请升级应用');
         if($body['version']===1)$body['data']['import_sources']=[];
         if($body['version']<3){$body['data']['item_photos']=[];$body['data']['import_batches']=[];foreach(['items','reminders'] as $table){foreach($body['data'][$table]??[] as $index=>$row){$row['reminder_time']='09:00';$body['data'][$table][$index]=$row;}}}
+        if($body['version']<4){
+            foreach($body['data']['lists']??[] as $index=>$row){$row['kind']='outing';$row['scene']='custom';$body['data']['lists'][$index]=$row;}
+            foreach($body['data']['list_entries']??[] as $index=>$row){$row['slot']=null;$body['data']['list_entries'][$index]=$row;}
+        }
         foreach(self::BACKUP_TABLES as $table)if(!is_array($body['data'][$table]??null))throw new InvalidArgumentException('备份缺少数据表：'.$table);
         if(array_diff(array_keys($body['data']),self::BACKUP_TABLES))throw new InvalidArgumentException('备份包含未知数据表');
         $this->validateBackup($body['data']);

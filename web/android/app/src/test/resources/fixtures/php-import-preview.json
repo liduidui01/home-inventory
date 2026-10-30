@@ -1,1 +1,122 @@
-{"records": {"metadata": [{"kind": "category", "value": "藏品", "fields": ["purchase"], "custom_fields": [{"key": "field_1", "label": "编号", "type": "text"}]}], "items": [{"name": "合成杯子", "quantity": 2, "location": "", "category": "藏品", "state": "", "brand": "", "unit": "件", "season": "", "note": "口述整理", "min_quantity": null, "price": null, "due_date": null, "purchased_date": null, "shelf_life_days": null, "reminder_days": 7, "reminder_time": "09:00", "tags": ["旅行"], "custom_values": {"field_1": "007"}, "key": "cup"}, {"name": "牙刷", "quantity": 1.5, "location": "", "category": "未分类", "state": "", "brand": "", "unit": "件", "season": "", "note": "", "min_quantity": null, "price": null, "due_date": null, "purchased_date": null, "shelf_life_days": null, "reminder_days": 7, "reminder_time": "09:00", "tags": [], "custom_values": {}}], "reminders": [{"name": "换滤芯", "due_date": "2027-01-01", "reminder_days": 7, "reminder_time": "09:00", "period_interval": 1, "period_unit": "none", "note": ""}], "lists": [{"name": "出门", "note": "", "entries": [{"title": "杯子", "quantity": 1, "checked": false, "item_key": "cup"}]}]}, "summary": {"metadata": 1, "items": 2, "reminders": 1, "lists": 1, "list_entries": 1, "total_quantity": 3.5}, "errors": [], "warnings": [{"section": "metadata", "row": 1, "field": "value", "message": "已有同名资料，保留现有配置"}, {"section": "items", "row": 2, "field": "category", "message": "未知分类，已放入未分类"}], "hash": "1e9a984f1306752bfc2041344c2272a204af0103828d0812a36824e9d0b80075", "source_hash": "340e0933f1c6fa4f8dec68fea0358b0ee3427a54324d61c8a201027325120c7f", "duplicate": false, "can_commit": true}
+{
+    "records": {
+        "metadata": [
+            {
+                "kind": "category",
+                "value": "藏品",
+                "fields": [
+                    "purchase"
+                ],
+                "custom_fields": [
+                    {
+                        "key": "field_1",
+                        "label": "编号",
+                        "type": "text"
+                    }
+                ]
+            }
+        ],
+        "items": [
+            {
+                "name": "合成杯子",
+                "quantity": 2,
+                "location": "",
+                "category": "藏品",
+                "state": "",
+                "brand": "",
+                "unit": "件",
+                "season": "",
+                "note": "口述整理",
+                "min_quantity": null,
+                "price": null,
+                "due_date": null,
+                "purchased_date": null,
+                "shelf_life_days": null,
+                "reminder_days": 7,
+                "reminder_time": "09:00",
+                "tags": [
+                    "旅行"
+                ],
+                "custom_values": {
+                    "field_1": "007"
+                },
+                "key": "cup"
+            },
+            {
+                "name": "牙刷",
+                "quantity": 1.5,
+                "location": "",
+                "category": "未分类",
+                "state": "",
+                "brand": "",
+                "unit": "件",
+                "season": "",
+                "note": "",
+                "min_quantity": null,
+                "price": null,
+                "due_date": null,
+                "purchased_date": null,
+                "shelf_life_days": null,
+                "reminder_days": 7,
+                "reminder_time": "09:00",
+                "tags": [],
+                "custom_values": {}
+            }
+        ],
+        "reminders": [
+            {
+                "name": "换滤芯",
+                "due_date": "2027-01-01",
+                "reminder_days": 7,
+                "reminder_time": "09:00",
+                "period_interval": 1,
+                "period_unit": "none",
+                "note": ""
+            }
+        ],
+        "lists": [
+            {
+                "name": "出门",
+                "note": "",
+                "kind": "outing",
+                "scene": "custom",
+                "entries": [
+                    {
+                        "title": "杯子",
+                        "quantity": 1,
+                        "checked": false,
+                        "slot": null,
+                        "item_key": "cup"
+                    }
+                ]
+            }
+        ]
+    },
+    "summary": {
+        "metadata": 1,
+        "items": 2,
+        "reminders": 1,
+        "lists": 1,
+        "list_entries": 1,
+        "total_quantity": 3.5
+    },
+    "errors": [],
+    "warnings": [
+        {
+            "section": "metadata",
+            "row": 1,
+            "field": "value",
+            "message": "已有同名资料，保留现有配置"
+        },
+        {
+            "section": "items",
+            "row": 2,
+            "field": "category",
+            "message": "未知分类，已放入未分类"
+        }
+    ],
+    "hash": "6e2318dd8534f3b25eae4cb39e7c24115daeff71f31d422df1b33a0198046b19",
+    "source_hash": "340e0933f1c6fa4f8dec68fea0358b0ee3427a54324d61c8a201027325120c7f",
+    "duplicate": false,
+    "can_commit": true
+}

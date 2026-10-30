@@ -37,7 +37,7 @@ public class MainActivity extends BridgeActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 if (getBridge() == null || getBridge().getWebView() == null) { moveTaskToBack(true); return; }
-                getBridge().getWebView().evaluateJavascript("(function(){var d=document.querySelector('dialog[open]');if(d){d.dispatchEvent(new Event('cancel',{cancelable:true}));return 'dialog'}return 'page'})()", result -> {
+                getBridge().getWebView().evaluateJavascript("(function(){var ds=document.querySelectorAll('dialog[open]');var d=ds[ds.length-1];if(d){d.dispatchEvent(new Event('cancel',{cancelable:true}));return 'dialog'}return 'page'})()", result -> {
                     if ("\"dialog\"".equals(result)) return;
                     if (getBridge().getWebView().canGoBack()) getBridge().getWebView().goBack();
                     else moveTaskToBack(true);

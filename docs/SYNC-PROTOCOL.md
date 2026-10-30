@@ -45,8 +45,8 @@
 
 | `op` | `body` | 成功 `data` |
 | --- | --- | --- |
-| `capabilities` | `{}` | `{snapshot_versions:[1,2,3],schema:3,app_version:"1.5.0",max_frame:41943040}` |
-| `pull` | `{snapshot_version:3}` | `{snapshot,source}`，完整 v3 家庭快照及电脑名称 |
+| `capabilities` | `{}` | `{snapshot_versions:[1,2,3,4],schema:4,app_version:"1.6.0",max_frame:41943040}` |
+| `pull` | `{snapshot_version:4}` | `{snapshot,source}`，完整 v4 家庭快照及电脑名称 |
 | `push` | `{transfer_id,snapshot}` | 原子覆盖结果 `{applied,transfer_id,hash,revision}` |
 | `status` | `{transfer_id}` | `{state:"pending"}`、`{state:"unknown"}` 或 `{state:"applied",result}` |
 | `unbind` | `{}` | 解除当前设备绑定的结果 |
@@ -70,3 +70,7 @@
 传输帧及配对二维码版本仍为1，完整快照升级至household-backup v3，包含提醒时刻、主图与AI导入去重记录。pair成功也附snapshot_versions，既有绑定无需重新建立。新安卓在上传或下载前调用受设备凭据保护的capabilities确认能处理v3；旧电脑不支持此操作时要求双方升级，网络中断与身份撤销保留实际错误。
 
 电脑拒绝没有snapshot_version:3的pull以及v1/v2的push，避免旧客户端丢失新版字段；本地完整备份恢复仍兼容v1/v2。40MiB按实际UTF-8协议正文长度计算，包含图片base64及外层字段；超限在传输或应用前拒绝，取消、损坏、失败、重复请求仍不更换已有恢复点。照片BLOB和业务数据在同一SQLite事务内覆盖或恢复；权限和通知本机状态不随快照复活。
+
+## v1.6.0 数据兼容
+
+帧与二维码仍为版本1，快照升级为v4，包含清单类型、场景与穿搭部位，图片仍只引用物品主图。双方先协商v4能力；pull要求snapshot_version:4，push要求v4，旧端明确提示双方升级。本地备份读取v1/v2/v3/v4。保持40MiB正文上限、单份恢复点、请求去重、接收端版本检查和本机权限隔离。

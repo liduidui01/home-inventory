@@ -91,7 +91,7 @@ class HouseholdV150Test {
     @Test fun photoIsAtomicExcludedFromStateAndRoundTripsThroughRecovery(){
         val photo=jpeg();val id=item(obj("name" to "带图物品","photo" to photo));val received=call("/items/$id/photo")
         assertEquals(photo.getString("data"),received.getString("data"));assertFalse(store.state().toString().contains(photo.getString("data")))
-        val original=store.backup();assertEquals(3,original.getInt("version"));val initial=store.revision()
+        val original=store.backup();assertEquals(4,original.getInt("version"));val initial=store.revision()
         val other=JSONObject(original.toString());other.getJSONObject("data").getJSONArray("items").getJSONObject(0).put("name","另一份物品");other.getJSONObject("data").put("item_photos",JSONArray())
         store.applySnapshot(HouseholdStore.randomId(),initial,other,"电脑");call("/items/$id/photo",status=404)
         store.undoSnapshot(store.revision());assertEquals(received.getString("hash"),call("/items/$id/photo").getString("hash"))

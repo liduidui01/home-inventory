@@ -6,10 +6,11 @@ use InvalidArgumentException;
 use PDO;
 require_once __DIR__.'/SyncStore.php';
 require_once __DIR__.'/V150Store.php';
+require_once __DIR__.'/V160Lists.php';
 
 class Store
 {
-    use SyncStore, V150Store;
+    use SyncStore, V150Store, V160Lists;
     public PDO $db;
     public int $memberId;
     private array $statements = [];
@@ -21,7 +22,7 @@ class Store
         $this->db=new PDO('sqlite:'.$directory.'/household.db',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
         $this->db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
         $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
-        if($version>3)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
+        if($version>4)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
         if($version===0)$this->transaction(function(){
             $this->db->exec(file_get_contents(__DIR__.'/schema.sql'));
             $this->run("INSERT INTO settings VALUES('family_name','我的家')");
@@ -36,6 +37,10 @@ class Store
         if($version<3)$this->transaction(function(){
             foreach(['items','reminders'] as $table){$columns=array_column($this->all("PRAGMA table_info($table)"),'name');if(!in_array('reminder_time',$columns,true))$this->db->exec("ALTER TABLE $table ADD COLUMN reminder_time TEXT NOT NULL DEFAULT '09:00'");}
             $this->db->exec("CREATE TABLE IF NOT EXISTS item_photos(item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,mime TEXT NOT NULL,data BLOB NOT NULL,hash TEXT NOT NULL); CREATE TABLE IF NOT EXISTS import_batches(hash TEXT PRIMARY KEY,imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); PRAGMA user_version=3");
+        });
+        $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
+        if($version<4)$this->transaction(function(){
+            $this->db->exec("ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'outing'; ALTER TABLE lists ADD COLUMN scene TEXT DEFAULT 'custom'; ALTER TABLE list_entries ADD COLUMN slot TEXT; PRAGMA user_version=4");
         });
         // Local authorization and recovery state never enters a family export.
         $this->db->exec('CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -195,18 +200,6 @@ class Store
         return $result;
     }
     public function deleteReminder(int $id):array{$this->run('DELETE FROM reminders WHERE id=?',[$id]);return ['deleted'=>true];}
-    public function saveList(array $d,?int $id=null):array{
-        $name=$this->text($d,'name','清单名称');$note=$this->optionalText($d['note']??'','备注',null,false);if($id){if(!$this->one('SELECT id FROM lists WHERE id=?',[$id]))throw new InvalidArgumentException('清单不存在');$this->run('UPDATE lists SET name=?,note=? WHERE id=?',[$name,$note,$id]);}else{$this->run('INSERT INTO lists(name,note) VALUES(?,?)',[$name,$note]);$id=(int)$this->db->lastInsertId();}return ['id'=>$id];
-    }
-    public function saveListEntry(int $list,array $d):array{
-        if(!$this->one('SELECT id FROM lists WHERE id=?',[$list]))throw new InvalidArgumentException('清单不存在');
-        $itemId=$d['item_id']??null;
-        if(!empty($itemId)&&((!is_int($itemId)&&!is_string($itemId))||filter_var($itemId,FILTER_VALIDATE_INT)===false||(int)$itemId<1))throw new InvalidArgumentException('关联物品标识不正确');
-        $item=!empty($itemId)?$this->one('SELECT * FROM items WHERE id=?',[(int)$itemId]):null;
-        if(!empty($itemId)&&!$item)throw new InvalidArgumentException('关联物品不存在');$title=$this->optionalText($d['title']??'','清单项目');if($title==='')$title=$item['name']??'';if($title==='')throw new InvalidArgumentException('请选择物品或填写清单项目');$quantity=$this->number($d['quantity']??1,0.000001,'数量');$this->run('INSERT INTO list_entries(list_id,item_id,title,quantity) VALUES(?,?,?,?)',[$list,$item['id']??null,$title,$quantity]);return ['id'=>(int)$this->db->lastInsertId()];
-    }
-    public function toggleEntry(int $id,array $d):array{if(!is_bool($d['checked']??null))throw new InvalidArgumentException('勾选状态不正确');$this->run('UPDATE list_entries SET checked=? WHERE id=?',[$d['checked']?1:0,$id]);return ['saved'=>true];}
-    public function resetList(int $id):array{$this->run('UPDATE list_entries SET checked=0 WHERE list_id=?',[$id]);return ['saved'=>true];}
     public function deleteList(int $id):array{$this->run('DELETE FROM lists WHERE id=?',[$id]);return ['deleted'=>true];}
     public function deleteEntry(int $id):array{$this->run('DELETE FROM list_entries WHERE id=?',[$id]);return ['deleted'=>true];}
     public function invite(array $d):array{return $this->transaction(function()use($d){$name=$this->text($d,'name','成员昵称');$token=bin2hex(random_bytes(24));$this->run('INSERT INTO members(name,invite_token) VALUES(?,?)',[$name,$token]);$id=(int)$this->db->lastInsertId();$this->rememberMemberAccess($id);return ['token'=>$token,'name'=>$name,'member_id'=>$id];});}
@@ -259,8 +252,8 @@ class Store
     public function sharedBackup():array{
         $backup=$this->backup();foreach($backup['data']['members'] as &$member)$member['invite_token']=null;unset($member);return $backup;
     }
-    public function backup():array{return $this->backupV3();}
-    public function restore(array $body):array{return $this->restoreV3($body);}
+    public function backup():array{return $this->backupCurrent();}
+    public function restore(array $body):array{return $this->restoreCurrent($body);}
     public function previewImport(array $d):array{
         require_once __DIR__.'/OrderImport.php';
         return (new OrderImport($this))->preview($d);
@@ -378,11 +371,22 @@ class Store
             if(!in_array($row['done']??0,[0,1,'0','1',false,true],true))throw new InvalidArgumentException('备份提醒完成状态不正确');
         }
         foreach($data['reminder_logs'] as $row){$this->date($row['scheduled_date']??null);$this->date($row['next_date']??null);}
-        foreach($data['lists'] as $row)$this->backupText($row,'name','备份清单名称');
+        $listKinds=[];
+        foreach($data['lists'] as $row){
+            $this->backupText($row,'name','备份清单名称');
+            $kind=$this->listKind($row['kind']??null);$scene=$row['scene']??null;
+            if($kind==='outfit'&&$scene!==null)throw new InvalidArgumentException('备份穿搭不使用出门场景');
+            if($kind==='outing'&&(!is_string($scene)||!in_array($scene,self::LIST_SCENES,true)))throw new InvalidArgumentException('备份出门场景不正确');
+            $listKinds[(string)($row['id']??'')]=$kind;
+        }
         foreach($data['list_entries'] as $row){
             if(trim($this->optionalText($row['title']??'','备份清单项目'))==='')throw new InvalidArgumentException('备份清单项目不能为空');
             $this->number($row['quantity']??1,0.000001,'备份清单数量');
             if(!in_array($row['checked']??0,[0,1,'0','1',false,true],true))throw new InvalidArgumentException('备份勾选状态不正确');
+            $kind=$listKinds[(string)($row['list_id']??'')]??null;
+            if($kind===null)throw new InvalidArgumentException('备份清单关联不存在');
+            $this->listSlot($kind,$row['slot']??null);
+            if($kind==='outfit'&&(bool)($row['checked']??0))throw new InvalidArgumentException('备份穿搭不能带待办勾选');
         }
         if(isset($settings['units']))$this->normalizeUnits($this->jsonArray($settings['units'],'备份单位'));
         foreach($data['item_photos']??[] as $row){$this->backupInteger($row['item_id']??0,1,'备份图片物品编号');$photo=$this->decodePhoto($row);if(!is_string($row['hash']??null)||!hash_equals($photo['hash'],$row['hash']))throw new InvalidArgumentException('备份图片校验失败');}

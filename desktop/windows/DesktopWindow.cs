@@ -99,13 +99,20 @@ namespace HomeInventory.Desktop
             loading.TextAlign = ContentAlignment.MiddleCenter;
             loading.Dock = DockStyle.Fill;
             loading.Font = new Font(Font.FontFamily, 12F);
+            loading.BackColor = Color.FromArgb(246,245,241);
+            loading.ForeColor = Color.FromArgb(40,99,78);
+            loading.Padding = new Padding(48);
 
             status = new StatusStrip();
             status.SizingGrip = false;
+            status.BackColor = Color.FromArgb(232,241,230);
+            status.ForeColor = Color.FromArgb(40,99,78);
+            status.Padding = new Padding(12,6,12,6);
             status.Visible = false;
             statusText = new ToolStripStatusLabel();
             statusText.Spring = true;
             statusText.TextAlign = ContentAlignment.MiddleLeft;
+            statusText.Padding = new Padding(4);
             status.Items.Add(statusText);
 
             Browser = new ChromiumWebBrowser(url);

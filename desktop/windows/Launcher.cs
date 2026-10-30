@@ -102,7 +102,8 @@ namespace HomeInventory.Desktop
             {
                 Console.Error.WriteLine("家中物品启动失败：" + error.Message);
                 if (!checkOnly && !noBrowser)
-                    MessageBox.Show(error.Message, "家中物品启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    try { StartupWindow.ShowFailure(error.Message); }
+                    catch { MessageBox.Show(error.Message, "家中物品启动失败", MessageBoxButtons.OK, MessageBoxIcon.Error); }
                 return 1;
             }
             finally { CloseJob(); }

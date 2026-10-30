@@ -39,7 +39,11 @@
 
 ## 清单 lists
 
-`name` 必填，`note` 可省略，`entries` 为项目数组。项目必填 `title`，选填 `quantity`（大于0，默认1）、`item_key`（关联本文件某件物品的key）、`checked`（是否已勾选，默认false）。不能用数据库ID关联已有家庭物品。
+`name` 必填，`note` 可省略。`kind` 为 `outing`（出门清单，默认）或 `outfit`（衣物穿搭）；出门清单的 `scene` 为 `travel/work/sport/custom`，默认custom，穿搭scene为空。
+
+`entries` 为项目数组，项目必填 `title`，选填 `quantity`（大于0，默认1）、`item_key`（关联本文件某件物品的key）。出门项目支持 `checked`（默认false），新文件通常直接写文字待办，无需关联物品。
+
+穿搭项目填写 `slot`：上身upper、下身lower、鞋子shoes、配饰accessory，可以同部位多件；checked为false。衣物本身的tags建议包含对应中文部位，便于应用筛选；slot是组合中的部位，二者不替代。图片沿用物品主图，搭配不扣库存。不能用数据库ID关联已有家庭物品。
 
 ## 缺失与错误
 
