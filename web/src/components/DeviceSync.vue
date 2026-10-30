@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted,onBeforeUnmount,ref,computed} from 'vue'
+import {onMounted,onBeforeUnmount,ref,computed,watch} from 'vue'
 import {QrCode,Link,Unlink,Upload,Download,RotateCcw} from 'lucide-vue-next'
 import QRCode from 'qrcode'
 import {isAndroid,syncCommand} from '../platform'
@@ -13,6 +13,8 @@ const unsupported=!isAndroid&&!(window as unknown as {CefSharp?:unknown}).CefSha
 const status=ref<Status>({revision:''}),error=ref(''),message=useSuccessMessage(),busy=ref(false),qrImage=ref(''),nickname=ref('我的手机')
 const selectedMembers=ref<Record<string,number>>({})
 const confirmation=ref<{action:string;body:Record<string,unknown>;title:string;text:string}>()
+const emit=defineEmits<{busy:[value:boolean]}>()
+watch(()=>busy.value||!!confirmation.value,value=>emit('busy',value),{immediate:true,flush:'sync'})
 const qrExpired=computed(()=>{try{return JSON.parse(status.value.qr||'{}').expires_at*1000<=Date.now()}catch{return true}})
 let timer:ReturnType<typeof setInterval>|undefined,closed=false,reading=false
 async function refresh(){if(unsupported||reading||closed||document.hidden||busy.value)return;reading=true;try{const next=await syncCommand<Status>('status');if(closed)return;if(next.qr!==status.value.qr)qrImage.value=next.qr?await QRCode.toDataURL(next.qr,{width:320,margin:2,errorCorrectionLevel:'M'}):'';status.value=next;for(const offer of next.pending||[])if(selectedMembers.value[offer.id]===undefined)selectedMembers.value[offer.id]=offer.member_id??0}catch(e){if(!closed)error.value=messageOf(e)}finally{reading=false}}

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><title>订单导入界面回归</title>
 <style>body{margin:0;font:14px system-ui;background:#f5f7f5}pre{white-space:pre-wrap;padding:12px;margin:0}iframe{border:0;width:100%;height:1200px}</style>
-<pre id="result" data-status="running">正在使用合成订单测试本机导入界面…</pre><iframe src="/settings" title="订单导入应用"></iframe>
+<pre id="result" data-status="running">正在使用合成订单测试本机导入界面…</pre><iframe src="/settings?section=data" title="订单导入应用"></iframe>
 <script type="module">
 const frame = document.querySelector('iframe'), result = document.querySelector('#result'), checks = []
 const d = () => frame.contentDocument, w = () => frame.contentWindow
@@ -32,7 +32,7 @@ const preview = async () => {
   await wait(() => section().querySelector('.import-result') && button('预览并自动分类') && !button('预览并自动分类').disabled, '预览完成')
 }
 try {
-  await wait(() => section()?.querySelector('[name="order-import-files"]'), '加载新版导入界面；请先构建 web')
+  await wait(() => section()?.getClientRects().length && section()?.querySelector('[name="order-import-files"]'), '加载新版导入界面；请先构建 web')
   const fixtures = await (await fetch('/__order_fixtures')).json()
   let commits = 0, previews = 0, lastPreview
   const nativeFetch = w().fetch.bind(w())

@@ -11,6 +11,14 @@ export function monthMove(month:string,delta:number):string{
  if(index<12||index>=120000)return month
  return `${String(Math.floor(index/12)).padStart(4,'0')}-${String(index%12+1).padStart(2,'0')}`
 }
+/** Change only the viewed month, keeping the selected day when it exists. */
+export function dateInMonth(date:string,month:string):string{
+ if(!validDate(date)||!validDate(month+'-01'))throw new RangeError('请选择有效的年月和日期')
+ const [year,number]=month.split('-').map(Number)
+ const leap=year%4===0&&(year%100!==0||year%400===0)
+ const days=number===2?(leap?29:28):[4,6,9,11].includes(number)?30:31
+ return `${month}-${String(Math.min(Number(date.slice(8)),days)).padStart(2,'0')}`
+}
 export function monthCells(month:string):Array<string|null>{
  const [y,m]=month.split('-').map(Number),first=new Date(0);first.setFullYear(y,m-1,1)
  const end=new Date(0);end.setFullYear(y,m,0)

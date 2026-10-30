@@ -20,6 +20,8 @@ const files = ref<File[]>([]), format = ref('csv'), content = ref('')
 const preview = ref<ImportPreview>(), error = ref(''), message = useSuccessMessage()
 const stage = ref<'idle'|'reading'|'preview'|'commit'>('idle')
 const busy = computed(() => stage.value !== 'idle')
+const emit=defineEmits<{busy:[value:boolean]}>()
+watch(busy,value=>emit('busy',value),{immediate:true,flush:'sync'})
 const errorElement = ref<HTMLElement>(), resultElement = ref<HTMLElement>()
 const page = ref(1), issuePage = ref(1), pageSize = 30, issuePageSize = 15
 let operationId = 0, inputVersion = 0

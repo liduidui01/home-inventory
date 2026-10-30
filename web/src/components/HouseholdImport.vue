@@ -10,6 +10,8 @@ interface Issue {section:string;row:number;field:string;message:string}
 interface Summary {metadata:number;items:number;reminders:number;lists:number;list_entries:number;total_quantity:number}
 interface Preview {records:{items:Array<{name:string;quantity:number;unit:string;location?:string;category?:string;due_date?:string}>};summary:Summary;errors:Issue[];warnings:Issue[];hash:string;duplicate:boolean;can_commit:boolean}
 const content=ref(''),filename=ref(''),error=ref(''),message=useSuccessMessage(),busy=ref(false),preview=ref<Preview>(),confirming=ref(false)
+const emit=defineEmits<{busy:[value:boolean]}>()
+watch(()=>busy.value||confirming.value,value=>emit('busy',value),{immediate:true,flush:'sync'})
 const resultHeading=ref<HTMLElement>(),issuePage=ref(1),itemPage=ref(1)
 let document:Record<string,unknown>|undefined
 const issues=computed(()=>[...(preview.value?.errors||[]).map(x=>({...x,level:'error'})),...(preview.value?.warnings||[]).map(x=>({...x,level:'warning'}))])

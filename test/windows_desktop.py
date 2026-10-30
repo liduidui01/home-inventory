@@ -51,7 +51,10 @@ JAVASCRIPT = r'''
     const search=document.querySelector('[name="item-search"]');search.focus();
     check(document.activeElement===search,'embedded search accepts keyboard focus');
     document.querySelector('.main-nav a[href="/settings"]').click();
-    await wait(()=>button('下载完整备份'),'Settings did not render');
+    await wait(()=>document.querySelector('[data-section="data"]'),'Settings did not render');
+    document.querySelector('[data-section="data"]').click();
+    await wait(()=>document.querySelector('[data-section="data"]').getAttribute('aria-current')==='page','Data settings did not open');
+    check(button('下载完整备份').getClientRects().length>0,'backup export is visible in the selected data settings group');
     check(!!document.querySelector('[name="restore-file"]'),'desktop settings expose backup restore selection');
 
     await wait(()=>!button('下载完整备份').disabled,'Backup action remained disabled');

@@ -9,6 +9,7 @@ const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);el.valu
 const request=async(path,body,method)=>{const r=await fetch('/api/v1'+path,{method:method||(body?'POST':'GET'),headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const data=await r.json();if(!r.ok)throw Error(data.error);return data;};
 const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'页面未切换');};
 const labelled=label=>[...d().querySelectorAll('[aria-label]')].find(el=>el.getAttribute('aria-label')===label);
+const settingsGroup=async id=>{const control=d().querySelector(`[data-section="${id}"]`);control.click();await wait(()=>control.getAttribute('aria-current')==='page','设置分组'+id)};
 try{
  const cup=await request('/items',{name:'合成水杯',quantity:3,unit:'个',category:'工具'});
  const formula=await request('/items',{name:'=1+1',quantity:2,unit:'件',location:'+厨房',category:'日用品'});
@@ -47,7 +48,7 @@ try{
  await wait(()=>writes===2&&[...d().querySelectorAll('.checklist-entries input[type=checkbox]')].every(b=>b.checked&&!b.disabled),'并发勾选未完成');
  const actual=await request('/state');check(actual.lists[0].entries.every(e=>e.checked),'快速连续勾选两项均持久保存且无回弹');w().fetch=original;
 
- await nav('/settings');let blob;
+ await nav('/settings');await settingsGroup('data');let blob;
  w().URL.createObjectURL=value=>{blob=value;return 'blob:quality-test';};const create=d().createElement.bind(d());
  d().createElement=(tag,...args)=>{const element=create(tag,...args);if(tag==='a')element.click=()=>{};return element;};
  button('导出 CSV').click();await wait(()=>blob,'CSV未生成');const csv=await blob.text();

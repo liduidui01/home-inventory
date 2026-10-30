@@ -22,6 +22,9 @@
   --red-soft: #fbece8;
   --focus: #957023;
   --radius: 14px;
+  --control-height: 44px;
+  --control-radius: 8px;
+  --control-font-size: .875rem;
 }
 * { box-sizing: border-box; }
 html { background: var(--canvas); }
@@ -75,7 +78,7 @@ h1, h2, h3, p { margin-top: 0; }
 .member-name { max-width: 125px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .demo-note { margin: -6px 0 20px; padding: 10px 14px; border-left: 3px solid var(--line-strong); color: var(--muted); font-size: 13px; line-height: 1.6; }
 
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 10px 15px; border: 1px solid var(--line-strong); border-radius: 8px; color: var(--ink); background: var(--surface); text-align: center; text-decoration: none; font-size: 14px; line-height: 22px; font-weight: 600; vertical-align: middle; transition: background-color 120ms ease, border-color 120ms ease; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: var(--control-height); padding: 10px 15px; border: 1px solid var(--line-strong); border-radius: var(--control-radius); color: var(--ink); background: var(--surface); text-align: center; text-decoration: none; font-size: var(--control-font-size); line-height: 22px; font-weight: 600; vertical-align: middle; transition: background-color 120ms ease, border-color 120ms ease; }
 .button:hover:not(:disabled) { border-color: #8fa891; background: var(--surface-muted); }
 .button:active:not(:disabled) { background: #e4ebdf; }
 .button.primary { color: #fff; background: var(--green); border-color: var(--green); }
@@ -107,7 +110,7 @@ h1, h2, h3, p { margin-top: 0; }
 .search-field svg { flex-shrink: 0; }
 input::placeholder, textarea::placeholder { color: #66776a; opacity: 1; }
 .select-field { display: grid; gap: 6px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
-.select-field select { min-width: 120px; max-width: 100%; height: 44px; padding: 0 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: #fff; color: var(--ink); font-size: 14px; }
+.select-field select { min-width: 120px; max-width: 100%; height: var(--control-height); padding: 0 11px; border: 1px solid var(--line-strong); border-radius: var(--control-radius); background: #fff; color: var(--ink); font-size: var(--control-font-size); }
 .more-filters { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 .more-filters summary, .optional-fields summary, .import-section > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; }
 .more-filters summary::before, .optional-fields summary::before { content: '+'; margin-right: 9px; color: var(--green); font-size: 17px; font-weight: 400; }
@@ -415,3 +418,10 @@ input[readonly] { color: var(--muted); background: var(--surface-muted); }
 .family-member-list{list-style:none;margin:18px 0;padding:0;display:grid;gap:0}.family-member-list li{display:flex;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}.member-avatar,.archive-emblem{display:grid;place-items:center;width:42px;height:42px;flex-shrink:0;border-radius:12px;background:var(--surface-muted);color:var(--green)}.family-member-list li>div{display:grid;gap:3px;min-width:0;overflow-wrap:anywhere}.family-member-list small{color:var(--muted)}.family-member-list button{margin-left:auto;flex-shrink:0}.button.danger{background:var(--red);color:#fff;border-color:var(--red)}.button.danger-quiet{color:var(--red);background:transparent;border:1px solid var(--line)}
 .archive-heading{display:flex;align-items:center;gap:14px;margin:22px 0;padding:20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}.archive-heading h2{font-size:18px;margin:0 0 5px}.archive-heading p{font-size:13px;color:var(--muted);margin:0;line-height:1.6}.archive-heading>strong{margin-left:auto;white-space:nowrap;font-size:24px;color:var(--green)}.archive-heading small{font-size:12px;font-weight:500;color:var(--muted)}.archived-stamp{color:var(--muted);font-size:12px;line-height:1.7}.archive-list{grid-template-columns:1fr;gap:10px}.archive-list .item-card{display:grid;grid-template-columns:minmax(180px,1fr) minmax(120px,.6fr) auto;column-gap:20px;padding:18px 20px;align-items:center}.archive-list .item-card-top{grid-column:1}.archive-list .archived-stamp{grid-column:2;grid-row:1}.archive-list h2{grid-column:1;margin:6px 0}.archive-list .item-title-button{min-height:0;-webkit-line-clamp:2}.archive-list .item-location{grid-column:2;grid-row:2;margin:0}.archive-list .item-quantity{grid-column:2;grid-row:3;margin:0}.archive-list .item-quantity strong{font-size:19px}.archive-list .tag-row,.archive-list .item-expiry,.archive-list .item-note,.archive-list .muted.small{grid-column:1 / -1;margin:5px 0}.archive-list .item-actions{grid-column:3;grid-row:1 / 4;border:0;padding:0;margin:0;align-self:center}.archive-list .item-actions .icon-button{margin:0}.archive-confirm-item{display:flex;align-items:center;gap:14px;padding:18px;margin:8px 0 18px;border:1px solid var(--line);border-radius:12px;background:var(--surface-muted);overflow-wrap:anywhere}.archive-confirm-item>svg{flex-shrink:0;color:var(--green)}.archive-confirm-item strong{line-height:1.6}.archive-confirm-item p{font-size:13px;color:var(--muted);margin:5px 0 0}
 @media(max-width:700px){.archive-heading{align-items:flex-start;padding:16px;flex-wrap:wrap}.archive-heading>div{flex:1;min-width:160px}.archive-heading>strong{font-size:20px}.archive-list .item-card{display:flex;align-items:stretch;padding:18px;gap:0}.archive-list .item-card h2{margin:10px 0}.archive-list .item-location{margin:6px 0}.archive-list .item-quantity{margin:8px 0 12px}.archive-list .item-actions{border-top:1px solid var(--line);padding-top:12px;width:100%}.archive-list .archived-stamp{margin-top:7px}.family-member-list li{flex-wrap:wrap}.family-member-list button{min-height:44px}}
+
+/* Small focused choices share the same mobile sheet; data forms keep their layout. */
+@media(max-width:700px){
+  .native-dialog.adaptive-sheet{width:100%;max-width:none;margin:auto 0 0;max-height:calc(100dvh - 24px);padding:20px;border-radius:18px 18px 0 0;border-bottom:0}
+  .adaptive-sheet footer{padding-bottom:max(16px,env(safe-area-inset-bottom));gap:12px}
+  .adaptive-sheet footer .button{flex:1;min-height:48px}
+}

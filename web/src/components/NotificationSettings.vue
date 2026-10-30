@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import {onMounted,onBeforeUnmount,ref} from 'vue'
+import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {BellRing} from 'lucide-vue-next'
 import {notificationCommand} from '../platform'
 import type {NotificationStatus} from '../platform'
 import {messageOf} from '../store'
 import {useSuccessMessage} from '../lib/feedback'
 const status=ref<NotificationStatus>(),busy=ref(false),error=ref(''),message=useSuccessMessage()
+const emit=defineEmits<{busy:[value:boolean]}>()
+watch(busy,value=>emit('busy',value),{immediate:true,flush:'sync'})
 async function refresh(){try{status.value=await notificationCommand('status')}catch(e){error.value=messageOf(e)}}
 async function change(action:'enable'|'disable'|'requestExact'|'requestSettings'){
  if(busy.value)return;busy.value=true;error.value=''

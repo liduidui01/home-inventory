@@ -252,8 +252,8 @@ try {
   if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
-  # Only this GUID-local fixture is reset. Create schema 3 using the actual old
-  # package's Store/PHP, so v1.6's preceding lifecycle cannot seed schema 4.
+  # Only this GUID-local fixture is reset. Seed schema 4 using the actual v1.6.0
+  # package runtime; the patch release must preserve all existing columns.
   if([IO.Path]::GetFullPath([IO.Path]::GetDirectoryName($data)) -ne [IO.Path]::GetFullPath($work) -or [IO.Path]::GetFileName($data) -ne '家庭测试数据'){
    throw 'Legacy fixture data is outside the owned installer test directory'
   }
@@ -262,7 +262,7 @@ try {
    if(Test-Path -LiteralPath $ownedPath){Remove-Item -LiteralPath $ownedPath -Force}
   }
   $legacyScript=Join-Path $work 'prepare-legacy-schema.php'
-  $legacyPhp='<?php require $argv[1]; $store=new Household\Store(getenv("HOME_INVENTORY_DATA"));$item=$store->saveItem(["name"=>"安装测试旅行杯","quantity"=>2,"unit"=>"个","note"=>"schema3升级保留","tags"=>["合成测试"]])["id"];$list=$store->saveList(["name"=>"原有出门清单","note"=>"关联及勾选保留"])["id"];$entry=$store->saveListEntry($list,["item_id"=>$item,"title"=>"旧关联项目","quantity"=>2.5])["id"];$store->toggleEntry($entry,["checked"=>true]);$store->saveReminder(["name"=>"原有事项","due_date"=>"2028-02-29","reminder_time"=>"18:45"]);$store->savePhoto($item,["mime"=>"image/jpeg","data"=>"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDgaKKKg8I//9k="]);echo $store->db->query("PRAGMA user_version")->fetchColumn();'
+  $legacyPhp='<?php require $argv[1]; $store=new Household\Store(getenv("HOME_INVENTORY_DATA"));$item=$store->saveItem(["name"=>"安装测试旅行杯","quantity"=>2,"unit"=>"个","note"=>"schema4补丁升级保留","tags"=>["合成测试"]])["id"];$list=$store->saveList(["name"=>"原有出门清单","note"=>"关联及勾选保留"])["id"];$entry=$store->saveListEntry($list,["item_id"=>$item,"title"=>"旧关联项目","quantity"=>2.5])["id"];$store->toggleEntry($entry,["checked"=>true]);$store->saveReminder(["name"=>"原有事项","due_date"=>"2028-02-29","reminder_time"=>"18:45"]);$store->savePhoto($item,["mime"=>"image/jpeg","data"=>"/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAIAAwDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDgaKKKg8I//9k="]);echo $store->db->query("PRAGMA user_version")->fetchColumn();'
   [IO.File]::WriteAllText($legacyScript,$legacyPhp,[Text.UTF8Encoding]::new($false))
   $legacyInfo=New-Object Diagnostics.ProcessStartInfo
   $legacyInfo.FileName=Join-Path $target 'runtime/php/php.exe'
@@ -276,7 +276,7 @@ try {
    if(-not $legacyProcess.WaitForExit(30000)){throw 'Legacy schema fixture preparation timed out'}
    $legacyOutput=$legacyProcess.StandardOutput.ReadToEnd().Trim([char]0xFEFF).Trim()
    if($legacyProcess.ExitCode -ne 0){throw $legacyProcess.StandardError.ReadToEnd()}
-   Check ($legacyOutput -eq '3') 'legacy upgrade fixture is schema 3 created by the actual older package runtime'
+   Check ($legacyOutput -eq '4') 'upgrade fixture is schema 4 created by the actual older package runtime'
   }finally{$legacyProcess.Dispose()}
   Start-App
   Check (@((Api '/state').items)[0].quantity -eq 2) ('the actual v'+$oldVersion+' installer can read the retained synthetic household data')
@@ -291,16 +291,8 @@ try {
   Start-App
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
   $upgradedSnapshot=Api '/backup'
-  $legacyEquivalent=[ordered]@{}
-  foreach($table in $upgradedSnapshot.data.PSObject.Properties){
-   if($table.Name -eq 'lists'){
-    $legacyEquivalent[$table.Name]=@($table.Value|ForEach-Object {$_|Select-Object -Property * -ExcludeProperty kind,scene})
-   }elseif($table.Name -eq 'list_entries'){
-    $legacyEquivalent[$table.Name]=@($table.Value|ForEach-Object {$_|Select-Object -Property * -ExcludeProperty slot})
-   }else{$legacyEquivalent[$table.Name]=$table.Value}
-  }
-  Check (($legacyEquivalent|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'schema 4 migration preserves every original column across all twelve legacy household tables'
-  Check ($upgradedSnapshot.version -eq 4 -and @($upgradedSnapshot.data.lists|Where-Object {$_.kind -ne 'outing' -or $_.scene -ne 'custom'}).Count -eq 0 -and @($upgradedSnapshot.data.list_entries|Where-Object {$null -ne $_.slot}).Count -eq 0 -and @($upgradedSnapshot.data.item_photos).Count -eq 1) 'upgraded snapshot adds only default list types and null slots while retaining the original photograph'
+  Check (($upgradedSnapshot.data|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'patch upgrade preserves every household table and column without migration'
+  Check ($upgradedSnapshot.version -eq 4 -and @($upgradedSnapshot.data.item_photos).Count -eq 1) 'patch upgrade retains schema4 backup format and the existing photograph'
   Stop-App
   $upgradedHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi @('/x',$product) (Join-Path $work 'upgrade-uninstall.log')
@@ -341,8 +333,8 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.6.0.msi')
-    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.5.0)')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.6.1.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.6.0)')
     parser.add_argument('--isolated',action='store_true',help='Exercise identical payloads using isolated product/component/registry/shortcut identities')
     parser.add_argument('--prepare-isolated-only',action='store_true',help='Prepare and audit isolated copies for review; never invoke msiexec')
     args=parser.parse_args()

@@ -52,11 +52,11 @@ elseif($argv[1]==='removeLatest')$store->removeMember((int)$store->one('SELECT M
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--payload',type=Path,default=ROOT/'.release/windows/家中物品')
-    parser.add_argument('--compiled',type=Path,default=ROOT/'.release/sync-compile')
+    parser.add_argument('--compiled',type=Path,help='Optional separately compiled binaries; defaults to the tested payload')
     args=parser.parse_args()
     win=lambda p:subprocess.check_output(['wslpath','-w',str(p.resolve())],text=True).strip().replace("'","''")
     script=SCRIPT
-    for name,path in {'PAYLOAD':args.payload,'COMPILED':args.compiled,'COMMON':ROOT/'desktop/windows/SyncCommon.cs','PROBE':ROOT/'test/WindowsSyncProbe.cs','SERVER':ROOT/'server'}.items():script=script.replace('__'+name+'__',win(path))
+    for name,path in {'PAYLOAD':args.payload,'COMPILED':args.compiled or args.payload,'COMMON':ROOT/'desktop/windows/SyncCommon.cs','PROBE':ROOT/'test/WindowsSyncProbe.cs','SERVER':ROOT/'server'}.items():script=script.replace('__'+name+'__',win(path))
     entry="[Console]::InputEncoding=New-Object Text.UTF8Encoding($false);[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false);try{&([ScriptBlock]::Create([Console]::In.ReadToEnd()))}catch{[Console]::Error.WriteLine($_.Exception.ToString());exit 1}"
     command=base64.b64encode(entry.encode('utf-16le')).decode()
     result=subprocess.run(['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe','-NoProfile','-NonInteractive','-EncodedCommand',command],input=script.encode(),capture_output=True,timeout=300)

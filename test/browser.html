@@ -9,6 +9,7 @@ const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);if(!el)
 const submit=()=>d().querySelector('dialog form').requestSubmit()
 const nav=async path=>{d().querySelector(`.main-nav a[href="${path}"]`).click();await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'导航'+path)}
 const refresh=async()=>{d().querySelector('[aria-label="刷新共享数据"]').click();await new Promise(r=>setTimeout(r,150))}
+const settingsGroup=async id=>{const control=d().querySelector(`[data-section="${id}"]`);control.click();await wait(()=>control.getAttribute('aria-current')==='page','设置分组'+id)};
 try{
  await wait(()=>d()?.querySelector('.summary-grid'),'首次加载')
  check(d().querySelectorAll('.main-nav a').length===4,'只有物品、提醒、清单、设置四项导航')
@@ -37,11 +38,11 @@ try{
  fill('entry-title','旅行水杯');d().querySelector('.entry-form').requestSubmit()
  await wait(()=>d().querySelector('.checklist-entries li'),'清单项目添加');const box=d().querySelector('.checklist-entries input[type=checkbox]');box.click();await wait(()=>d().querySelector('.checklist-entries label.done'),'勾选已保存');await refresh()
  check(d().querySelector('.checklist-entries input').checked,'出门清单手写项目，刷新后保留勾选')
- await nav('/settings');fill('invite-name','小林');d().querySelector('.invite-form').requestSubmit();await wait(()=>d().querySelector('[aria-label="家庭邀请链接"]'),'邀请链接')
+ await nav('/settings');await settingsGroup('family');fill('invite-name','小林');d().querySelector('.invite-form').requestSubmit();await wait(()=>d().querySelector('[aria-label="家庭邀请链接"]'),'邀请链接')
  check(d().querySelector('[aria-label="家庭邀请链接"]').value.includes('/join/'),'家庭邀请生成可使用的本机链接')
  const invitationUrl=d().querySelector('[aria-label="家庭邀请链接"]').value
  let blob;w().URL.createObjectURL=b=>{blob=b;return 'blob:test'};const create=d().createElement.bind(d());d().createElement=(tag,...a)=>{const el=create(tag,...a);if(tag==='a')el.click=()=>{};return el}
- button('导出 CSV').click();await wait(()=>blob,'导出CSV');const csv=await blob.text();check(csv.includes('旅行水杯')&&csv.includes('库存下限'),'CSV 导出实际物品及库存设置')
+ await settingsGroup('data');button('导出 CSV').click();await wait(()=>blob,'导出CSV');const csv=await blob.text();check(csv.includes('旅行水杯')&&csv.includes('库存下限'),'CSV 导出实际物品及库存设置')
  blob=undefined;button('下载完整备份').click();await wait(()=>blob,'完整备份');const backup=JSON.parse(await blob.text());check(backup.format==='household-backup'&&backup.data.lists.length===1&&backup.data.metadata.some(m=>m.value==='旅行装备'),'完整备份包含清单和分类专属字段')
  frame.src=invitationUrl;await wait(()=>button('加入这个家庭'),'打开邀请');button('加入这个家庭').click();await wait(()=>w().location.pathname==='/items'&&d().querySelector('.page-tools')?.textContent.includes('小林'),'接受邀请');check(d().querySelector('.page-tools').textContent.includes('小林'),'邀请链接可以实际加入家庭并切换身份')
  result.dataset.status='passed';result.textContent=checks.join('\n')+'\n全部界面检查通过';await nav('/items')

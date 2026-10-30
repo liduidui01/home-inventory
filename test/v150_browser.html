@@ -13,16 +13,17 @@ const names=()=>[...d().querySelectorAll('.item-title-button')].map(el=>el.textC
 const summary=text=>[...d().querySelectorAll('.summary-card')].find(el=>el.textContent.includes(text));
 const success=()=>d().querySelector('.action-message.action-success');
 const consume=async name=>{labelled('用掉'+name).click();await wait(()=>d().querySelector('[name="consume-quantity"]'),'未打开扣减');button('确认扣减').click();await wait(()=>!d().querySelector('dialog')&&success(),'扣减未保存');};
+const settingsGroup=async id=>{const control=d().querySelector(`[data-section="${id}"]`);control.click();await wait(()=>control.getAttribute('aria-current')==='page','设置分组'+id)};
 try{
  frame.src='/items';await wait(()=>d()?.querySelectorAll('.item-card').length===60,'物品页未就绪');
  check(names()[0]==='排序最新','当前物品默认按购买日期从新到旧');
  button('下一页物品').click();await wait(()=>names().length===7,'第二页未显示');
  check(names().at(-1)==='排序缺失','缺少购买日期的物品排在末尾');
  const numbered=names().filter(name=>name.startsWith('跨页物品'));check(numbered.every((name,index)=>index===0||numbered[index-1]>name),'相同购买日期按编号倒序稳定排列');
- fill('item-sort','updated');await wait(()=>d().querySelector('[name="item-sort"]').value==='updated'&&names().length===60,'排序切换失败');
+ fill('item-sort','updated-desc');await wait(()=>d().querySelector('[name="item-sort"]').value==='updated-desc'&&names().length===60,'排序切换失败');
  check(w().localStorage.getItem('household-item-sort')==='updated','排序选择只保存在本机');
- const reloaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src='/items';await reloaded;await wait(()=>d()?.querySelector('[name="item-sort"]')?.value==='updated','刷新未保留排序');
- fill('item-sort','purchase');fill('item-search','跨页物品');await wait(()=>d().querySelectorAll('.item-card').length===60,'跨页筛选未就绪');
+ const reloaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}));frame.src='/items';await reloaded;await wait(()=>d()?.querySelector('[name="item-sort"]')?.value==='updated-desc','刷新未保留排序');
+ fill('item-sort','purchase-desc');fill('item-search','跨页物品');await wait(()=>d().querySelectorAll('.item-card').length===60,'跨页筛选未就绪');
  button('批量选择').click();await wait(()=>d().querySelectorAll('.item-select input').length===60,'选择模式未显示');button('选择当前页').click();
  await wait(()=>d().querySelector('.bulk-toolbar strong')?.textContent.includes('60'),'当前页未全选');
  check(d().querySelectorAll('.item-selected').length===60,'当前页全选更新卡片与复选框');
@@ -71,6 +72,7 @@ try{
  d().querySelector('.main-nav a[href="/reminders"]').click();await wait(()=>button('添加事项'),'事项页未显示');button('添加事项').click();await wait(()=>d().querySelector('[name="reminder-time"]'),'事项提醒时刻未显示');fill('name','合成事项');fill('due-date','2026-12-01');fill('reminder-time','18:40');button('保存').click();await wait(()=>!d().querySelector('dialog'),'事项未保存');check((await request('/state')).reminders.some(r=>r.name==='合成事项'&&r.reminder_time==='18:40'),'事项独立提醒时刻可编辑保存');
  d().querySelector('.main-nav a[href="/settings"]').click();await wait(()=>d().querySelector('[name="new-unit"]'),'常用单位设置未显示');fill('new-unit','杯');await wait(()=>!button('添加单位').disabled,'新增单位输入未更新');button('添加单位').click();button('保存常用单位').click();await wait(()=>success()?.textContent==='常用单位已保存','常用单位未保存');check((await request('/state')).units.includes('杯'),'设置可添加并保存自定义单位');
  labelled('移除常用单位毫升').click();button('保存常用单位').click();await wait(()=>!labelled('移除常用单位毫升')&&success()?.textContent==='常用单位已保存','常用单位移除未保存');await wait(()=>!button('保存常用单位').disabled,'常用单位写入未结束');check(!(await request('/state')).units.includes('毫升')&&(await request('/state')).items.find(i=>i.id===item.id).unit==='毫升','移除常用单位不改动物品的已有单位');
+ await settingsGroup('data');
  const sample=await(await fetch('/__v150_example')).json();sample.items[1].price=-99;sample.items[0].due_date='unknown';
  const countBefore=(await request('/state')).items.length;
  const chooseDocument=async document=>{const previous=d().querySelector('.ai-import-preview');const picker=d().querySelector('[name="household-import-file"]'),transfer=new (w().DataTransfer)();transfer.items.add(new (w().File)([JSON.stringify(document)],'合成家庭整理.json',{type:'application/json'}));picker.files=transfer.files;picker.dispatchEvent(new Event('change',{bubbles:true}));await wait(()=>d().querySelector('.ai-import-preview')&&d().querySelector('.ai-import-preview')!==previous&&!d().querySelector('[name="household-import-file"]').disabled,'家庭文件预览未完成');};

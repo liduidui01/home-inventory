@@ -22,7 +22,10 @@ JAVASCRIPT=r'''
   check(typeof householdSync.invoke==='function','the real CEF renderer resolves the product async sync binding');
   check((await command('status')).enabled===false,'checking sync state through CEF does not open a listener');
   document.querySelector('.main-nav a[href="/settings"]').click();
-  await wait(()=>button('开启本次局域网连接'),'device-link controls did not render');
+  await wait(()=>document.querySelector('[data-section="devices"]'),'settings groups did not render');
+  document.querySelector('[data-section="devices"]').click();
+  await wait(()=>document.querySelector('[data-section="devices"]').getAttribute('aria-current')==='page','devices settings did not open');
+  await wait(()=>button('开启本次局域网连接')?.getClientRects().length,'device-link controls did not render');
   button('开启本次局域网连接').click();
   await wait(()=>button('关闭本次局域网连接')&&document.querySelector('#device-sync .sync-qr img')?.src.startsWith('data:image/'),'QR image did not render');
   const active=await command('status');check(active.enabled===true&&JSON.parse(active.qr).format==='home-inventory-pair','clicking the product control starts a separate listener and renders its local QR');

@@ -9,6 +9,7 @@ import type { Item, Metadata } from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
 import ItemPhoto from '../components/ItemPhoto.vue'
+import AdaptiveViewChoice from '../components/AdaptiveViewChoice.vue'
 import { useSuccessMessage } from '../lib/feedback'
 import {itemSearchText} from '../lib/search'
 import { photoUrl, preparePhoto, readPhoto } from '../lib/photos'
@@ -27,6 +28,17 @@ const sortBy=ref<'purchase'|'updated'>('purchase'),sortDirection=ref<'desc'|'asc
 try{if(localStorage.getItem('household-item-sort')==='updated')sortBy.value='updated';if(localStorage.getItem('household-item-direction')==='asc')sortDirection.value='asc';if(localStorage.getItem('household-archive-direction')==='asc')archiveDirection.value='asc';if(localStorage.getItem('household-item-view')==='compact')viewMode.value='compact'}catch{}
 watch([sortBy,sortDirection,archiveDirection],()=>{try{localStorage.setItem('household-item-sort',sortBy.value);localStorage.setItem('household-item-direction',sortDirection.value);localStorage.setItem('household-archive-direction',archiveDirection.value)}catch{};page.value=1})
 watch(viewMode,value=>{try{localStorage.setItem('household-item-view',value)}catch{}})
+// Keep the existing per-device preference keys while presenting one complete sort choice.
+const sortChoice=computed({
+  get:()=>filter.value==='archive'?`archive-${archiveDirection.value}`:`${sortBy.value}-${sortDirection.value}`,
+  set:(value:string)=>{
+    if(value==='archive-desc'||value==='archive-asc')archiveDirection.value=value==='archive-asc'?'asc':'desc'
+    else if(['purchase-desc','purchase-asc','updated-desc','updated-asc'].includes(value)){
+      sortBy.value=value.startsWith('updated')?'updated':'purchase'
+      sortDirection.value=value.endsWith('asc')?'asc':'desc'
+    }
+  }
+})
 const selecting=ref(false),selected=ref(new Set<number>())
 const batchTarget=ref<{operation:'archive'|'delete'|'clear';ids:number[];stage:number}>()
 const batchError=ref('')
@@ -201,7 +213,20 @@ function resetFilters(){query.value='';location.value='';category.value='';brand
 <template>
   <div class="summary-grid"><button v-for="s in stats" :key="s.key" class="summary-card" :class="[{selected:filter===s.key},`summary-${s.key}`]" :aria-pressed="filter===s.key" @click="filter=s.key"><span class="summary-label"><component :is="s.icon" :size="18" aria-hidden="true"/>{{s.label}}</span><strong>{{s.count}}</strong></button></div>
   <div class="toolbar inventory-toolbar"><label class="search-field"><span class="sr-only">搜索物品</span><Search :size="18" aria-hidden="true"/><input v-model="query" name="item-search" type="search" placeholder="搜索物品、位置、标签或备注…"/></label><label class="select-field"><span>位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label><button v-if="filter==='archive'" class="button secondary" @click="filter='all'">返回家中物品</button><button v-else class="button primary" :disabled="busy" @click="openForm()"><Plus :size="18" aria-hidden="true"/>登记物品</button></div>
-  <div class="inventory-operations"><div class="inventory-view-tools"><label v-if="filter!=='archive'" class="select-field sort-field"><span>排序</span><select v-model="sortBy" name="item-sort"><option value="purchase">购买时间</option><option value="updated">更新时间</option></select></label><span v-else class="muted small">归档时间</span><label class="select-field"><span class="sr-only">排序方向</span><select v-if="filter==='archive'" v-model="archiveDirection" name="archive-direction"><option value="desc">从新到旧</option><option value="asc">从旧到新</option></select><select v-else v-model="sortDirection" name="item-direction"><option value="desc">从新到旧</option><option value="asc">从旧到新</option></select></label><div class="view-switch" role="group" aria-label="物品展示方式"><button class="button" :class="viewMode==='card'?'primary':'secondary'" :aria-pressed="viewMode==='card'" @click="viewMode='card'">卡片</button><button class="button" :class="viewMode==='compact'?'primary':'secondary'" :aria-pressed="viewMode==='compact'" @click="viewMode='compact'">紧凑列表</button></div></div><div class="inventory-operation-buttons"><RouterLink class="button secondary" :to="{path:'/reminders',query:{view:'calendar'}}"><CalendarClock :size="17" aria-hidden="true"/>物品日历</RouterLink><button class="button secondary" :disabled="busy||!filtered.length" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button><button v-if="filter==='archive'&&inventory.archived.length" class="button danger-quiet" :disabled="busy" @click="requestBatch('clear')">清空全部归档</button></div></div>
+  <div class="inventory-toolbar" aria-label="物品显示和操作">
+    <label class="inventory-sort-field"><span>排序</span><select v-model="sortChoice" name="item-sort">
+      <template v-if="filter==='archive'"><option value="archive-desc">归档时间 · 从新到旧</option><option value="archive-asc">归档时间 · 从旧到新</option></template>
+      <template v-else><option value="purchase-desc">购买时间 · 从新到旧</option><option value="purchase-asc">购买时间 · 从旧到新</option><option value="updated-desc">更新时间 · 从新到旧</option><option value="updated-asc">更新时间 · 从旧到新</option></template>
+    </select></label>
+    <div class="inventory-display-actions">
+      <AdaptiveViewChoice v-model="viewMode" :disabled="busy"/>
+      <button class="button secondary" :disabled="busy||!filtered.length" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button>
+    </div>
+    <div class="inventory-extra-actions">
+      <RouterLink class="button secondary" :to="{path:'/reminders',query:{view:'calendar'}}"><CalendarClock :size="17" aria-hidden="true"/>物品日历</RouterLink>
+      <button v-if="filter==='archive'&&inventory.archived.length" class="button danger-quiet" :disabled="busy" @click="requestBatch('clear')">清空全部归档</button>
+    </div>
+  </div>
   <section v-if="selecting" class="bulk-toolbar" aria-label="批量操作"><strong role="status" aria-live="polite">已选择 {{selected.size}} 件物品</strong><div class="bulk-selection-buttons"><button class="button secondary" :disabled="busy||!visibleItems.length" @click="selectPage">选择当前页</button><button class="button secondary" :disabled="busy||!filtered.length" @click="selectFiltered">选择全部筛选结果（{{filtered.length}}）</button><button class="button secondary" :disabled="busy||!selected.size" @click="selected=new Set()">取消选择</button></div><button v-if="filter!=='archive'" class="button primary" :disabled="busy||!selected.size" @click="requestBatch('archive')">归档所选</button><button v-else class="button danger" :disabled="busy||!selected.size" @click="requestBatch('delete')">永久删除所选</button></section>
   <details class="more-filters"><summary>更多筛选</summary><div class="filter-row"><label class="select-field"><span>状态</span><select v-model="itemState"><option value="">所有状态</option><option v-for="m in options('state')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>品牌</span><select v-model="brand"><option value="">所有品牌</option><option v-for="m in options('brand')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>标签</span><select v-model="tag"><option value="">所有标签</option><option v-for="m in options('tag')" :key="m.id">{{m.value}}</option></select></label><button class="button secondary" @click="resetFilters">清除筛选</button></div></details>
   <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
@@ -221,6 +246,21 @@ function resetFilters(){query.value='';location.value='';category.value='';brand
 </template>
 
 <style scoped>
+.inventory-toolbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:16px 0}
+.inventory-sort-field{display:flex;flex-direction:column;gap:8px;width:260px;max-width:100%;margin:0}
+.inventory-sort-field>span{font-size:13px;font-weight:600;line-height:20px;color:var(--muted)}
+.inventory-sort-field select{width:100%;min-width:0;min-height:44px;border:1px solid var(--line-strong);border-radius:var(--control-radius);background:var(--surface);color:var(--ink);padding:0 12px;font:inherit;line-height:normal}
+.inventory-display-actions,.inventory-extra-actions{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.inventory-extra-actions{margin-left:auto}
+.inventory-toolbar .button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:700px){
+  .inventory-toolbar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+  .inventory-sort-field{width:100%}
+  .inventory-display-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch}
+  .inventory-extra-actions{margin-left:0}
+  .inventory-toolbar .button,.inventory-sort-field select{min-height:48px}
+}
+
 .item-pagination{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:22px 0;color:var(--muted);font-size:13px}.item-pagination>div{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 @media(max-width:420px){.item-pagination>div{width:100%;justify-content:space-between}}
 </style>
