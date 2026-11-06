@@ -37,6 +37,8 @@
 
 安卓可开启离线系统到期通知，每条记录可设置提醒时刻；到期及库存提示在页面显示，页面可见时会自动刷新共享数据，填写弹窗期间保留草稿。保质期天数用于记录；有确切到期日时请直接填写到期日期。日均成本为购买总价除以从购买日到今天的天数（含购买当天，至少一天）。
 
+v1.7.0 增加内置 AI 日常登记和家庭初始化：信息完整时直接新增，初始化先核对路径再确认；支持本机加密配置／聊天、原编号核对和最近一批撤销。显示方式改为下拉直接切换。见 [v1.7.0 安装与使用](docs/V1.7.0.md)。
+
 v1.6.1 优化手机和电脑的排序、显示方式与设置布局，物品日历支持直接选择年份和月份。schema4、完整备份v4和既有权限保持兼容。见 [v1.6.1 说明](docs/V1.6.1.md)。
 
 v1.5.0 增加批量归档与删除、购买/更新排序、自定义常用单位、安卓离线通知、两端AI家庭整理导入及单张主图。图片参与完整备份和覆盖前恢复。使用方法和版本兼容见 [v1.5.0 说明](docs/V1.5.0.md)。
@@ -88,11 +90,11 @@ npm --prefix web run build
 
 使用 `dist/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
 
-构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](docs/V1.6.1.md) 和 [设备联动说明](docs/V1.4.0.md)。
+构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](docs/V1.7.0.md) 和 [设备联动说明](docs/V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/家中物品-安装包-Windows-x64-v1.6.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/家中物品-安装包-Windows-x64-v1.7.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -101,9 +103,8 @@ npm --prefix web run build
 ```bash
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
-python3 test/windows_installer.py --upgrade-from dist/家中物品-安装包-Windows-x64-v1.3.1.msi
-# 本机已有真实安装时，保留原安装，使用隔离身份、相同载荷演练
-python3 test/windows_installer.py --isolated --upgrade-from dist/家中物品-安装包-Windows-x64-v1.3.1.msi
+# 使用隔离身份和相同载荷演练，不改动本机已有真实安装
+python3 test/windows_installer.py --isolated --upgrade-from dist/家中物品-安装包-Windows-x64-v1.6.1.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。

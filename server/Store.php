@@ -7,10 +7,11 @@ use PDO;
 require_once __DIR__.'/SyncStore.php';
 require_once __DIR__.'/V150Store.php';
 require_once __DIR__.'/V160Lists.php';
+require_once __DIR__.'/AiActions.php';
 
 class Store
 {
-    use SyncStore, V150Store, V160Lists;
+    use SyncStore, V150Store, V160Lists, AiActions;
     public PDO $db;
     public int $memberId;
     private array $statements = [];

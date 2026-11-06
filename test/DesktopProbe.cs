@@ -17,7 +17,7 @@ internal static class DesktopProbe
     [STAThread]
     private static int Main(string[] arguments)
     {
-        if (arguments.Length != 5) return 2;
+        if (arguments.Length != 5 && arguments.Length != 6) return 2;
         string url = arguments[0], data = arguments[1], report = arguments[2];
         string script = File.ReadAllText(arguments[3], Encoding.UTF8), fixture = arguments[4];
         string work = Path.GetDirectoryName(report);
@@ -31,6 +31,11 @@ internal static class DesktopProbe
             using (DesktopWindow window = new DesktopWindow(url, data))
             using (System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer())
             {
+                // AI authorization tests deliberately admit a loopback child
+                // that product navigation normally blocks. This isolates the
+                // native AI frame check; no public/external URL is permitted.
+                if (arguments.Length == 6 && arguments[5] == "--ai-frame-probe")
+                    window.Browser.RequestHandler = new ProbeFrameNavigation(new Uri(url).Port);
                 // Keep the product download handler. This test-only chooser observes
                 // its saveDialog=true request and supplies isolated file destinations;
                 // it also completes actual CEF file-input requests for XLSX/restore.
@@ -123,6 +128,20 @@ internal static class DesktopProbe
                 host.SendMouseClickEvent(x, y, MouseButtonType.Left, false, 1, CefEventFlags.None);
                 host.SendMouseClickEvent(x, y, MouseButtonType.Left, true, 1, CefEventFlags.None);
             }));
+        }
+    }
+
+    private sealed class ProbeFrameNavigation : CefSharp.Handler.RequestHandler
+    {
+        private readonly int port;
+        internal ProbeFrameNavigation(int port) { this.port = port; }
+        protected override bool OnBeforeBrowse(IWebBrowser chromiumWebBrowser, IBrowser browser,
+            IFrame frame, IRequest request, bool userGesture, bool isRedirect)
+        {
+            Uri uri;
+            if (request.Url == "about:blank") return false;
+            return !Uri.TryCreate(request.Url, UriKind.Absolute, out uri)
+                || uri.Scheme != "http" || !uri.IsLoopback || uri.Port != port;
         }
     }
 

@@ -114,12 +114,28 @@ class HouseholdImport
             $this->store->putLocal('import-write-lock','1');$preview=$this->preview($d['document']??null);
             if($preview['duplicate'])return ['count'=>0,'summary'=>$preview['summary'],'skipped'=>true,'duplicate'=>true];
             if(!is_string($d['hash']??null)||!hash_equals($preview['hash'],$d['hash']))throw new InvalidArgumentException('预览已变化，请重新预览');if($preview['errors'])throw new InvalidArgumentException('必填信息有误，请修正后重新预览');
-            $records=$preview['records'];foreach($records['metadata'] as $record)$this->store->saveMetadata($record);
-            $items=[];foreach($records['items'] as $record){$record['custom_values']=(array)$record['custom_values'];$result=$this->store->saveItem($record);if(isset($record['key']))$items[$record['key']]=$result['id'];}
-            foreach($records['reminders'] as $record)$this->store->saveReminder($record);
-            foreach($records['lists'] as $record){foreach($record['entries'] as &$entry)$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;unset($entry);$this->store->saveList($record);}
+            $this->appendRecords($preview['records']);
             $this->store->run('INSERT INTO import_batches(hash) VALUES(?)',[$preview['source_hash']]);
             return ['count'=>$preview['summary']['items'],'summary'=>$preview['summary'],'skipped'=>false,'duplicate'=>false];
+        });
+    }
+    /** Append already validated preview records; file deduplication stays in commit(). */
+    public function appendRecords(array $records):array{
+        return $this->store->transaction(function()use($records){
+            // Take the write lock before observing metadata so this difference
+            // includes only this batch, including saveItem's implicit metadata.
+            $this->store->putLocal('import-write-lock','1');
+            $before=array_fill_keys(array_column($this->store->all('SELECT id FROM metadata'),'id'),true);
+            foreach($records['metadata'] as $record)$this->store->saveMetadata($record);
+            $items=[];$ids=[];
+            foreach($records['items'] as $record){
+                $record['custom_values']=(array)$record['custom_values'];$result=$this->store->saveItem($record);
+                $ids[]=(int)$result['id'];if(isset($record['key']))$items[$record['key']]=$result['id'];
+            }
+            foreach($records['reminders'] as $record)$this->store->saveReminder($record);
+            foreach($records['lists'] as $record){foreach($record['entries'] as &$entry)$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;unset($entry);$this->store->saveList($record);}
+            $metadata=[];foreach($this->store->all('SELECT id FROM metadata ORDER BY id') as $row)if(!isset($before[$row['id']]))$metadata[]=(int)$row['id'];
+            return ['item_ids'=>$ids,'metadata_ids'=>$metadata];
         });
     }
 }

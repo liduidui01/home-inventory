@@ -106,8 +106,14 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     private fun idResult(id:Long)=json("id" to id)
     private fun requiredItem(id:Long):JSONObject=one("SELECT * FROM items WHERE id=?",id)?:bad("物品不存在")
     internal fun setting(key:String):String?=one("SELECT value FROM settings WHERE key=?",key)?.getString("value")
-    private fun local(key:String):String?=one("SELECT value FROM local_state WHERE key=?",key)?.getString("value")
-    private fun putLocal(key:String,value:String) { exec("INSERT OR REPLACE INTO local_state(key,value) VALUES(?,?)",key,value) }
+    internal fun local(key:String):String?=one("SELECT value FROM local_state WHERE key=?",key)?.getString("value")
+    internal fun putLocal(key:String,value:String) { exec("INSERT OR REPLACE INTO local_state(key,value) VALUES(?,?)",key,value) }
+    internal fun aiMemberId():Long {
+        val selected=local("member").let{if(it==null)1L else it.toLongOrNull()}
+        if(selected==null||selected<1||one("SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL",selected)==null)
+            throw AiActionException("AI_ACCESS_DENIED","成员身份已失效，不能继续登记或撤销",403)
+        return selected
+    }
     private fun memberId():Long {
         val current=local("member")?.toLongOrNull()?:1L
         return if(one("SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL",current)!=null) current else 1L
@@ -177,10 +183,25 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             json("status" to if(method=="POST"&&(path in setOf("/items","/metadata","/reminders","/lists")||Regex("^/lists/[1-9][0-9]*/entries$").matches(path)))201 else 200,"content" to content).also {
                 if(path=="/state")it.put("etag","\""+sha(content)+"\"")
             }
-        }catch(e:Forbidden){json("status" to 403,"content" to json("error" to e.message).toString())}
+        }catch(e:AiActionException){json("status" to e.status,"content" to json("error" to e.message,"code" to e.codeName).toString())}
+        catch(e:Forbidden){json("status" to 403,"content" to json("error" to e.message).toString())}
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
     private fun dispatch(path:String,method:String,d:JSONObject):Any {
+        if(path.startsWith("/ai/")){
+            val uri=android.net.Uri.parse(path);val route=path.substringBefore('?')
+            if(route=="/ai/context"&&method=="GET")return HouseholdAiActions(this).context()
+            if(route=="/ai/actions/preview"&&method=="POST")return HouseholdAiActions(this).preview(d)
+            if(route=="/ai/actions/commit"&&method=="POST")return HouseholdAiActions(this).commit(d)
+            Regex("^/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo)?$").matchEntire(route)?.let{match->
+                if(method=="GET"&&match.groupValues[2].isEmpty()){
+                    require(uri.queryParameterNames.all{it=="generation"}&&uri.getQueryParameters("generation").size<=1){"AI 数据代次不正确"}
+                    return HouseholdAiActions(this).action(match.groupValues[1],uri.getQueryParameter("generation"))
+                }
+                if(method=="POST"&&match.groupValues[2].isNotEmpty())return HouseholdAiActions(this).undo(match.groupValues[1],d)
+            }
+            throw NoRoute("接口不存在")
+        }
         if(path=="/health"&&method=="GET")return json("status" to "ok","application" to "home-inventory","schema" to 4)
         if(path=="/state"&&method=="GET")return state()
         if(path=="/backup"&&method=="GET")return backup()
@@ -429,6 +450,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             }
             require(query("PRAGMA foreign_key_check").length()==0){"备份关联数据不完整"}
             refreshMemberIdentity()
+            HouseholdAiActions(this).resetGeneration()
         }
     }
     private fun validateBackup(snapshot:JSONObject):JSONObject {

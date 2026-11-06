@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.6.1'
+VERSION = '1.7.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -62,7 +62,7 @@ def compile_launcher(output):
         '/win32icon:' + windows_path(ROOT/'desktop/windows/app.ico'),
         '/resource:' + windows_path(ROOT/'desktop/windows/app.ico') + ',HomeInventory.AppIcon',
         '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
-        '/reference:System.Web.Extensions.dll',
+        '/reference:System.Web.Extensions.dll', '/reference:System.Security.dll', '/reference:System.Net.Http.dll',
         *['/reference:' + windows_path(output.parent/name)
           for name in ('CefSharp.dll', 'CefSharp.Core.dll', 'CefSharp.WinForms.dll')],
         '/out:' + windows_path(output), windows_path(source),
@@ -70,6 +70,7 @@ def compile_launcher(output):
         windows_path(ROOT/'desktop/windows/StartupWindow.cs'),
         windows_path(ROOT/'desktop/windows/SyncCommon.cs'),
         windows_path(ROOT/'desktop/windows/SyncBridge.cs'),
+        *[windows_path(ROOT/'desktop/windows'/name) for name in ('AiCommon.cs','AiStore.cs','AiHttp.cs','AiBridge.cs')],
     ]
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)

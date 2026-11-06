@@ -83,7 +83,7 @@ trait V150Store
         return $this->transaction(function()use($body){
             $this->db->exec('PRAGMA defer_foreign_keys=ON');foreach(array_reverse(self::BACKUP_TABLES) as $table)$this->run("DELETE FROM $table");
             foreach(self::BACKUP_TABLES as $table){$columns=array_column($this->all("PRAGMA table_info($table)"),'name');foreach($body['data'][$table] as $row){if(!is_array($row)||!$row||array_diff(array_keys($row),$columns))throw new InvalidArgumentException('备份字段不正确');if($table==='item_photos'){$this->writePhoto((int)$row['item_id'],$this->decodePhoto($row));continue;}$names=array_keys($row);$this->run("INSERT INTO $table (".implode(',',$names).') VALUES('.implode(',',array_fill(0,count($names),'?')).')',array_values($row));}}
-            $this->enforceRevocations();if($this->all('PRAGMA foreign_key_check'))throw new InvalidArgumentException('备份关联数据不完整');$this->rememberRestoredMemberAccess();return ['restored'=>true];
+            $this->enforceRevocations();if($this->all('PRAGMA foreign_key_check'))throw new InvalidArgumentException('备份关联数据不完整');$this->rememberRestoredMemberAccess();$this->resetAiGeneration();return ['restored'=>true];
         });
     }
     public function previewHouseholdImport(array $d):array{require_once __DIR__.'/HouseholdImport.php';return (new HouseholdImport($this))->preview($d['document']??null);}

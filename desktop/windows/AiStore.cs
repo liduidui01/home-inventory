@@ -1,0 +1,433 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace HomeInventory.Desktop
+{
+    // Only this directory is owned by the AI bridge. Construction is deliberately
+    // side-effect free so a capabilities query cannot create files or read keys.
+    internal sealed class AiStore
+    {
+        private const int HistoryLimit = 5 * 1024 * 1024;
+        private static readonly object Gate = new object();
+        private readonly string directory, configPath, historyPath;
+
+        internal AiStore(string dataDirectory)
+        {
+            directory = Path.Combine(Path.GetFullPath(dataDirectory), "ai");
+            configPath = Path.Combine(directory, "ai-config.json");
+            historyPath = Path.Combine(directory, "history.bin");
+        }
+
+        internal object ReadConfig()
+        {
+            lock (Gate) { return PublicConfig(ReadStoredConfig()); }
+        }
+
+        internal object SaveConfig(Dictionary<string, object> body)
+        {
+            lock (Gate)
+            {
+                var old = ReadStoredConfig();
+                var previous = new Dictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+                foreach (object value in AiData.Array(old["profiles"]))
+                {
+                    var profile = AiData.Object(value);
+                    previous.Add((string)profile["id"], profile);
+                }
+                body = AiData.Object(body);
+                AiData.Keys(body, "version", "active_profile_id", "profiles"); AiData.Version(body);
+                object[] input = AiData.Array(AiData.Get(body, "profiles"));
+                if (input.Length > 50) throw new AiFault("invalid_configuration");
+                var profiles = new List<object>();
+                var replacements = new Dictionary<string, string>(StringComparer.Ordinal);
+                var ids = new HashSet<string>(StringComparer.Ordinal);
+                foreach (object value in input)
+                {
+                    var raw = AiData.Object(value);
+                    AiData.Keys(raw, "id", "name", "provider", "protocol", "base_url", "model", "compatibility_mode", "key_action", "api_key");
+                    var profile = AiData.Profile(raw);
+                    string id = (string)profile["id"], action = AiData.Text(AiData.Get(raw, "key_action"), 10);
+                    if (!ids.Add(id) || (action != "keep" && action != "replace" && action != "clear")) throw new AiFault("invalid_configuration");
+                    if (action != "replace" && raw.ContainsKey("api_key")) throw new AiFault("invalid_configuration");
+                    Dictionary<string, object> prior;
+                    string reference = previous.TryGetValue(id, out prior) ? (string)prior["secret_ref"] : null;
+                    if (reference != null && action == "keep" && !Object.Equals(prior["base_url"], profile["base_url"])) throw new AiFault("invalid_configuration");
+                    profile["secret_ref"] = action == "keep" ? reference : null;
+                    if (action == "replace") replacements.Add(id, AiData.Secret(AiData.Get(raw, "api_key")));
+                    profiles.Add(profile);
+                }
+                object active = Active(body, ids);
+                var next = SyncJson.Map("version", 1, "active_profile_id", active, "profiles", profiles.ToArray());
+                var created = new List<string>();
+                bool committed = false;
+                try
+                {
+                    foreach (object value in profiles)
+                    {
+                        var profile = AiData.Object(value);
+                        string secret;
+                        if (replacements.TryGetValue((string)profile["id"], out secret))
+                            profile["secret_ref"] = WriteNewSecret(secret, created);
+                    }
+                    // Prepare everything that can fail before the commit point.
+                    object result = PublicConfig(next);
+                    byte[] encoded = SyncJson.Utf8.GetBytes(SyncJson.Encode(next));
+                    if (encoded.Length > AiData.Limit) throw new AiFault("invalid_configuration");
+                    AiData.AtomicWrite(configPath, encoded);
+                    committed = true;
+                    var retained = References(next);
+                    foreach (string reference in References(old))
+                        if (!retained.Contains(reference)) TryDelete(KeyPath(reference));
+                    return result;
+                }
+                catch (AiFault) { throw; }
+                catch { throw new AiFault("storage_error"); }
+                finally
+                {
+                    // A failed new blob/config write can only remove blobs created
+                    // by this attempt, never any immutable blob from the old config.
+                    if (!committed) foreach (string reference in created) TryDelete(KeyPath(reference));
+                }
+            }
+        }
+
+        internal AiEndpoint Resolve(string profileId)
+        {
+            lock (Gate)
+            {
+                profileId = AiData.Id(profileId);
+                var config = ReadStoredConfig();
+                foreach (object value in AiData.Array(config["profiles"]))
+                {
+                    var profile = AiData.Object(value);
+                    if ((string)profile["id"] != profileId) continue;
+                    string reference = (string)profile["secret_ref"];
+                    if (reference == null) throw new AiFault("unauthorized");
+                    byte[] plain = null;
+                    try
+                    {
+                        byte[] encrypted = ReadBytes(KeyPath(reference), 64 * 1024);
+                        plain = ProtectedData.Unprotect(encrypted, null, DataProtectionScope.CurrentUser);
+                        string secret = SyncJson.Utf8.GetString(plain);
+                        if (AiData.Secret(secret) != secret) throw new AiFault("storage_error");
+                        return new AiEndpoint(profileId, (string)profile["base_url"], (string)profile["model"],
+                            (string)profile["protocol"], secret, (bool)profile["compatibility_mode"]);
+                    }
+                    catch { throw new AiFault("storage_error"); }
+                    finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
+                }
+                throw new AiFault("invalid_configuration");
+            }
+        }
+
+        internal object LoadHistory()
+        {
+            lock (Gate)
+            {
+                byte[] plain = null;
+                try
+                {
+                    if (!Exists(historyPath)) return EmptyHistory();
+                    plain = ProtectedData.Unprotect(ReadBytes(historyPath, HistoryLimit + 64 * 1024), null, DataProtectionScope.CurrentUser);
+                    if (plain.Length > HistoryLimit) throw new AiFault("storage_error");
+                    return History(AiData.Decode(SyncJson.Utf8.GetString(plain), "storage_error"));
+                }
+                catch { throw new AiFault("storage_error"); }
+                finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
+            }
+        }
+
+        internal object SaveHistory(Dictionary<string, object> body)
+        {
+            lock (Gate)
+            {
+                body = AiData.Object(body); AiData.Keys(body, "document");
+                object document = History(AiData.Object(AiData.Get(body, "document")));
+                byte[] plain = SyncJson.Utf8.GetBytes(SyncJson.Encode(document));
+                if (plain.Length > HistoryLimit) throw new AiFault("invalid_configuration");
+                try
+                {
+                    AiData.AtomicWrite(historyPath, ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser));
+                    return document;
+                }
+                catch { throw new AiFault("storage_error"); }
+                finally { Array.Clear(plain, 0, plain.Length); }
+            }
+        }
+
+        internal object ClearHistory()
+        {
+            lock (Gate)
+            {
+                try { if (Exists(historyPath)) File.Delete(historyPath); return EmptyHistory(); }
+                catch { throw new AiFault("storage_error"); }
+            }
+        }
+
+        private Dictionary<string, object> ReadStoredConfig()
+        {
+            try
+            {
+                if (!Exists(configPath)) return SyncJson.Map("version", 1, "active_profile_id", null, "profiles", new object[0]);
+                var raw = AiData.Decode(SyncJson.Utf8.GetString(ReadBytes(configPath, AiData.Limit)), "storage_error");
+                AiData.Keys(raw, "version", "active_profile_id", "profiles"); AiData.Version(raw);
+                object[] input = AiData.Array(AiData.Get(raw, "profiles"));
+                if (input.Length > 50) throw new AiFault("storage_error");
+                var profiles = new List<object>(); var ids = new HashSet<string>(StringComparer.Ordinal);
+                foreach (object value in input)
+                {
+                    var item = AiData.Object(value);
+                    AiData.Keys(item, "id", "name", "provider", "protocol", "base_url", "model", "compatibility_mode", "secret_ref");
+                    var profile = AiData.Profile(item);
+                    if (!ids.Add((string)profile["id"])) throw new AiFault("storage_error");
+                    if (!item.ContainsKey("secret_ref")) throw new AiFault("storage_error");
+                    object reference = AiData.Get(item, "secret_ref");
+                    if (reference != null && (!(reference is string) || !Regex.IsMatch((string)reference, "^[a-f0-9]{32}$"))) throw new AiFault("storage_error");
+                    profile["secret_ref"] = reference; profiles.Add(profile);
+                }
+                return SyncJson.Map("version", 1, "active_profile_id", Active(raw, ids), "profiles", profiles.ToArray());
+            }
+            catch { throw new AiFault("storage_error"); }
+        }
+
+        private static object Active(Dictionary<string, object> value, HashSet<string> ids)
+        {
+            object active;
+            if (!value.TryGetValue("active_profile_id", out active)) throw new AiFault("invalid_configuration");
+            if (ids.Count == 0)
+            { if (active != null) throw new AiFault("invalid_configuration"); return null; }
+            string id = AiData.Id(active);
+            if (!ids.Contains(id)) throw new AiFault("invalid_configuration");
+            return id;
+        }
+
+        private static object PublicConfig(Dictionary<string, object> config)
+        {
+            var profiles = new List<object>();
+            foreach (object value in AiData.Array(config["profiles"]))
+            {
+                var profile = AiData.Profile(AiData.Object(value));
+                profile["has_key"] = AiData.Get(AiData.Object(value), "secret_ref") != null;
+                profiles.Add(profile);
+            }
+            return SyncJson.Map("version", 1, "active_profile_id", config["active_profile_id"], "profiles", profiles.ToArray());
+        }
+
+        private string WriteNewSecret(string secret, List<string> created)
+        {
+            Directory.CreateDirectory(directory);
+            string reference = SyncJson.Random(16), path = KeyPath(reference);
+            byte[] plain = SyncJson.Utf8.GetBytes(secret);
+            try
+            {
+                byte[] encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser);
+                // CreateNew is essential: even a random-name collision cannot
+                // overwrite a key referenced by the committed configuration.
+                using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created.Add(reference);
+                    stream.Write(encrypted, 0, encrypted.Length); stream.Flush(true);
+                }
+                return reference;
+            }
+            finally { Array.Clear(plain, 0, plain.Length); }
+        }
+
+        private string KeyPath(string reference) { return Path.Combine(directory, "key-" + reference + ".bin"); }
+        private static HashSet<string> References(Dictionary<string, object> config)
+        {
+            var result = new HashSet<string>(StringComparer.Ordinal);
+            foreach (object value in AiData.Array(config["profiles"]))
+            {
+                string reference = (string)AiData.Object(value)["secret_ref"];
+                if (reference != null) result.Add(reference);
+            }
+            return result;
+        }
+        private static bool Exists(string path)
+        {
+            // File.Exists hides access failures and directories. GetAttributes
+            // distinguishes truly absent state from corrupt/inaccessible state.
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.Directory) != 0) throw new IOException();
+                return true;
+            }
+            catch (FileNotFoundException) { return false; }
+            catch (DirectoryNotFoundException)
+            {
+                if (File.Exists(Path.GetDirectoryName(path))) throw new IOException();
+                return false;
+            }
+        }
+        private static byte[] ReadBytes(string path, int maximum)
+        {
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (stream.Length > maximum) throw new IOException();
+                byte[] bytes = new byte[(int)stream.Length]; int offset = 0;
+                while (offset < bytes.Length)
+                {
+                    int read = stream.Read(bytes, offset, bytes.Length - offset);
+                    if (read == 0) throw new EndOfStreamException();
+                    offset += read;
+                }
+                return bytes;
+            }
+        }
+        private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+        private static Dictionary<string, object> EmptyHistory() { return SyncJson.Map("version", 1, "conversations", new object[0]); }
+
+        // v1 history is deliberately a data-only subset, never an action receipt:
+        // conversations: id/mode/messages + optional title/updated_at/draft;
+        // messages: id/role + optional content/created_at/action_id/generation;
+        // draft: AiDraft (ask/add_items/setup_draft) containing household-import
+        // metadata/items only. Optional reminders/lists must be empty. Every
+        // nested object has a whitelist; custom_values accepts scalars only and
+        // rejects credential/permission/image key names. Text permits controls.
+        private static Dictionary<string, object> History(Dictionary<string, object> raw)
+        {
+            AiData.Keys(raw, "version", "conversations"); AiData.Version(raw);
+            object[] input = AiData.Array(AiData.Get(raw, "conversations"));
+            if (input.Length > 100) throw new AiFault("invalid_configuration");
+            var conversations = new List<object>();
+            foreach (object value in input)
+            {
+                var item = AiData.Object(value);
+                AiData.Keys(item, "id", "mode", "messages", "title", "updated_at", "draft");
+                string mode = HText(AiData.Get(item, "mode"), true);
+                if (mode != "daily" && mode != "setup") throw new AiFault("invalid_configuration");
+                var conversation = SyncJson.Map("id", HText(AiData.Get(item, "id"), true), "mode", mode);
+                CopyText(item, conversation, "title", "updated_at");
+                var messages = new List<object>();
+                foreach (object entry in AiData.Array(AiData.Get(item, "messages")))
+                {
+                    var message = AiData.Object(entry);
+                    AiData.Keys(message, "id", "role", "content", "created_at", "action_id", "generation");
+                    string role = HText(AiData.Get(message, "role"), true);
+                    if (role != "user" && role != "assistant") throw new AiFault("invalid_configuration");
+                    var output = SyncJson.Map("id", HText(AiData.Get(message, "id"), true), "role", role);
+                    CopyText(message, output, "content", "created_at", "action_id", "generation");
+                    messages.Add(output);
+                }
+                conversation["messages"] = messages.ToArray();
+                if (item.ContainsKey("draft")) conversation["draft"] = item["draft"] == null ? null : Draft(AiData.Object(item["draft"]), mode);
+                conversations.Add(conversation);
+            }
+            var result = SyncJson.Map("version", 1, "conversations", conversations.ToArray());
+            if (SyncJson.Utf8.GetByteCount(SyncJson.Encode(result)) > HistoryLimit) throw new AiFault("invalid_configuration");
+            return result;
+        }
+
+        private static object Draft(Dictionary<string, object> raw, string mode)
+        {
+            AiData.Keys(raw, "version", "action", "reply", "document"); AiData.Version(raw);
+            string action = HText(AiData.Get(raw, "action"), true), reply = HText(AiData.Get(raw, "reply"), false);
+            if (!raw.ContainsKey("document")) throw new AiFault("invalid_configuration");
+            if (action == "ask")
+            {
+                if (reply.Trim().Length == 0 || raw["document"] != null) throw new AiFault("invalid_configuration");
+                return SyncJson.Map("version", 1, "action", action, "reply", reply, "document", null);
+            }
+            if (action != (mode == "daily" ? "add_items" : "setup_draft") || reply.Length != 0) throw new AiFault("invalid_configuration");
+            var document = ImportDocument(AiData.Object(raw["document"]));
+            if (mode == "daily" && AiData.Array(document["items"]).Length == 0) throw new AiFault("invalid_configuration");
+            return SyncJson.Map("version", 1, "action", action, "reply", reply, "document", document);
+        }
+
+        private static Dictionary<string, object> ImportDocument(Dictionary<string, object> raw)
+        {
+            AiData.Keys(raw, "format", "version", "metadata", "items", "reminders", "lists"); AiData.Version(raw);
+            if (HText(AiData.Get(raw, "format"), true) != "household-import") throw new AiFault("invalid_configuration");
+            foreach (string section in new string[] { "reminders", "lists" })
+                if (raw.ContainsKey(section) && AiData.Array(raw[section]).Length != 0) throw new AiFault("invalid_configuration");
+            object[] metadata = raw.ContainsKey("metadata") ? AiData.Array(raw["metadata"]) : new object[0];
+            object[] items = raw.ContainsKey("items") ? AiData.Array(raw["items"]) : new object[0];
+            if (metadata.Length + items.Length == 0 || metadata.Length + items.Length > 20000) throw new AiFault("invalid_configuration");
+            var outputMetadata = new List<object>(); var outputItems = new List<object>();
+            foreach (object entry in metadata)
+            {
+                var item = AiData.Object(entry); AiData.Keys(item, "kind", "value", "fields", "custom_fields");
+                string kind = HText(AiData.Get(item, "kind"), true);
+                if (kind != "location" && kind != "category" && kind != "state" && kind != "tag" && kind != "brand") throw new AiFault("invalid_configuration");
+                var output = SyncJson.Map("kind", kind, "value", HText(AiData.Get(item, "value"), true));
+                if (item.ContainsKey("fields")) output["fields"] = TextArray(item["fields"]);
+                if (item.ContainsKey("custom_fields"))
+                {
+                    var fields = new List<object>();
+                    foreach (object value in AiData.Array(item["custom_fields"]))
+                    {
+                        var field = AiData.Object(value); AiData.Keys(field, "key", "label", "type");
+                        string type = HText(AiData.Get(field, "type"), true), key = HText(AiData.Get(field, "key"), true);
+                        if (type != "text" && type != "number" && type != "date") throw new AiFault("invalid_configuration");
+                        SafeCustomKey(key);
+                        fields.Add(SyncJson.Map("key", key, "label", HText(AiData.Get(field, "label"), true), "type", type));
+                    }
+                    output["custom_fields"] = fields.ToArray();
+                }
+                outputMetadata.Add(output);
+            }
+            foreach (object entry in items)
+            {
+                var item = AiData.Object(entry);
+                AiData.Keys(item, "key", "name", "quantity", "location", "category", "state", "brand", "unit", "min_quantity", "reminder_days", "reminder_time", "due_date", "purchased_date", "shelf_life_days", "price", "season", "tags", "custom_values", "note");
+                object quantity = AiData.Get(item, "quantity"); Number(quantity);
+                if (Convert.ToDouble(quantity) < 0) throw new AiFault("invalid_configuration");
+                var output = SyncJson.Map("name", HText(AiData.Get(item, "name"), true), "quantity", quantity);
+                foreach (string key in new string[] { "key", "location", "category", "state", "brand", "unit", "reminder_time", "due_date", "purchased_date", "season", "note" })
+                    if (item.ContainsKey(key)) output[key] = item[key] == null ? null : HText(item[key], false);
+                foreach (string key in new string[] { "min_quantity", "reminder_days", "shelf_life_days", "price" })
+                    if (item.ContainsKey(key)) { if (item[key] != null) Number(item[key]); output[key] = item[key]; }
+                if (item.ContainsKey("tags")) output["tags"] = TextArray(item["tags"]);
+                if (item.ContainsKey("custom_values"))
+                {
+                    var custom = new Dictionary<string, object>();
+                    foreach (var pair in AiData.Object(item["custom_values"]))
+                    {
+                        SafeCustomKey(pair.Key);
+                        if (pair.Value is string) custom.Add(pair.Key, HText(pair.Value, false));
+                        else { if (pair.Value != null) Number(pair.Value); custom.Add(pair.Key, pair.Value); }
+                    }
+                    output["custom_values"] = custom;
+                }
+                outputItems.Add(output);
+            }
+            return SyncJson.Map("format", "household-import", "version", 1, "metadata", outputMetadata.ToArray(), "items", outputItems.ToArray());
+        }
+        private static void SafeCustomKey(string key)
+        {
+            string normalized = Regex.Replace(key.ToLowerInvariant(), "[^a-z0-9]", "");
+            foreach (string denied in new string[] {
+                "apikey", "authorization", "credentials", "credential", "password", "secret", "secretref", "keyaction",
+                "auth", "authentication", "token", "accesstoken", "refreshtoken", "clientsecret", "headers",
+                "permissions", "permission", "roles", "role", "members", "memberid", "devices", "deviceid", "invitationtoken",
+                "photo", "photos", "photohash", "photodata", "photobase64", "photoid", "photourl",
+                "image", "images", "imageurl", "imagedata", "imagebase64", "mime", "mimetype"
+            }) if (normalized == denied) throw new AiFault("invalid_configuration");
+            if (key.Length == 0) throw new AiFault("invalid_configuration");
+        }
+        private static void Number(object value)
+        {
+            if (!(value is int) && !(value is long) && !(value is decimal) && !(value is double) && !(value is float)) throw new AiFault("invalid_configuration");
+            double number = Convert.ToDouble(value);
+            if (Double.IsNaN(number) || Double.IsInfinity(number)) throw new AiFault("invalid_configuration");
+        }
+        private static string HText(object value, bool required)
+        {
+            string text = value as string;
+            if (text == null || text.Length > HistoryLimit || (required && text.Trim().Length == 0)) throw new AiFault("invalid_configuration");
+            return text;
+        }
+        private static object[] TextArray(object raw)
+        {
+            var output = new List<object>();
+            foreach (object value in AiData.Array(raw)) output.Add(HText(value, false));
+            return output.ToArray();
+        }
+        private static void CopyText(Dictionary<string, object> source, Dictionary<string, object> target, params string[] keys)
+        { foreach (string key in keys) if (source.ContainsKey(key)) target[key] = HText(source[key], false); }
+    }
+}

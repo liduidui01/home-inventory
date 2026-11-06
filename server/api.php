@@ -53,6 +53,20 @@ try{
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
     $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
+    if($method==='GET'&&$path==='/api/v1/ai/context')respond($store->aiContext());
+    if($method==='POST'&&in_array($path,['/api/v1/ai/actions/preview','/api/v1/ai/actions/commit'],true)){
+        $typed=json_decode($raw);if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('AI 整理文档应为对象');
+        foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
+        foreach($typed->document->items??[] as $item)if(is_object($item)&&property_exists($item,'custom_values')&&$item->custom_values!==null&&!is_object($item->custom_values))throw new InvalidArgumentException('AI 自定义字段应为对象');
+        respond($path==='/api/v1/ai/actions/preview'?$store->previewAiAction($body):$store->commitAiAction($body));
+    }
+    if(preg_match('#^/api/v1/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo)?$#',$path,$m)){
+        if($method==='GET'&&empty($m[2])){
+            if(isset($_GET['generation'])&&!is_string($_GET['generation']))throw new InvalidArgumentException('AI 数据代次不正确');
+            respond($store->aiAction($m[1],$_GET['generation']??null));
+        }
+        if($method==='POST'&&isset($m[2]))respond($store->undoAiAction($m[1],$body));
+    }
     if($method==='GET'&&$path==='/api/v1/state'){
         $state=$store->state();$state['can_manage_members']=$owner;$json=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $etag='"'.hash('sha256',$json).'"';
@@ -105,6 +119,7 @@ try{
     if($method==='POST'&&$path==='/api/v1/imports/preview')respond($store->previewImport($body));
     if($method==='POST'&&$path==='/api/v1/imports/commit')respond($store->commitImport($body));
     respond(['error'=>'接口不存在'],404);
-}catch(InvalidArgumentException|JsonException $e){respond(['error'=>$e->getMessage()],422);}
+}catch(Household\AiActionException $e){respond(['error'=>$e->getMessage(),'code'=>$e->codeName],$e->status);}
+catch(InvalidArgumentException|JsonException $e){respond(['error'=>$e->getMessage()],422);}
 catch(PDOException $e){error_log((string)$e);respond(['error'=>str_contains($e->getMessage(),'UNIQUE')?'已有同名资料，请修改名称':'数据写入失败，本次操作已取消'],422);}
 catch(Throwable $e){error_log((string)$e);respond(['error'=>'服务暂时不可用，请查看本机终端日志'],500);}

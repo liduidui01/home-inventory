@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onNewIntent(Intent intent) { super.onNewIntent(intent); setIntent(intent); rememberNotificationRoute(intent); }
     @Override public void onCreate(Bundle state) {
         registerPlugin(HouseholdPlugin.class);
+        registerPlugin(HouseholdAiPlugin.class);
         super.onCreate(state);
         rememberNotificationRoute(getIntent());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);

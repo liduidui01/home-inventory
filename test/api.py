@@ -28,6 +28,11 @@ def check(value,message):
 
 @contextlib.contextmanager
 def server(router=None):
+    frontend=os.environ.get('HOME_INVENTORY_TEST_WEB')
+    if frontend:
+        frontend=Path(frontend).resolve()
+        if not (frontend/'index.html').is_file():raise RuntimeError('Test frontend build is missing: '+str(frontend))
+        router=router or ROOT/'router.php'
     with tempfile.TemporaryDirectory(prefix='household-test-') as directory:
         with socket.socket() as sock:
             sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -35,7 +40,19 @@ def server(router=None):
         token=secrets.token_hex(32)
         if router:
             wrapper=Path(directory)/'fixture-router.php'
-            wrapper.write_text('<?php\n$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!str_starts_with($path,"/api/")&&!str_starts_with($path,"/join/")){session_save_path(getenv("HOME_INVENTORY_DATA"));session_name("HOUSEHOLDSID");session_start();if(!isset($_SESSION["principal_id"]))$_SESSION=["owner"=>true,"owner_issuer"=>hash("sha256",getenv("HOME_INVENTORY_OWNER_TOKEN")),"principal_id"=>1,"member_id"=>1];session_write_close();}return require '+json.dumps(str(router))+';')
+            frontend_router=''
+            if frontend:
+                frontend_router='''
+$testBuild=__BUILD__;
+if(str_starts_with($path,"/app/")){
+ $asset=realpath($testBuild.($path==="/app/"?"/index.html":substr($path,4)));
+ if(!$asset||!str_starts_with($asset,$testBuild.DIRECTORY_SEPARATOR)||!is_file($asset)){http_response_code(404);return;}
+ $types=["js"=>"text/javascript","css"=>"text/css","svg"=>"image/svg+xml","json"=>"application/json","html"=>"text/html","zip"=>"application/zip","png"=>"image/png"];
+ header("Content-Type:".($types[pathinfo($asset,PATHINFO_EXTENSION)]??"application/octet-stream"));readfile($asset);return;
+}
+if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/ai","/ai/setup"],true)||str_starts_with($path,"/join/")){header("Content-Type:text/html;charset=utf-8");readfile($testBuild."/index.html");return;}
+'''.replace('__BUILD__',json.dumps(str(frontend)))
+            wrapper.write_text('<?php\n$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!str_starts_with($path,"/api/")&&!str_starts_with($path,"/join/")){session_save_path(getenv("HOME_INVENTORY_DATA"));session_name("HOUSEHOLDSID");session_start();if(!isset($_SESSION["principal_id"]))$_SESSION=["owner"=>true,"owner_issuer"=>hash("sha256",getenv("HOME_INVENTORY_OWNER_TOKEN")),"principal_id"=>1,"member_id"=>1];session_write_close();}'+frontend_router+'return require '+json.dumps(str(router))+';')
             router=wrapper
         process=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','-t','public',str(router or ROOT/'router.php')],cwd=ROOT,env=dict(os.environ,HOME_INVENTORY_DATA=directory,HOME_INVENTORY_OWNER_TOKEN=token),stdout=log,stderr=log)
         url=f'http://127.0.0.1:{port}'

@@ -38,7 +38,7 @@ def main():
         licenseFile=next((folder/n for n in ['LICENSE','LICENSE.txt','LICENSE.md','license','LICENSE-MIT'] if (folder/n).is_file()),None)
         if not licenseFile:raise RuntimeError('Missing dependency license: '+name)
         notices.append('\n=== '+name+' ===\n'+licenseFile.read_text())
-    notices.append('\nAndroidX, Kotlin, ZXing — Apache License 2.0\n'+(ROOT/'licenses/Apache-2.0.txt').read_text())
+    notices.append('\nAndroidX, Kotlin, ZXing, OkHttp 4.12.0, Okio 3.6.0 — Apache License 2.0\n'+(ROOT/'licenses/Apache-2.0.txt').read_text())
     notices.append('\nOSBarcodeLib-Android / ionbarcode-android\n'+(ROOT/'licenses/OSBarcodeLib-Android-LICENSE.txt').read_text())
     noticePath=ROOT/'web/android/app/src/main/assets/third-party-notices.txt'
     noticePath.write_text('\n'.join(notices))

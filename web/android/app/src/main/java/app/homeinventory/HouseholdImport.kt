@@ -2,6 +2,7 @@ package app.homeinventory
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 
 /** Append-only AI household files, intentionally separate from whole-household restore. */
 internal class HouseholdImport(private val store:HouseholdStore) {
@@ -53,7 +54,8 @@ internal class HouseholdImport(private val store:HouseholdStore) {
                 require(v is JSONArray&&v.length()<=20){"自定义字段最多20个"}
                 val seen=HashSet<String>();JSONArray(v.values().mapIndexed{i,f->
                     require(f is JSONObject&&(f.value("label") is String||f.value("label") is Number)&&f.getString("label").isNotBlank()&&f.getString("label").toByteArray(Charsets.UTF_8).size<=500){"自定义字段名称不正确"}
-                    val key=f.optString("key","field_${i+1}");require(key.isNotBlank()&&key.toByteArray(Charsets.UTF_8).size<=500&&seen.add(key)){"自定义字段标识不正确"}
+                    val rawKey=f.value("key")?:"field_${i+1}";require(rawKey is String||rawKey is Number){"自定义字段标识不正确"}
+                    val key=rawKey.toString().trim();require(key.isNotBlank()&&key.toByteArray(Charsets.UTF_8).size<=500&&seen.add(key)){"自定义字段标识不正确"}
                     val type=f.optString("type","text");require(type in setOf("text","number","date")){"自定义字段类型不正确"}
                     HouseholdStore.json("key" to key,"label" to f.getString("label").trim(),"type" to type)
                 })
@@ -77,8 +79,8 @@ internal class HouseholdImport(private val store:HouseholdStore) {
             target.put("unit",optText(raw,"unit","件").ifBlank{"件"})
             target.put("min_quantity",optNumber(raw,"min_quantity")).put("price",optNumber(raw,"price"))
             target.put("due_date",optDate(raw,"due_date")).put("purchased_date",optDate(raw,"purchased_date"))
-            target.put("reminder_days",optInteger(raw,"reminder_days",store.setting("reminder_days")?.toLongOrNull()?:7L))
             target.put("shelf_life_days",optInteger(raw,"shelf_life_days",JSONObject.NULL))
+            target.put("reminder_days",optInteger(raw,"reminder_days",store.setting("reminder_days")?.toLongOrNull()?:7L))
             target.put("reminder_time",optional(raw,"reminder_time","09:00"){store.reminderTime(it)})
             target.put("tags",optional(raw,"tags",JSONArray()){v->require(v is JSONArray&&v.length()<=30&&v.values().all{it is String}){"标签应为文字数组"};JSONArray(v.values().map{(it as String).trim()}.filter{it.isNotEmpty()}.distinct())})
             val custom=JSONObject()
@@ -147,16 +149,23 @@ internal class HouseholdImport(private val store:HouseholdStore) {
         require(preview.getJSONArray("errors").length()==0){"请修正必需字段后重新预览"}
         require(body.optString("hash")==preview.getString("hash")){"导入内容或基础资料已经变化，请重新预览"}
         val records=preview.getJSONObject("records")
+        appendRecords(records)
+        store.exec("INSERT INTO import_batches(hash) VALUES(?)",preview.getString("source_hash"))
+        HouseholdStore.json("count" to records.getJSONArray("items").length(),"summary" to preview.getJSONObject("summary"),"skipped" to false,"duplicate" to false)
+    }
+    /** Append validated records without coupling AI request IDs to file hashes. */
+    fun appendRecords(records:JSONObject):JSONObject=store.transaction {
+        val before=store.query("SELECT id FROM metadata").objects().map{it.getLong("id")}.toSet()
         records.getJSONArray("metadata").objects().forEach{d->if(store.one("SELECT id FROM metadata WHERE kind=? AND value=?",d.getString("kind"),d.getString("value"))==null)store.saveMetadata(d,null)}
-        val ids=HashMap<String,Long>()
-        records.getJSONArray("items").objects().forEach{d->val id=store.saveItem(d,null).getLong("id");d.value("key")?.let{ids[it.toString()]=id}}
+        val ids=HashMap<String,Long>();val itemIds=JSONArray()
+        records.getJSONArray("items").objects().forEach{d->val id=store.saveItem(d,null).getLong("id");itemIds.put(id);d.value("key")?.let{ids[it.toString()]=id}}
         records.getJSONArray("reminders").objects().forEach{store.saveReminder(it,null)}
         records.getJSONArray("lists").objects().forEach{d->
             d.getJSONArray("entries").objects().forEach{entry->entry.value("item_key")?.let{ids[it.toString()]?.let{id->entry.put("item_id",id)}}}
             store.saveList(d,null)
         }
-        store.exec("INSERT INTO import_batches(hash) VALUES(?)",preview.getString("source_hash"))
-        HouseholdStore.json("count" to records.getJSONArray("items").length(),"summary" to preview.getJSONObject("summary"),"skipped" to false,"duplicate" to false)
+        val metadataIds=JSONArray(store.query("SELECT id FROM metadata ORDER BY id").objects().map{it.getLong("id")}.filter{it !in before})
+        HouseholdStore.json("item_ids" to itemIds,"metadata_ids" to metadataIds)
     }
     companion object {
         fun canonical(value:Any?):String=when(value){
@@ -166,6 +175,31 @@ internal class HouseholdImport(private val store:HouseholdStore) {
             is Number->JSONObject.numberToString(value)
             is Boolean->value.toString()
             else->JSONObject.quote(value.toString()).replace("\\/","/")
+        }
+        /** PHP-compatible AI hashes, without changing legacy file dedup hashes. */
+        fun aiCanonical(value:Any?):String=when(value){
+            null,JSONObject.NULL->"null"
+            is JSONObject->value.keys().asSequence().toList().sortedWith{a,b->compareUtf8(a,b)}.joinToString(",","{","}"){aiQuote(it)+":"+aiCanonical(value.get(it))}
+            is JSONArray->value.values().joinToString(",","[","]"){aiCanonical(it)}
+            is Byte,is Short,is Int,is Long->value.toString()
+            is Number->aiNumber(value)
+            is Boolean->value.toString()
+            else->aiQuote(value.toString())
+        }
+        private fun aiQuote(value:String)=JSONObject.quote(value).replace("\\/","/").replace("\u2028","\\u2028").replace("\u2029","\\u2029")
+        private fun compareUtf8(a:String,b:String):Int {
+            val left=a.toByteArray(Charsets.UTF_8);val right=b.toByteArray(Charsets.UTF_8)
+            for(i in 0 until minOf(left.size,right.size)){val difference=(left[i].toInt() and 255)-(right[i].toInt() and 255);if(difference!=0)return difference}
+            return left.size-right.size
+        }
+        private fun aiNumber(value:Number):String {
+            val number=value.toDouble();require(number.isFinite()){"AI 数值必须有限"}
+            if(number==0.0)return if(java.lang.Double.doubleToRawLongBits(number)==Long.MIN_VALUE)"-0" else "0"
+            val decimal=BigDecimal.valueOf(number).stripTrailingZeros()
+            val exponent=decimal.precision()-decimal.scale()-1
+            if(exponent in -4..16)return decimal.toPlainString()
+            val mantissa=decimal.movePointLeft(exponent).toPlainString().let{if('.' in it)it else "$it.0"}
+            return mantissa+"e"+(if(exponent>=0)"+" else "")+exponent
         }
     }
 }

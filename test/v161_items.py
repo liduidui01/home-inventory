@@ -16,7 +16,7 @@ def main():
             client=api.Client(url)
             for n in range(61):client.call('/items',{'name':f'分页物品{n+1:02}','quantity':2,'purchased_date':'2025-01-01'},status=201)
             for name,date in [('购买最新','2026-10-20'),('购买最旧','2020-01-01'),('购买缺失',None)]:client.call('/items',{'name':name,'quantity':1,'purchased_date':date},status=201)
-            client.call('/items',{'name':'这是一个用来检查手机页面名称不会破坏布局且可以完整查看的很长很长的物品名称','quantity':2,'location':'卧室 / 衣柜 / 顶层 / 透明收纳箱 / 冬季备用长名称位置','note':'第一行备注\n第二行完整备注'},status=201)
+            client.call('/items',{'name':'这是一个用来检查手机页面名称不会破坏布局且可以完整查看的很长很长的物品名称','quantity':2,'category':'工具','location':'卧室 / 衣柜 / 顶层 / 透明收纳箱 / 冬季备用长名称位置','note':'第一行备注\n第二行完整备注'},status=201)
             archived=[]
             for name in ['较早归档','较晚归档']:
                 item=client.call('/items',{'name':name,'quantity':1},status=201)['id'];client.call(f'/items/{item}/archive',{});archived.append(item)

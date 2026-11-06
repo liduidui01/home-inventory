@@ -30,6 +30,14 @@ function connectionMessage(error: unknown): string {
     : error instanceof Error ? error.message : '操作失败，请重试。'
 }
 
+// Keep business error identity for recoverable operations such as AI receipts.
+// Existing callers still receive an Error with the same user-facing message.
+export class ApiError extends Error {
+  constructor(message:string, public readonly status:number, public readonly code?:string) {
+    super(message); this.name='ApiError'
+  }
+}
+
 export async function api<T = Record<string, unknown>>(
   path: string, method = 'GET', body?: unknown,
 ): Promise<T> {
@@ -43,10 +51,11 @@ export async function api<T = Record<string, unknown>>(
       body: encoded,
     })
     const data = await response.json().catch(() => { throw new Error('服务返回了无法识别的内容，请刷新确认后重试。') })
-    if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : '操作失败，请重试。')
+    if (!response.ok) throw new ApiError(typeof data?.error === 'string' ? data.error : '操作失败，请重试。',response.status,typeof data?.code==='string'?data.code:undefined)
     if (changesData) mutationEpoch++
     return data as T
   } catch (error) {
+    if(error instanceof ApiError)throw error
     throw new Error(connectionMessage(error))
   } finally {
     if (changesData) pendingWrites.value--

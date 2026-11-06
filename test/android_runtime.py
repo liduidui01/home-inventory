@@ -48,8 +48,9 @@ def main():
             if attempt%6==0:print(f'Waiting for {name} software boot ({attempt*5}s)',flush=True)
             time.sleep(5)
         else:raise RuntimeError('Software emulator boot exceeded 15 minutes')
-        command('shell','wm','density','320',check=False)
-        command('shell','input','keyevent','82',check=False)
+        if not args.boot_only:
+            command('shell','wm','density','320',check=False)
+            command('shell','input','keyevent','82',check=False)
         ready=True
         print('READY '+serial+' '+name,flush=True)
         if args.apk:

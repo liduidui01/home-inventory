@@ -13,6 +13,7 @@ import QRCode from 'qrcode'
 import OrderImport from '../components/OrderImport.vue'
 import PageControls from '../components/PageControls.vue'
 import HouseholdImport from '../components/HouseholdImport.vue'
+import AiSettings from '../components/AiSettings.vue'
 import NotificationSettings from '../components/NotificationSettings.vue'
 import {useSuccessMessage} from '../lib/feedback'
 const busy=ref(false),error=ref(''),message=useSuccessMessage(),kind=ref('category'),show=ref(false),editing=ref<Metadata>(),formError=ref('')
@@ -27,7 +28,7 @@ type SettingsSection=typeof groups[number]['id']
 function validSection(value:unknown):SettingsSection{return groups.some(g=>g.id===value)?value as SettingsSection:'storage'}
 const section=computed(()=>validSection(route.query.section))
 const currentGroup=computed(()=>groups.find(g=>g.id===section.value)!)
-const childBusy=reactive({household:false,orders:false,devices:false,notifications:false})
+const childBusy=reactive({household:false,orders:false,devices:false,notifications:false,ai:false})
 const confirmingRestore=ref(false)
 const navigationBusy=computed(()=>busy.value||confirmingRestore.value||Object.values(childBusy).some(Boolean))
 const sectionHeading=ref<HTMLElement>()
@@ -115,6 +116,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
    <p v-else class="muted small settings-platform-note">电脑可以编辑提醒时间，同步到安卓后由手机发送后台通知。</p>
   </div>
   <div v-show="section==='data'" class="settings-group" data-settings-group="data">
+   <AiSettings @busy="childBusy.ai=$event"/>
    <HouseholdImport @busy="childBusy.household=$event"/>
    <OrderImport v-if="!isAndroid" id="order-import" @busy="childBusy.orders=$event"/>
    <section id="backup-settings" class="panel">

@@ -24,6 +24,7 @@ namespace HomeInventory.Desktop
         private volatile bool mainLoadFailed;
         private bool serviceStopped;
         private readonly SyncBridge syncBridge;
+        private readonly AiBridge aiBridge;
 
         public ChromiumWebBrowser Browser { get; private set; }
 
@@ -115,13 +116,17 @@ namespace HomeInventory.Desktop
             statusText.Padding = new Padding(4);
             status.Items.Add(statusText);
 
-            Browser = new ChromiumWebBrowser(url);
+            aiBridge = new AiBridge(dataDirectory);
+            var aiBrowser = new AiChromiumWebBrowser(url);
+            Browser = aiBrowser;
             Browser.Dock = DockStyle.Fill;
             Browser.RequestHandler = new LocalNavigation(this);
             syncBridge = new SyncBridge(dataDirectory, delegate { return !IsDisposed && IsApplicationUrl(Browser.Address); });
             Browser.JavascriptObjectRepository.Register("householdSync", syncBridge, isAsync: true, options: BindingOptions.DefaultBinder);
             Browser.LifeSpanHandler = new ManagedPopups(this);
             Browser.DownloadHandler = new NativeDownloads(this);
+            aiBrowser.LocalAiMessage += AiMessageReceived;
+            Browser.FrameLoadStart += AiFrameLoadStart;
             Browser.LoadingStateChanged += LoadingStateChanged;
             Browser.LoadError += LoadError;
             Controls.Add(Browser);
@@ -244,6 +249,62 @@ namespace HomeInventory.Desktop
             });
         }
 
+        private bool IsAiFrameAllowed(IFrame frame)
+        {
+            try { return !IsDisposed && frame != null && frame.IsValid && frame.IsMain && IsApplicationUrl(frame.Url) && IsApplicationUrl(Browser.Address); }
+            catch { return false; }
+        }
+        private long aiNavigationGeneration;
+        private bool IsAiFrameAllowed(string identifier, long generation)
+        {
+            if (System.Threading.Interlocked.Read(ref aiNavigationGeneration) != generation) return false;
+            try
+            {
+                using (IFrame frame = Browser.GetBrowser().GetFrameByIdentifier(identifier))
+                    return IsAiFrameAllowed(frame);
+            }
+            catch { return false; }
+        }
+        private void AiFrameLoadStart(object sender, FrameLoadStartEventArgs args)
+        {
+            if (args.Frame.IsMain)
+            {
+                System.Threading.Interlocked.Increment(ref aiNavigationGeneration);
+                aiBridge.CancelAll();
+            }
+        }
+        private async void AiMessageReceived(object sender, JavascriptMessageReceivedEventArgs args)
+        {
+            // PostMessage supplies the actual calling frame. A renderer-supplied
+            // URL or the main-window address alone cannot authorize subframes.
+            IFrame frame = args.Frame;
+            if (!IsAiFrameAllowed(frame)) return;
+            // Event-owned frame wrappers expire when this callback first yields.
+            // Retain only the identifier and reject any intervening navigation.
+            string identifier = frame.Identifier;
+            long generation = System.Threading.Interlocked.Read(ref aiNavigationGeneration);
+            string raw = args.Message as string;
+            if (raw == null || raw.Length > AiData.Limit) return;
+            try
+            {
+                var message = AiData.Decode(raw);
+                if (SyncJson.Text(message, "channel") != "household-ai-v1") return;
+                AiData.Keys(message, "channel", "id", "request");
+                string id = AiData.Id(AiData.Get(message, "id"));
+                string request = AiData.Get(message, "request") as string;
+                if (String.IsNullOrEmpty(request) || request.Length > AiData.Limit) return;
+                string reply = await aiBridge.Invoke(request, delegate { return IsAiFrameAllowed(identifier, generation); });
+                if (!IsAiFrameAllowed(identifier, generation)) return;
+                string detail = SyncJson.Encode(SyncJson.Map("id", id, "reply", reply)).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+                using (IFrame current = Browser.GetBrowser().GetFrameByIdentifier(identifier))
+                {
+                    if (!IsAiFrameAllowed(current) || System.Threading.Interlocked.Read(ref aiNavigationGeneration) != generation) return;
+                    current.ExecuteJavaScriptAsync("window.dispatchEvent(new CustomEvent('household-ai-response',{detail:" + detail + "}));");
+                }
+            }
+            catch { /* Invalid/unrelated renderer messages never reach local AI storage. */ }
+        }
+
         private bool IsApplicationUrl(string address)
         {
             Uri uri;
@@ -295,9 +356,12 @@ namespace HomeInventory.Desktop
             {
                 if (activationTimer != null) activationTimer.Dispose();
                 if (serviceTimer != null) serviceTimer.Dispose();
+                if (aiBridge != null) aiBridge.Dispose();
                 if (syncBridge != null) syncBridge.Dispose();
                 if (Browser != null)
                 {
+                    ((AiChromiumWebBrowser)Browser).LocalAiMessage -= AiMessageReceived;
+                    Browser.FrameLoadStart -= AiFrameLoadStart;
                     Browser.LoadingStateChanged -= LoadingStateChanged;
                     Browser.LoadError -= LoadError;
                     Browser.Dispose();
@@ -374,5 +438,19 @@ namespace HomeInventory.Desktop
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr window);
+    }
+
+    // The pinned CefSharp version queues JavascriptMessageReceived on a worker
+    // after its event-owned frame has been disposed. Capture the real caller in
+    // the native callback instead; all other browser behavior stays inherited.
+    internal sealed class AiChromiumWebBrowser : ChromiumWebBrowser, CefSharp.Internals.IWebBrowserInternal
+    {
+        internal event EventHandler<JavascriptMessageReceivedEventArgs> LocalAiMessage;
+        internal AiChromiumWebBrowser(string url) : base(url) { }
+        void CefSharp.Internals.IWebBrowserInternal.SetJavascriptMessageReceived(JavascriptMessageReceivedEventArgs args)
+        {
+            var handler = LocalAiMessage;
+            if (handler != null) handler(this, args);
+        }
     }
 }

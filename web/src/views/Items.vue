@@ -3,7 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {confirmAction as askConfirm} from '../lib/confirm'
-import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, Search, Trash2 } from 'lucide-vue-next'
+import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, Search, Trash2, MessageSquareText } from 'lucide-vue-next'
 import { api,state,load,messageOf,daysText,ready } from '../store'
 import type { Item, Metadata } from '../types'
 import Modal from '../components/Modal.vue'
@@ -212,7 +212,7 @@ function resetFilters(){query.value='';location.value='';category.value='';brand
 </script>
 <template>
   <div class="summary-grid"><button v-for="s in stats" :key="s.key" class="summary-card" :class="[{selected:filter===s.key},`summary-${s.key}`]" :aria-pressed="filter===s.key" @click="filter=s.key"><span class="summary-label"><component :is="s.icon" :size="18" aria-hidden="true"/>{{s.label}}</span><strong>{{s.count}}</strong></button></div>
-  <div class="toolbar inventory-toolbar"><label class="search-field"><span class="sr-only">搜索物品</span><Search :size="18" aria-hidden="true"/><input v-model="query" name="item-search" type="search" placeholder="搜索物品、位置、标签或备注…"/></label><label class="select-field"><span>位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label><button v-if="filter==='archive'" class="button secondary" @click="filter='all'">返回家中物品</button><button v-else class="button primary" :disabled="busy" @click="openForm()"><Plus :size="18" aria-hidden="true"/>登记物品</button></div>
+  <div class="toolbar inventory-toolbar"><label class="search-field"><span class="sr-only">搜索物品</span><Search :size="18" aria-hidden="true"/><input v-model="query" name="item-search" type="search" placeholder="搜索物品、位置、标签或备注…"/></label><label class="select-field"><span>位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label><label class="select-field"><span>分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label><RouterLink v-if="filter!=='archive'" class="button secondary ai-register-entry" to="/ai"><MessageSquareText :size="18" aria-hidden="true"/>AI 登记</RouterLink><button v-if="filter==='archive'" class="button secondary" @click="filter='all'">返回家中物品</button><button v-else class="button primary" :disabled="busy" @click="openForm()"><Plus :size="18" aria-hidden="true"/>登记物品</button></div>
   <div class="inventory-toolbar" aria-label="物品显示和操作">
     <label class="inventory-sort-field"><span>排序</span><select v-model="sortChoice" name="item-sort">
       <template v-if="filter==='archive'"><option value="archive-desc">归档时间 · 从新到旧</option><option value="archive-asc">归档时间 · 从旧到新</option></template>

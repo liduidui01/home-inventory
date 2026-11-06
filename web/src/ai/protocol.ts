@@ -1,0 +1,109 @@
+import {AiError} from './errors'
+import {buildOrganizerMessages} from './organizer'
+import type {AiDraft,AiHttpRequest,AiImportDocument,AiMessage,AiMode,AiOrganizerContext,AiProfile,AiProtocol} from './types'
+
+const MAX_DOCUMENT_BYTES=5*1024*1024
+const MAX_RECORDS=20000
+const itemFields=new Set('key name quantity location category state brand unit min_quantity reminder_days reminder_time due_date purchased_date shelf_life_days price season tags custom_values note'.split(' '))
+const metadataFields=new Set(['kind','value','fields','custom_fields'])
+const customFieldFields=new Set(['key','label','type'])
+const documentFields=new Set(['format','version','metadata','items','reminders','lists'])
+const draftFields=new Set(['version','action','reply','document'])
+function invalid():never{throw new AiError('invalid_response')}
+function object(value:unknown):value is Record<string,unknown>{return value!==null&&typeof value==='object'&&!Array.isArray(value)}
+function keys(value:Record<string,unknown>,allowed:Set<string>):void{if(Object.keys(value).some(key=>!allowed.has(key)))invalid()}
+function text(value:unknown):value is string{return typeof value==='string'&&value.trim().length>0}
+function refused(value:unknown):boolean{return value!=null&&(typeof value!=='string'||value.trim()!=='')}
+
+/** Build transport-neutral JSON. Credentials and headers belong to the native bridge. */
+export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],context:AiOrganizerContext):AiHttpRequest{
+ if(!text(profile.model))throw new AiError('invalid_configuration','请先选择或填写模型编号。')
+ const organized=buildOrganizerMessages(messages,context)
+ if(profile.protocol==='responses'){
+  const body:Record<string,unknown>={model:profile.model,instructions:organized[0]!.content,input:organized.slice(1),store:false,stream:false}
+  if(!profile.compatibility_mode)body.text={format:{type:'json_object'}}
+  return {path:'/responses',body}
+ }
+ if(profile.protocol==='chat_completions'){
+  const body:Record<string,unknown>={model:profile.model,messages:organized,stream:false}
+  if(!profile.compatibility_mode)body.response_format={type:'json_object'}
+  return {path:'/chat/completions',body}
+ }
+ throw new AiError('invalid_configuration')
+}
+
+function parseDocument(raw:unknown):AiImportDocument{
+ if(!object(raw))invalid()
+ keys(raw,documentFields)
+ if(raw.format!=='household-import'||raw.version!==1)invalid()
+ for(const section of ['reminders','lists'])if(section in raw&&(!Array.isArray(raw[section])||raw[section].length!==0))invalid()
+ const metadata=raw.metadata===undefined?[]:raw.metadata
+ const items=raw.items===undefined?[]:raw.items
+ if(!Array.isArray(metadata)||!Array.isArray(items)||metadata.length+items.length===0||metadata.length+items.length>MAX_RECORDS)invalid()
+ // Check UTF-8 bytes, matching the existing import limit rather than JS string length.
+ if(new TextEncoder().encode(JSON.stringify(raw)).byteLength>MAX_DOCUMENT_BYTES)invalid()
+ for(const entry of metadata){
+  if(!object(entry))invalid()
+  keys(entry,metadataFields)
+  if(!['location','category','state','tag','brand'].includes(entry.kind as string)||!text(entry.value))invalid()
+  // Optional value errors remain for the existing preview, but never accept extra write fields.
+  if(Array.isArray(entry.custom_fields))for(const field of entry.custom_fields)if(object(field))keys(field,customFieldFields)
+ }
+ for(const item of items){
+  if(!object(item))invalid()
+  keys(item,itemFields)
+  if(!text(item.name)||typeof item.quantity!=='number'||!Number.isFinite(item.quantity)||item.quantity<0)invalid()
+ }
+ return {format:'household-import',version:1,metadata,items} as AiImportDocument
+}
+
+/** Validate model data, without performing a preview, database write, or success claim. */
+export function parseAiDraft(raw:unknown,mode:AiMode):AiDraft{
+ try{
+  if(mode!=='daily'&&mode!=='setup')invalid()
+  if(!object(raw))invalid()
+  keys(raw,draftFields)
+  if(raw.version!==1||typeof raw.reply!=='string')invalid()
+  if(raw.action==='ask'){
+   if(!text(raw.reply)||raw.document!==null)invalid()
+   return {version:1,action:'ask',reply:raw.reply.trim(),document:null}
+  }
+  const action=mode==='daily'?'add_items':'setup_draft'
+  if(raw.action!==action)invalid()
+  const document=parseDocument(raw.document)
+  if(mode==='daily'&&document.items.length===0)invalid()
+  // Detach input objects so callers cannot mutate the validated draft through an alias.
+  return {version:1,action,reply:'',document:JSON.parse(JSON.stringify(document)) as AiImportDocument}
+ }catch{throw new AiError('invalid_response')}
+}
+
+function responsesText(raw:unknown):string{
+ if(!object(raw)||raw.status!=='completed'||raw.error!=null||raw.incomplete_details!=null||!Array.isArray(raw.output))invalid()
+ const chunks:string[]=[]
+ for(const output of raw.output){
+  if(!object(output))invalid()
+  if(output.type==='reasoning')continue
+  if(output.type!=='message'||output.role!=='assistant'||(output.status!==undefined&&output.status!=='completed')||!Array.isArray(output.content))invalid()
+  for(const part of output.content){
+   if(!object(part)||part.type!=='output_text'||typeof part.text!=='string'||refused(part.refusal))invalid()
+   chunks.push(part.text)
+  }
+ }
+ return chunks.join('')
+}
+function completionsText(raw:unknown):string{
+ if(!object(raw)||raw.error!=null||!Array.isArray(raw.choices)||raw.choices.length!==1)invalid()
+ const choice=raw.choices[0]
+ if(!object(choice)||choice.finish_reason!=='stop'||!object(choice.message))invalid()
+ const message=choice.message
+ if(message.role!=='assistant'||typeof message.content!=='string'||refused(message.refusal)||(message.tool_calls!=null&&(!Array.isArray(message.tool_calls)||message.tool_calls.length!==0))||message.function_call!=null)invalid()
+ return message.content
+}
+
+export function parseAiResponse(protocol:AiProtocol,response:unknown,mode:AiMode):AiDraft{
+ try{
+  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):invalid()
+  if(!content.trim())invalid()
+  return parseAiDraft(JSON.parse(content),mode)
+ }catch{throw new AiError('invalid_response')}
+}

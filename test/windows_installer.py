@@ -252,7 +252,7 @@ try {
   if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
-  # Only this GUID-local fixture is reset. Seed schema 4 using the actual v1.6.0
+  # Only this GUID-local fixture is reset. Seed schema 4 using the actual older
   # package runtime; the patch release must preserve all existing columns.
   if([IO.Path]::GetFullPath([IO.Path]::GetDirectoryName($data)) -ne [IO.Path]::GetFullPath($work) -or [IO.Path]::GetFileName($data) -ne '家庭测试数据'){
    throw 'Legacy fixture data is outside the owned installer test directory'
@@ -333,10 +333,11 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.6.1.msi')
-    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.6.0)')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.7.0.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.6.1)')
     parser.add_argument('--isolated',action='store_true',help='Exercise identical payloads using isolated product/component/registry/shortcut identities')
     parser.add_argument('--prepare-isolated-only',action='store_true',help='Prepare and audit isolated copies for review; never invoke msiexec')
+    parser.add_argument('--review-directory',type=Path,default=ROOT/'.release/installer-isolation',help='Save isolated payload proofs and installation logs here')
     args=parser.parse_args()
     if not args.msi.is_file():
         parser.error('先生成 MSI 安装包')
@@ -347,7 +348,7 @@ def main():
         old=subprocess.check_output(['wslpath','-w',str(args.upgrade_from.resolve())],text=True).strip()
     script=SCRIPT.replace('__MSI__',windows.replace("'","''")).replace('__UPGRADE_MSI__',old.replace("'","''"))
     script=script.replace('__ICON_SHA256__',hashlib.sha256((ROOT/'desktop/windows/app.ico').read_bytes()).hexdigest())
-    review=ROOT/'.release/installer-isolation';review.mkdir(parents=True,exist_ok=True)
+    review=args.review_directory.resolve();review.mkdir(parents=True,exist_ok=True)
     review_windows=subprocess.check_output(['wslpath','-w',str(review.resolve())],text=True).strip()
     script=script.replace('__ISOLATED__','$true' if args.isolated or args.prepare_isolated_only else '$false')
     script=script.replace('__PREPARE_ONLY__','$true' if args.prepare_isolated_only else '$false')
