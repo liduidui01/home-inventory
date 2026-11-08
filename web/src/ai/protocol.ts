@@ -1,5 +1,6 @@
 import {AiError} from './errors'
 import {buildOrganizerMessages} from './organizer'
+import {aiReasoningParameters,aiUsesJsonMode} from './models'
 import type {AiDraft,AiHttpRequest,AiImportDocument,AiMessage,AiMode,AiOrganizerContext,AiProfile,AiProtocol} from './types'
 
 const MAX_DOCUMENT_BYTES=5*1024*1024
@@ -21,15 +22,35 @@ export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],
  const organized=buildOrganizerMessages(messages,context)
  if(profile.protocol==='responses'){
   const body:Record<string,unknown>={model:profile.model,instructions:organized[0]!.content,input:organized.slice(1),store:false,stream:false}
-  if(!profile.compatibility_mode)body.text={format:{type:'json_object'}}
+  Object.assign(body,aiReasoningParameters(profile))
+  if(aiUsesJsonMode(profile))body.text={format:{type:'json_object'}}
   return {path:'/responses',body}
  }
  if(profile.protocol==='chat_completions'){
   const body:Record<string,unknown>={model:profile.model,messages:organized,stream:false}
-  if(!profile.compatibility_mode)body.response_format={type:'json_object'}
+  Object.assign(body,aiReasoningParameters(profile))
+  if(aiUsesJsonMode(profile))body.response_format={type:'json_object'}
   return {path:'/chat/completions',body}
  }
  throw new AiError('invalid_configuration')
+}
+
+/** A read-only answer has no action JSON format; only the completed text is authoritative. */
+export function buildAiAnswerRequest(profile:AiProfile,messages:AiMessage[],instructions:string):AiHttpRequest{
+ if(!text(profile.model)||typeof instructions!=='string'||!instructions.trim()||!Array.isArray(messages)||messages.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string'))throw new AiError('invalid_configuration')
+ const params=aiReasoningParameters(profile),stream=!profile.compatibility_mode
+ const conversation=messages.map(m=>({role:m.role,content:m.content}))
+ if(profile.protocol==='responses')return {path:'/responses',body:{model:profile.model,instructions,input:conversation,store:false,stream,...params}}
+ if(profile.protocol==='chat_completions')return {path:'/chat/completions',body:{model:profile.model,messages:[{role:'system',content:instructions},...conversation],stream,...params}}
+ throw new AiError('invalid_configuration')
+}
+
+export function parseAiAnswer(protocol:AiProtocol,response:unknown):string{
+ try{
+  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):invalid()
+  if(!content.trim()||new TextEncoder().encode(content).byteLength>8*1024*1024)invalid()
+  return content
+ }catch{throw new AiError('invalid_response')}
 }
 
 function parseDocument(raw:unknown):AiImportDocument{

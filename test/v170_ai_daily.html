@@ -16,7 +16,7 @@ try{
  await load('/ai');check(panel().textContent.includes('安装版')&&!d().querySelector('[name=ai-message]:not(:disabled)'),'普通浏览器清楚说明内置AI不可用');
  await load('/__ai_daily_mock?scenario=empty');check(panel().textContent.includes('连接')&&[...panel().querySelectorAll('a')].some(a=>a.href.includes('/settings')),'没有连接时提供设置入口');
  await load();await wait(()=>d().querySelector('[name=ai-message]')&&b('发送'),'AI未就绪');
- check([...d().querySelectorAll('.main-nav a')].some(el=>el.textContent.includes('AI 登记')),'主导航有显眼的AI登记入口');
+ check(d().querySelector('.assistant-trigger')?.getAttribute('href')==='/assistant'&&![...d().querySelectorAll('.main-nav a')].some(el=>el.getAttribute('href')==='/ai'),'统一助手入口取代独立AI登记主导航');
  const baseline=(await items()).length;
  await send('买了橘子，放冰箱冷藏',ask('这批橘子实际有几个？'));await wait(()=>messages().some(el=>el.textContent.includes('实际有几个')),'未显示追问');check((await items()).length===baseline&&cards().length===0,'数量未知先追问，不提前登记');
  await send('五个',add(doc()));await saved(1);

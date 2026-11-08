@@ -9,6 +9,16 @@ header('Cache-Control: no-store');
 header('Content-Type: application/json; charset=UTF-8');
 header('X-Content-Type-Options: nosniff');
 function respond(mixed $value,int $status=200):never{http_response_code($status);echo json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);exit;}
+function validateAiMutationTypes(mixed $typed):void{
+    if(($typed->operation??null)==='update_items'){
+        if(!isset($typed->updates)||!is_array($typed->updates))throw new InvalidArgumentException('AI 修改目标应为数组');
+        foreach($typed->updates as $entry){
+            if(!is_object($entry)||!isset($entry->changes)||!is_object($entry->changes))throw new InvalidArgumentException('AI 修改字段应为对象');
+            if(property_exists($entry->changes,'tags')&&!is_array($entry->changes->tags))throw new InvalidArgumentException('AI 标签应为数组');
+            if(property_exists($entry->changes,'custom_values')&&!is_object($entry->changes->custom_values))throw new InvalidArgumentException('AI 自定义字段应为对象');
+        }
+    }elseif(($typed->operation??null)==='archive_items'&&(!isset($typed->ids)||!is_array($typed->ids)))throw new InvalidArgumentException('AI 归档目标应为数组');
+}
 try{
     if(!str_starts_with($path,'/api/v1/'))respond(['error'=>'接口不存在'],404);
     if(!in_array($method,['GET','HEAD'],true)){
@@ -54,18 +64,32 @@ try{
     session_write_close();
     $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
     if($method==='GET'&&$path==='/api/v1/ai/context')respond($store->aiContext());
+    if($method==='POST'&&$path==='/api/v1/ai/query'){
+        try{
+            $typed=json_decode($raw);if(!isset($typed->query)||!is_object($typed->query))throw new InvalidArgumentException('AI 查询条件应为对象');
+            foreach(['ids','categories'] as $field)if(property_exists($typed->query,$field)&&!is_array($typed->query->$field))throw new InvalidArgumentException('AI 查询列表应为数组');
+            respond($store->queryAiInventory($body));
+        }catch(Household\AiActionException $e){throw $e;}
+        catch(InvalidArgumentException $e){respond(['error'=>$e->getMessage()],400);}
+    }
     if($method==='POST'&&in_array($path,['/api/v1/ai/actions/preview','/api/v1/ai/actions/commit'],true)){
-        $typed=json_decode($raw);if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('AI 整理文档应为对象');
+        $typed=json_decode($raw);
+        if(($typed->version??null)===2){
+            validateAiMutationTypes($typed);
+            respond($path==='/api/v1/ai/actions/preview'?$store->previewAiAction($body):$store->commitAiAction($body));
+        }
+        if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('AI 整理文档应为对象');
         foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
         foreach($typed->document->items??[] as $item)if(is_object($item)&&property_exists($item,'custom_values')&&$item->custom_values!==null&&!is_object($item->custom_values))throw new InvalidArgumentException('AI 自定义字段应为对象');
         respond($path==='/api/v1/ai/actions/preview'?$store->previewAiAction($body):$store->commitAiAction($body));
     }
-    if(preg_match('#^/api/v1/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo)?$#',$path,$m)){
+    if(preg_match('#^/api/v1/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$#',$path,$m)){
         if($method==='GET'&&empty($m[2])){
             if(isset($_GET['generation'])&&!is_string($_GET['generation']))throw new InvalidArgumentException('AI 数据代次不正确');
             respond($store->aiAction($m[1],$_GET['generation']??null));
         }
-        if($method==='POST'&&isset($m[2]))respond($store->undoAiAction($m[1],$body));
+        if($method==='POST'&&($m[2]??null)==='/cancel'){validateAiMutationTypes(json_decode($raw));respond($store->cancelAiMutation($m[1],$body));}
+        if($method==='POST'&&($m[2]??null)==='/undo')respond($store->undoAiAction($m[1],$body));
     }
     if($method==='GET'&&$path==='/api/v1/state'){
         $state=$store->state();$state['can_manage_members']=$owner;$json=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);

@@ -71,11 +71,62 @@ internal static class AiHttpProbe
     private static async Task RunAsync()
     {
         await Protocols().ConfigureAwait(false);
+        await ReasoningSettings().ConfigureAwait(false);
         await StatusCodes().ConfigureAwait(false);
         await InvalidResponses().ConfigureAwait(false);
         await InvalidRequests().ConfigureAwait(false);
         await CancellationAndTimeouts().ConfigureAwait(false);
         await UntrustedTls().ConfigureAwait(false);
+    }
+
+    private static async Task ReasoningSettings()
+    {
+        var cases = new object[] {
+            SyncJson.Map("provider", "openai", "model", "gpt-6-luna", "mode", "off", "effort", "none"),
+            SyncJson.Map("provider", "openai", "model", "gpt-6-sol", "mode", "effort", "effort", "max"),
+            SyncJson.Map("provider", "openai", "model", "gpt-6.1-terra", "mode", "effort", "effort", "low"),
+            SyncJson.Map("provider", "openai", "model", "gpt-6.1-sol", "mode", "effort", "effort", "high"),
+            SyncJson.Map("provider", "openai", "model", "gpt-6-astra", "mode", "effort", "effort", "xhigh"),
+            SyncJson.Map("provider", "openai", "model", "gpt-5.5", "mode", "off", "effort", "none"),
+            SyncJson.Map("provider", "qwen", "model", "qwen-flash", "mode", "off"),
+            SyncJson.Map("provider", "qwen", "model", "qwen3.8-flash", "mode", "on"),
+            SyncJson.Map("provider", "deepseek", "model", "deepseek-flash", "mode", "off"),
+            SyncJson.Map("provider", "deepseek", "model", "deepseek-v4-pro", "mode", "effort", "effort", "max")
+        };
+        var handler = new RecordingHandler();
+        using (var http = new AiHttp(handler, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3))) {
+            foreach (object value in cases) {
+                var row = AiData.Object(value); string provider = (string)row["provider"], model = (string)row["model"], mode = (string)row["mode"];
+                foreach (string protocol in provider == "openai" ? new string[] { "responses", "chat_completions" } : new string[] { "chat_completions" }) {
+                    var reasoning = SyncJson.Map("mode", mode); if (mode == "effort") reasoning["effort"] = row["effort"];
+                    var endpoint = new AiEndpoint("reasoning", "https://synthetic.invalid/api", model, protocol, "synthetic-key", false, provider, null, reasoning, null);
+                    var request = Request(endpoint); string original = SyncJson.Encode(request);
+                    await http.Generate(endpoint, "r_v180", request, None).ConfigureAwait(false);
+                    var sent = SyncJson.Decode(handler.Requests[handler.Requests.Count - 1].Body);
+                    if (provider == "openai") {
+                        object effort = protocol == "responses" ? AiData.Object(sent["reasoning"])["effort"] : sent["reasoning_effort"];
+                        Check(Object.Equals(effort, row["effort"]), model + " " + protocol + " exact effort injected");
+                    } else if (provider == "qwen") {
+                        Check((bool)sent["enable_thinking"] == (mode == "on") && sent.ContainsKey("response_format") == (mode != "on"), model + " binary thinking and JSON policy applied");
+                    } else Check((string)AiData.Object(sent["thinking"])["type"] == (mode == "off" ? "disabled" : "enabled") &&
+                        (mode != "effort" || Object.Equals(sent["reasoning_effort"], row["effort"])), model + " vendor thinking parameters applied");
+                    Check(SyncJson.Encode(request) == original, "native injection leaves original caller request unchanged");
+                    var bad = Request(endpoint); AiData.Object(bad["body"])["reasoning_effort"] = "illegal-strength";
+                    await Fault(delegate { return http.Generate(endpoint, "r_invalid", bad, None); }, "invalid_configuration", "front-end reasoning override rejected").ConfigureAwait(false);
+                }
+            }
+            foreach (string model in new string[] { "gpt-6.1-sol", "gpt-6-astra", "gpt-5.5-alias", "unknown" }) {
+                var endpoint = new AiEndpoint("invalid", "https://synthetic.invalid", model, "responses", "synthetic-key", false, "openai", null, SyncJson.Map("mode", "off"), null);
+                await Fault(delegate { return http.Generate(endpoint, "r_unsupported", Request(endpoint), None); }, "invalid_configuration", "unsupported none or alias cannot bypass capability matrix").ConfigureAwait(false);
+            }
+            foreach (string model in new string[] { "qwen-flash", "qwen3.8-flash" }) {
+                var endpoint = new AiEndpoint("custom", "https://synthetic.invalid", model, "chat_completions", "synthetic-key", false, "custom", "qwen", SyncJson.Map("mode", "off"), null);
+                await http.Generate(endpoint, "r_custom", Request(endpoint), None).ConfigureAwait(false);
+                Check((bool)SyncJson.Decode(handler.Requests[handler.Requests.Count - 1].Body)["enable_thinking"] == false, "explicit custom compatibility template enables verified vendor settings");
+                endpoint = new AiEndpoint("custom", "https://synthetic.invalid", model, "chat_completions", "synthetic-key", false, "custom", null, SyncJson.Map("mode", "off"), null);
+                await Fault(delegate { return http.Generate(endpoint, "r_custom_unknown", Request(endpoint), None); }, "invalid_configuration", "custom service without template cannot guess model capabilities").ConfigureAwait(false);
+            }
+        }
     }
 
     private static async Task Protocols()

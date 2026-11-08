@@ -1,14 +1,33 @@
 import {AiError} from './errors'
 import {parseAiDraft} from './protocol'
-import type {AiDraft,AiMode} from './types'
+import {operationPendingDraft,operationMessageDraft} from './operations'
+import type {AiDraft,AiMode,AiReasoning} from './types'
 
-export interface DailyMessage {id:string;role:'user'|'assistant';content?:string;created_at?:string;action_id?:string;generation?:string}
+export interface DailyExecution {profile_id:string;model:string;reasoning:AiReasoning}
+export interface DailyMessage {id:string;role:'user'|'assistant';content?:string;created_at?:string;action_id?:string;generation?:string;execution?:DailyExecution}
 export interface DailyConversation {id:string;mode:AiMode;messages:DailyMessage[];title?:string;updated_at?:string;draft?:AiDraft|null}
-export interface DailyHistory {version:1;conversations:DailyConversation[]}
+export interface DailyHistory {version:1|2;conversations:DailyConversation[]}
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 function invalid():never{throw new AiError('storage_error')}
 function keys(value:Record<string,unknown>,allowed:string[]){if(Object.keys(value).some(key=>!allowed.includes(key)))invalid()}
 function string(value:unknown,required=false):string{if(typeof value!=='string'||(required&&!value.trim()))invalid();return value}
+
+export function readDailyExecution(value:unknown):DailyExecution{
+ if(!object(value))invalid()
+ keys(value,['profile_id','model','reasoning'])
+ const profile_id=string(value.profile_id,true),model=string(value.model,true)
+ if(!/^[a-zA-Z0-9_-]{1,80}$/u.test(profile_id)||model!==model.trim()||model.length>200||/[\u0000-\u001f\u007f-\u009f]/u.test(model)||!object(value.reasoning))invalid()
+ const raw=value.reasoning;keys(raw,['mode','effort'])
+ let reasoning:AiReasoning
+ if(raw.mode==='effort'){
+  if(typeof raw.effort!=='string'||!['low','medium','high','xhigh','max'].includes(raw.effort))invalid()
+  reasoning={mode:'effort',effort:raw.effort}
+ }else{
+  if(!['default','off','on'].includes(String(raw.mode))||'effort' in raw)invalid()
+  reasoning={mode:raw.mode as 'default'|'off'|'on'}
+ }
+ return {profile_id,model,reasoning}
+}
 
 /** Pending intent is plain encrypted message text, not a receipt or an executable command. */
 export function pendingDraft(message:DailyMessage,mode:AiMode='daily'):AiDraft|null{
@@ -25,7 +44,7 @@ export function setupMessageDraft(message:DailyMessage):AiDraft|null{
 
 /** Encrypted history is data, never proof that a write happened or permission to run it. */
 export function readDailyHistory(value:unknown):DailyHistory{
- if(!object(value)||value.version!==1||!Array.isArray(value.conversations)||value.conversations.length>100)invalid()
+ if(!object(value)||![1,2].includes(value.version as number)||!Array.isArray(value.conversations)||value.conversations.length>100)invalid()
  keys(value,['version','conversations'])
  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>5*1024*1024)invalid()
  const ids=new Set<string>()
@@ -37,13 +56,17 @@ export function readDailyHistory(value:unknown):DailyHistory{
   const seen=new Set<string>()
   const messages=raw.messages.map((message):DailyMessage=>{
    if(!object(message)||(message.role!=='user'&&message.role!=='assistant'))invalid()
-   keys(message,['id','role','content','created_at','action_id','generation'])
+   keys(message,['id','role','content','created_at','action_id','generation',...(value.version===2?['execution']:[])])
    const mid=string(message.id,true);if(seen.has(mid))invalid();seen.add(mid)
    const result:DailyMessage={id:mid,role:message.role}
    for(const key of ['content','created_at','action_id','generation'] as const)if(key in message)result[key]=string(message[key])
    if(result.action_id&&!/^[a-zA-Z0-9_-]{1,80}$/u.test(result.action_id))invalid()
    if(result.generation&&!/^[a-f0-9]{32}$/u.test(result.generation))invalid()
-   if(result.action_id&&result.content)pendingDraft(result,mode)
+   if('execution' in message)result.execution=readDailyExecution(message.execution)
+   if(result.action_id&&result.content&&!operationPendingDraft(result))pendingDraft(result,mode)
+   if(mid.startsWith('operationdraft_')){
+    if(result.role!=='assistant'||'action_id' in result||!result.generation||result.content&&!operationMessageDraft(result))invalid()
+   }
    if(isSetupDraftMessage(result)){if(mode!=='setup'||result.role!=='assistant'||result.action_id||!result.generation)invalid();setupMessageDraft(result)}
    return result
   })
@@ -53,7 +76,14 @@ export function readDailyHistory(value:unknown):DailyHistory{
   if('draft' in raw){try{result.draft=raw.draft===null?null:parseAiDraft(raw.draft,raw.mode)}catch{invalid()}}
   return result
  })
- return {version:1,conversations}
+ return {version:2,conversations}
+}
+
+/** Older hosts may save v1 only when doing so cannot discard v2-only metadata. */
+export function dailyHistoryForHost(value:unknown,version:1|2):DailyHistory{
+ const history=readDailyHistory(value)
+ if(version===1&&history.conversations.some(c=>c.messages.some(m=>m.execution)))throw new AiError('unsupported','此聊天包含新版模型记录，请更新本机 AI 组件后保存。')
+ return {...history,version}
 }
 
 export function newAiId(prefix:string):string{

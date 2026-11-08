@@ -333,8 +333,8 @@ try {
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.7.0.msi')
-    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.6.1)')
+    parser.add_argument('msi', nargs='?', type=Path, default=ROOT/'dist/家中物品-安装包-Windows-x64-v1.8.0.msi')
+    parser.add_argument('--upgrade-from', type=Path, help='Also verify a real upgrade from this older MSI (normally v1.7.0)')
     parser.add_argument('--isolated',action='store_true',help='Exercise identical payloads using isolated product/component/registry/shortcut identities')
     parser.add_argument('--prepare-isolated-only',action='store_true',help='Prepare and audit isolated copies for review; never invoke msiexec')
     parser.add_argument('--review-directory',type=Path,default=ROOT/'.release/installer-isolation',help='Save isolated payload proofs and installation logs here')

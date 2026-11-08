@@ -7,11 +7,13 @@ import android.graphics.Color;
 import android.view.WindowManager;
 import android.view.View;
 import androidx.activity.OnBackPressedCallback;
-import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 public class MainActivity extends BridgeActivity {
+    private boolean backRequestPending;
+
     private void rememberNotificationRoute(Intent intent) {
         if (intent != null && intent.getBooleanExtra("household_reminder_route", false)) {
             getSharedPreferences("household-local-notifications", MODE_PRIVATE).edit().putString("pending_route", "/reminders").apply();
@@ -29,17 +31,25 @@ public class MainActivity extends BridgeActivity {
         getWindow().setStatusBarColor(Color.rgb(246,245,241));
         getWindow().setNavigationBarColor(Color.rgb(246,245,241));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        View content = findViewById(android.R.id.content);
-        ViewCompat.setOnApplyWindowInsetsListener(content, (view, insets) -> {
-            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-            return insets;
-        });
+        // Capacitor 8's built-in SystemBars owns safe-area and IME insets.
+        // Adding content padding here applies the same system bars twice.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
+                View decor = getWindow().getDecorView();
+                WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+                if (insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())) {
+                    WindowCompat.getInsetsController(getWindow(), decor).hide(WindowInsetsCompat.Type.ime());
+                    return;
+                }
+                if (backRequestPending) return;
                 if (getBridge() == null || getBridge().getWebView() == null) { moveTaskToBack(true); return; }
-                getBridge().getWebView().evaluateJavascript("(function(){var ds=document.querySelectorAll('dialog[open]');var d=ds[ds.length-1];if(d){d.dispatchEvent(new Event('cancel',{cancelable:true}));return 'dialog'}return 'page'})()", result -> {
-                    if ("\"dialog\"".equals(result)) return;
+                backRequestPending = true;
+                getBridge().getWebView().evaluateJavascript("(function(){var e=new CustomEvent('household-back',{cancelable:true,detail:{action:'fallback'}});window.dispatchEvent(e);return e.defaultPrevented?(e.detail.action==='exit'?'exit':'handled'):'fallback'})()", result -> {
+                    backRequestPending = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    if ("\"handled\"".equals(result)) return;
+                    if ("\"exit\"".equals(result)) { moveTaskToBack(true); return; }
+                    if (getBridge() == null || getBridge().getWebView() == null) { moveTaskToBack(true); return; }
                     if (getBridge().getWebView().canGoBack()) getBridge().getWebView().goBack();
                     else moveTaskToBack(true);
                 });

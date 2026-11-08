@@ -17,7 +17,7 @@ async function saveDraft(){b('确认新增').click();await sleep(50);await confi
 async function fresh(){b('新对话').click();await wait(()=>messages().length===0&&!d().querySelector('[name=ai-message]').disabled,'新对话未就绪')}
 try{
  await load('/ai/setup');check(panel().textContent.includes('安装版')&&!d().querySelector('[name=ai-message]:not(:disabled)'),'普通浏览器明确说明初始化需要支持内置AI的安装版');
- await load();check(panel().classList.contains('ai-setup-page')&&d().title.includes('初始化'),'初始化使用独立可直达入口');
+ await load();check(panel().classList.contains('ai-setup-page')&&w().location.pathname==='/assistant'&&w().location.search.includes('task=setup'),'旧初始化入口重定向统一助手并保留任务');
  const baseline=await familyData(),before=(await family()).items.length;
  await send('帮我建立家里的收纳位置',ask('家里有哪些房间？可以先从一个房间开始。'));await wait(()=>messages().some(row=>row.textContent.includes('有哪些房间')),'房间追问未显示');check(await familyData()===baseline,'询问房间时不修改家庭数据');
  await send('我住单间',ask('单间里有哪些柜子或架子？分别有几层？'));await wait(()=>messages().some(row=>row.textContent.includes('几层')),'柜子层数追问未显示');check(await familyData()===baseline,'柜子和层数不清楚时继续追问，不虚构库存');
@@ -53,7 +53,7 @@ try{
  await fresh();mock().hold=true;await send('暂停建桌边柜',setup(documentFor(['停止后不创建 / 桌边柜'])));await wait(()=>mock().release&&b('停止'),'初始化模型请求未挂起');const late=mock().release;b('停止').click();await wait(()=>!b('停止'),'停止初始化未结束');late();await sleep(120);check(!preview()&&!(await locations()).includes('停止后不创建 / 桌边柜'),'停止后的迟到草稿不显示可确认入口，不写入收纳资料');mock().hold=false;
  await fresh();await send('确认回执会丢失的鞋柜',setup(documentFor(['待核对 / 鞋柜'])));await draftReady('鞋柜');mock().dropCommit=true;mock().failQueries=20;b('确认新增').click();await sleep(50);await confirmDialog('确认新增');await wait(()=>b('重新核对登记结果')&&!b('停止')&&!d().querySelector('[aria-busy=true]'),'丢失回执未提供核对入口');const pendingId=commits().at(-1).body.request_id;
  check(mock().getHistory().conversations.some(conversation=>conversation.mode==='setup'&&conversation.messages.some(message=>message.action_id===pendingId&&message.generation&&message.content)),'初始化确认后先保存原始请求编号与草稿再写入');
- const dailyLink=link('日常登记');if(!dailyLink)throw Error('缺少日常登记切换入口');dailyLink.click();await wait(()=>w().location.pathname==='/ai'&&!d().querySelector('.ai-setup-page'),'未切换到日常模式');await wait(()=>b('重新核对登记结果'),'跨模式待核对入口消失');check(d().querySelector('[name=ai-message]').disabled&&b('新对话').disabled,'未确认的初始化结果跨模式仍阻止新登记和新对话');
+ const dailyTask=b('登记物品');if(!dailyTask)throw Error('缺少登记物品新任务入口');dailyTask.click();await sleep(80);check(dailyTask.disabled&&d().querySelector('[name=ai-message]').disabled&&b('新对话').disabled&&panel().classList.contains('ai-setup-page'),'未确认的初始化结果阻止切换新任务与新对话');
  const pendingCommits=commits().filter(row=>row.body.request_id===pendingId).length;mock().failQueries=0;b('重新核对登记结果').click();await wait(()=>!d().querySelector('[name=ai-message]').disabled,'跨模式回执未能核对完成');check(commits().filter(row=>row.body.request_id===pendingId).length===pendingCommits&&(await locations()).filter(path=>path==='待核对 / 鞋柜').length===1,'跨模式核对仅查询实际回执，未重复新增鞋柜');
  await load();await fresh();await send('最后一个预览，检查手机显示',setup(documentFor(['这是一个很长的房间名称 / 同样很长的柜子名称 / 第12层','这是一个很长的房间名称 / 同样很长的柜子名称 / 第13层'])));await draftReady('第13层');
  for(const width of [320,375,667,1024,1440]){frame.style.width=width+'px';await sleep(80);check(d().documentElement.scrollWidth<=d().documentElement.clientWidth+1,width+'px初始化路径预览无横向溢出');check([...panel().querySelectorAll('button,textarea,select')].filter(el=>el.getClientRects().length).every(el=>el.getBoundingClientRect().height>=44),width+'px初始化控件触达区域至少44px')}

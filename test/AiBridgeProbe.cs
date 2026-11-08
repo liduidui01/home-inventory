@@ -59,6 +59,10 @@ internal static class AiBridgeProbe
             var modelResult = Data(await Call(bridge, "models.list", SyncJson.Map("profile_id", "main")).ConfigureAwait(false));
             Check(SyncJson.Object(modelResult["response"]).ContainsKey("data") && handler.LastAuthorization == "Bearer " + Key &&
                 handler.LastUrl == "https://synthetic.invalid/gateway/v1/models", "models list resolves the stored profile and injects its key locally");
+            var cachedProfile = SyncJson.Object(((object[])SyncJson.Object(modelResult["config"])["profiles"])[0]);
+            Check(((object[])cachedProfile["model_catalog"]).Length > 0 && cachedProfile["models_fetched_at"] is string &&
+                (string)cachedProfile["model"] == "gpt-5.5" && !SyncJson.Encode(modelResult["config"]).Contains(Key),
+                "models reply includes the persisted public cache without changing the current model or exposing credentials");
             var generated = Data(await Call(bridge, "chat.generate", Generation("complete_request")).ConfigureAwait(false));
             Check((string)generated["request_id"] == "complete_request" && SyncJson.Object(generated["response"]).ContainsKey("data") &&
                 handler.LastUrl == "https://synthetic.invalid/gateway/v1/responses", "generation returns the original request ID and raw provider JSON");
@@ -92,6 +96,13 @@ internal static class AiBridgeProbe
             Check((bool)SyncJson.Object(((object[])config["profiles"])[0])["has_key"], "configuration save succeeds while preserving the existing key");
             Error(await Within(pendingConfig, "config.save did not finish cancelling generation").ConfigureAwait(false), "cancelled", "config.save cancels requests using the prior configuration");
             Check(Volatile.Read(ref reconfigured.Cancelled) == 1, "configuration cancellation reaches the network token");
+            var selecting = handler.BlockNext();
+            Task<string> pendingSelection = Call(bridge, "chat.generate", Generation("selection_request"));
+            await Entered(selecting).ConfigureAwait(false);
+            var selected = Data(await Within(Call(bridge, "config.select", SyncJson.Map("profile_id", "main", "model", "gpt-5.5", "reasoning", SyncJson.Map("mode", "default"))), "config.select waited on generation").ConfigureAwait(false));
+            Check((string)selected["active_profile_id"] == "main" && (bool)SyncJson.Object(((object[])selected["profiles"])[0])["has_key"], "chat model selection uses the native gate and preserves its credential");
+            Error(await Within(pendingSelection, "config.select did not cancel prior generation").ConfigureAwait(false), "cancelled", "config.select cancels requests using the former model selection");
+            Check(Volatile.Read(ref selecting.Cancelled) == 1, "model selection cancellation reaches the active network token");
             await CancellationCompletionRaces(bridge, handler).ConfigureAwait(false);
 
             int sourceAllowed = 1;
@@ -130,10 +141,14 @@ internal static class AiBridgeProbe
         {
             var capabilities = Data(await Call(bridge, "capabilities").ConfigureAwait(false));
             var actions = (object[])capabilities["actions"];
-            Check((int)capabilities["version"] == 1 && actions.Length == 9 && Array.IndexOf(actions, "chat.cancel") >= 0,
+            Check((int)capabilities["version"] == 2 && actions.Length == 10 && Array.IndexOf(actions, "chat.cancel") >= 0 && Array.IndexOf(actions, "config.select") >= 0 &&
+                Array.IndexOf((object[])capabilities["features"], "reasoning") >= 0 && Array.IndexOf((object[])capabilities["features"], "history_v2") >= 0 &&
+                Array.IndexOf((object[])capabilities["features"], "chat_selection") >= 0 && ((object[])capabilities["stream_events"]).Length == 5,
                 "capabilities reports the versioned AI action contract");
             Error(await bridge.Invoke(Command("config.save", Config("replace")), delegate { return false; }).ConfigureAwait(false), "unauthorized",
                 "an unauthorized source cannot save configuration");
+            Error(await bridge.Invoke(Command("config.select", SyncJson.Map("profile_id", "main", "model", "gpt-5.5", "reasoning", SyncJson.Map("mode", "default"))), delegate { return false; }).ConfigureAwait(false), "unauthorized",
+                "an unauthorized source cannot select a model");
             Error(await bridge.Invoke("{invalid-json-with-synthetic-diagnostic", delegate { return false; }).ConfigureAwait(false), "unauthorized",
                 "source authorization happens before request parsing");
             Error(await bridge.Invoke(Command("capabilities", null), null).ConfigureAwait(false), "unauthorized", "a missing authorization callback rejects the caller");

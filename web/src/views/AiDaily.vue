@@ -1,69 +1,97 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {onBeforeRouteLeave} from 'vue-router'
-import {MessageSquareText,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,ArrowUpRight,AlertCircle} from 'lucide-vue-next'
+import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
+import {MessageSquareText,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
+import AiModelPicker from '../components/AiModelPicker.vue'
+import AiQueryResults from '../components/AiQueryResults.vue'
+import AiOperationPreview from '../components/AiOperationPreview.vue'
+import {queryMessageResult} from '../ai/query'
 import type {AiMode} from '../ai/types'
 import type {AiReceipt} from '../ai/business'
 import {confirmAction} from '../lib/confirm'
 
 const props=withDefaults(defineProps<{mode?:AiMode}>(),{mode:'daily'})
-const isSetup=props.mode==='setup'
-const ai=useDailyAi(props.mode)
-const {loading,support,profile,conversations,current,messages,receipts,error,notice,phase,busy,canSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup}=ai
-const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>()
-const phaseText=computed(()=>({idle:'',loading:'正在读取本机聊天…',thinking:'正在整理你的描述…',previewing:'正在检查登记内容…',committing:'正在登记，请稍候…',checking:'正在核对数据库回执…',undoing:'正在撤销这批登记…',saving:'正在保存本机聊天…'}[phase.value]))
+const route=useRoute(),router=useRouter()
+const ai=useDailyAi(props.mode,{unified:true})
+const {loading,support,profile,config,taskMode,canSelectModel,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup,queryEnabled,generation,queryPageBusy,answerMessageId,queryTiming}=ai
+const {text:answerText,status:answerStatus,error:answerError}=ai.answer
+const {operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,operationEnabled}=ai
+const queryMessages=computed(()=>new Map(messages.value.map(message=>[message.id,queryMessageResult(message)] as const).filter(([,value])=>value!==null)))
+const isSetup=computed(()=>taskMode.value==='setup'),historyOpen=ref(false)
+const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>()
+const phaseText=computed(()=>({idle:'',loading:'正在读取本机聊天…',thinking:networkStatus.value==='waiting'?'正在等待 AI 服务回复…':networkStatus.value==='validating'?'正在校验完整回复…':'正在准备 AI 请求…',querying:'正在检索本机物品…',answering:answerStatus.value==='receiving'?'正在整理查询回答…':'正在等待 AI 概括查询结果…',previewing:operationDraft.value?'正在检查操作内容…':'正在检查登记内容…',committing:operationDraft.value?'正在执行操作，请稍候…':'正在登记，请稍候…',checking:'正在核对数据库回执…',undoing:'正在撤销这批操作…',saving:'正在保存本机聊天…'}[phase.value]))
 const connectionReady=computed(()=>!!profile.value?.has_key&&!!profile.value.model)
 function focusComposer(){void nextTick(()=>composer.value?.focus({preventScroll:true}))}
+function closeHistory(){historyOpen.value=false;void nextTick(()=>historyTrigger.value?.focus({preventScroll:true}))}
 function focusPreview(){void nextTick(()=>{const heading=pageElement.value?.querySelector<HTMLElement>('#setup-preview-title');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}
-async function send(){const value=text.value;if(!value.trim()||!canSend.value)return;const previous=setupDraft.value?.id;const accepted=await ai.send(value);if(accepted&&text.value===value)text.value='';if(isSetup&&setupDraft.value&&setupDraft.value.id!==previous)focusPreview();else focusComposer()}
+function focusOperation(){void nextTick(()=>{const heading=pageElement.value?.querySelector<HTMLElement>('#operation-preview-title');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}
+async function send(){const value=text.value;if(!value.trim()||!canSend.value)return;const previous=setupDraft.value?.id,previousOperation=operationDraft.value?.id;const accepted=await ai.send(value);if(accepted&&text.value===value)text.value='';if(operationDraft.value&&operationDraft.value.id!==previousOperation)focusOperation();else if(isSetup.value&&setupDraft.value&&setupDraft.value.id!==previous)focusPreview();else focusComposer()}
 function shortcut(event:KeyboardEvent){if(event.isComposing||event.key!=='Enter'||(!event.ctrlKey&&!event.metaKey))return;event.preventDefault();void send()}
-function example(){text.value=isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏';focusComposer()}
+function example(){text.value=isSetup.value?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏';focusComposer()}
 function correct(){focusComposer()}
+function inventoryExample(value:string){text.value=value;focusComposer()}
 async function cancelDraft(){await ai.cancelDraft();focusComposer()}
 async function confirmSetup(revision:string){await ai.confirmSetup(revision);if(setupDraft.value)focusPreview();else focusComposer()}
-function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?'这批登记已撤销':receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
+async function confirmOperation(id:string){await ai.confirmOperation(id);if(operationDraft.value)focusOperation();else focusComposer()}
+async function cancelOperation(){await ai.cancelOperation();focusComposer()}
+async function inspectOperation(){await ai.inspectOperation();focusOperation()}
+async function chooseOperationTarget(id:number){await ai.chooseOperationTarget(id);focusOperation()}
+function operationOf(receipt:AiReceipt){return 'operation' in receipt?receipt.operation:undefined}
+function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update_items'?'修改':operationOf(receipt)==='archive_items'?'归档':'登记'}
+function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已归档 ${receipt.items.length} 条物品`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
 const metadataText=(row:Record<string,unknown>)=>`${({location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'} as Record<string,string>)[String(row.kind)]||'资料'}：${String(row.value)}`
-async function fresh(){await ai.newConversation();focusComposer()}
+function syncTaskRoute(){const task=taskMode.value==='setup'?'setup':undefined;if(route.path==='/assistant'&&route.query.task!==task)void router.replace({path:route.path,query:{...route.query,task}})}
+async function fresh(mode:AiMode=taskMode.value){if(busy.value||pending.value){syncTaskRoute();return}await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
+async function selectConversation(id:string){await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function clear(){if(busy.value)return;if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return;await ai.clearHistory();focusComposer()}
-async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;if(!await confirmAction({title:'撤销这批登记？',message:`将撤销本批新增的 ${receipt.items.length} 条物品和 ${receipt.summary.metadata} 项专属收纳资料。其他物品保留；本批已有后续修改时会停止撤销。`,confirmText:'撤销这批登记'}))return;await ai.undo(id);focusComposer()}
+async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;const label=operationLabel(receipt),message=label==='登记'?`将撤销本批新增的 ${receipt.items.length} 条物品和 ${receipt.summary.metadata} 项专属收纳资料。其他物品保留；本批已有后续修改时会停止撤销。`:`将恢复本批 ${receipt.items.length} 条物品${label==='归档'?'归档前的状态':'修改前的信息'}，其他物品保留。本批物品已有后续修改时会停止撤销。`;if(!await confirmAction({title:`撤销这批${label}？`,message,confirmText:`撤销这批${label}`}))return;await ai.undo(id);focusComposer()}
 const receiptState=(id:string)=>receipts.value[id]
 const issueText=(issue:unknown)=>typeof issue==='string'?issue:issue&&typeof issue==='object'&&'message' in issue?String(issue.message):'有选填信息未采用，请查看物品详情。'
-onMounted(()=>{void ai.init()})
+function dismissHistory(event:Event){if(historyOpen.value){event.preventDefault();closeHistory()}}
+onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(syncTaskRoute)})
 onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
-onBeforeUnmount(()=>ai.dispose())
+onBeforeUnmount(()=>{window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
+watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
 watch([()=>messages.value.length,phase],async()=>{await nextTick();end.value?.scrollIntoView({block:'nearest',behavior:'auto'})})
+async function markAnswerVisible(){
+ await nextTick()
+ if(!answerMessageId.value||!answerText.value)return
+ const element=pageElement.value?.querySelector<HTMLElement>('.ai-query-answer-text[data-answer-for=\"'+answerMessageId.value+'\"]'),transcript=pageElement.value?.querySelector<HTMLElement>('.ai-transcript')
+ if(!element||element.textContent!==answerText.value||!transcript)return
+ const rect=element.getBoundingClientRect(),frame=transcript.getBoundingClientRect()
+ if(rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,frame.top)&&rect.top<Math.min(window.innerHeight,frame.bottom))ai.answer.markVisible()
+}
+watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'})
 </script>
 
 <template>
- <section ref="pageElement" class="ai-daily-page" :class="{'ai-setup-page':isSetup}" :aria-label="isSetup?'AI 家庭初始化':'AI 日常登记'" :aria-busy="loading">
+ <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
   <header class="ai-page-top">
-   <div class="ai-page-intro"><span class="ai-page-symbol"><MessageSquareText :size="24" aria-hidden="true"/></span><div><h2>{{isSetup?'先把家里的位置理清楚':'说一句，记一笔'}}</h2><p>{{isSetup?'从房间、柜子到层数，一步步整理。先核对草稿，再确认新增。':'名称、数量、放在哪里。信息齐全就新增一条物品，含糊的先问清楚。'}}</p></div></div>
-   <div class="ai-page-actions"><RouterLink class="button secondary" to="/settings?section=data"><Settings2 :size="17" aria-hidden="true"/>连接设置</RouterLink><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh"><Plus :size="17" aria-hidden="true"/>新对话</button></div>
+   <div class="ai-page-intro"><div><h2>{{current?.title||'从一件物品，一个房间开始'}}</h2><p>{{isSetup?'整理房间 · 先核对草稿，再确认新增':queryEnabled?'查询现有库存，也能登记新物品':'登记物品 · 信息齐全后新增，可撤销最近一批'}}</p></div></div>
+   <div class="ai-page-actions" aria-label="开始新任务"><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="17" aria-hidden="true"/>登记物品</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="17" aria-hidden="true"/>整理房间</button><RouterLink class="icon-button" to="/settings?section=data" aria-label="连接设置" title="连接设置"><Settings2 :size="18" aria-hidden="true"/></RouterLink></div>
   </header>
-  <nav class="ai-mode-nav" aria-label="AI 整理方式"><RouterLink to="/ai" :class="{selected:!isSetup}" :aria-current="!isSetup?'page':undefined">日常登记</RouterLink><RouterLink to="/ai/setup" :class="{selected:isSetup}" :aria-current="isSetup?'page':undefined">家庭初始化</RouterLink></nav>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h3>此设备暂不支持内置 AI</h3><p>{{support.message}}</p><RouterLink class="button secondary" to="/settings?section=data">使用技能包与文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
   <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>先设置你的 AI 连接</h3><p>在连接设置中填写服务地址、密钥和模型，保存后回来就能开始。</p><RouterLink class="button primary" to="/settings?section=data">设置 AI 连接</RouterLink></div></div>
-  <div v-if="error" class="action-message action-error ai-error" role="alert"><AlertCircle :size="18" aria-hidden="true"/><span>{{error}}</span><button v-if="!busy" class="button secondary" @click="pending?ai.retryPending():ai.init()">{{pending?'重新核对登记结果':'重新读取'}}</button></div>
-  <p v-if="notice" class="ai-notice" role="status">{{notice}}</p>
-  <div v-if="pending&&!busy" class="ai-pending" role="status"><p>有一批登记尚待核对。先确认它的结果，再继续登记或清空聊天。</p><button class="button secondary" @click="ai.retryPending()"><RefreshCw :size="16" aria-hidden="true"/>重新核对登记结果</button></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
-   <aside class="ai-history" aria-label="本机对话">
-    <div class="ai-history-heading"><h3>本机对话</h3><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button></div>
-    <label v-if="conversations.length" class="standalone-field ai-history-choice"><span>选择对话</span><select name="ai-conversation" :value="current?.id" :disabled="busy" @change="ai.selectConversation(($event.target as HTMLSelectElement).value)"><option v-for="conversation in conversations" :key="conversation.id" :value="conversation.id">{{conversation.title||'新对话'}}</option></select></label>
-    <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="ai.selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}</span></button></li></ul>
+   <aside id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
+    <div class="ai-history-heading"><h3>本机对话</h3><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
+    <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}<small>{{conversation.mode==='setup'?'整理房间':'登记物品'}}</small></span></button></li></ul>
     <p class="ai-history-note">聊天与连接保存在这台设备。登记的物品参与家庭备份和设备联动。</p>
    </aside>
    <div class="ai-chat">
-    <div class="ai-connection"><span class="activity-dot" aria-hidden="true"/><span v-if="profile"><strong>{{profile.name}}</strong><span class="ai-model">{{profile.model||'尚未选择模型'}}</span></span><span v-else>尚未配置连接</span></div>
-    <div class="ai-transcript" role="log" aria-label="登记对话" aria-live="polite" aria-relevant="additions">
-     <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isSetup?'先说说，你家有哪些房间':'新添的东西，随口记下来'}}</h3><p>{{isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><p class="ai-empty-note">{{isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'不知道的日期、价格可以不填。每次购买各记一笔，不改原库存。'}}</p></div>
+    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel"/></div>
+    <div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
+     <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isSetup?'先说说，你家有哪些房间':queryEnabled?'找找家里有什么，也能记一笔新购买':'新添的东西，随口记下来'}}</h3><p>{{isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><div v-if="queryEnabled&&!isSetup" class="ai-query-shortcuts" aria-label="库存查询示例"><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有什么吃的？')">有什么吃的</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有哪些电子产品？')">电子产品</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('哪些物品库存不足，需要补货？')">需要补货</button></div><p class="ai-empty-note">{{isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'不知道的日期、价格可以不填。每次购买各记一笔，不改原库存。'}}</p></div>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
-      <p class="ai-speaker">{{message.role==='user'?'我':message.action_id?'登记结果':isSetup?'AI 追问 · 尚未新增':'AI 追问 · 尚未登记'}}</p>
-      <p v-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
-      <section v-else class="ai-receipt" :data-action-id="message.action_id" :data-status="receiptState(message.action_id)?.state==='ready'?receiptState(message.action_id)?.receipt?.status:receiptState(message.action_id)?.state" aria-label="数据库登记回执">
+      <p class="ai-speaker">{{message.role==='user'?'我':message.id.startsWith('queryresult_')?'本机库存':message.id.startsWith('queryanswer_')?'AI 查询总结':message.action_id?(receiptState(message.action_id)?.receipt?.operation||pending?.id===message.action_id&&pending.operation?'操作结果':'登记结果'):isSetup?'AI 追问 · 尚未新增':'AI 追问 · 尚未登记'}}<span v-if="message.execution" class="ai-message-model">{{message.execution.model}}</span></p>
+      <AiQueryResults v-if="queryMessages.get(message.id)" :result="queryMessages.get(message.id)!.result" :current-generation="generation" :busy="busy||queryPageBusy===message.id" @page="ai.queryPage(message.id,$event)"/>
+      <p v-else-if="message.id.startsWith('queryresult_')" class="ai-query-old-record">这条旧查询结果格式不完整，请重新描述要查找的物品。</p>
+      <p v-else-if="message.id.startsWith('operationdraft_')" class="ai-query-old-record">这份操作草稿仅作本机记录，执行前须核对当前物品。</p>
+      <p v-else-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
+      <section v-else class="ai-receipt" :data-action-id="message.action_id" :data-status="receiptState(message.action_id)?.state==='ready'?receiptState(message.action_id)?.receipt?.status:receiptState(message.action_id)?.state" aria-label="数据库操作回执">
        <template v-if="receiptState(message.action_id)?.state==='ready'&&receiptState(message.action_id)?.receipt">
         <header class="ai-receipt-heading"><Check :size="19" aria-hidden="true"/><strong>{{receiptTitle(receiptState(message.action_id)!.receipt!)}}</strong><small>数据库回执</small></header>
         <template v-if="receiptState(message.action_id)!.receipt!.status==='committed'">
@@ -72,21 +100,31 @@ watch([()=>messages.value.length,phase],async()=>{await nextTick();end.value?.sc
          <ul v-if="receiptState(message.action_id)!.receipt!.mode==='setup'" class="ai-setup-saved-metadata"><li v-for="(row,index) in receiptState(message.action_id)!.receipt!.metadata.slice(0,60)" :key="index">{{metadataText(row)}}</li></ul><RouterLink v-if="receiptState(message.action_id)!.receipt!.mode==='setup'&&receiptState(message.action_id)!.receipt!.metadata.length>60" class="button secondary" to="/settings?section=storage">到收纳管理查看全部资料</RouterLink>
          <p v-if="receiptState(message.action_id)!.receipt!.summary.metadata&&receiptState(message.action_id)!.receipt!.mode!=='setup'" class="ai-receipt-note">同时新增 {{receiptState(message.action_id)!.receipt!.summary.metadata}} 项收纳资料。</p>
          <details v-if="receiptState(message.action_id)!.receipt!.warnings.length" class="ai-receipt-warnings"><summary>部分选填信息未采用（{{receiptState(message.action_id)!.receipt!.warnings.length}}）</summary><ul><li v-for="(warning,index) in receiptState(message.action_id)!.receipt!.warnings" :key="index">{{issueText(warning)}}</li></ul></details>
-         <footer class="ai-receipt-actions"><button v-if="isSetup" class="button secondary" :disabled="busy||!!pending" @click="correct">继续补充</button><button v-if="receiptState(message.action_id)!.receipt!.can_undo" class="button secondary" :disabled="busy" @click="undo(message.action_id)"><RotateCcw :size="16" aria-hidden="true"/>撤销这批登记</button><p v-else>{{receiptState(message.action_id)!.receipt!.undo_reason||'仅最近一批可撤销，已有后续修改的物品请在详情中编辑。'}}</p></footer>
+         <footer class="ai-receipt-actions"><button v-if="isSetup" class="button secondary" :disabled="busy||!!pending" @click="correct">继续补充</button><button v-if="receiptState(message.action_id)!.receipt!.can_undo" class="button secondary" :disabled="busy" @click="undo(message.action_id)"><RotateCcw :size="16" aria-hidden="true"/>撤销这批{{operationLabel(receiptState(message.action_id)!.receipt!)}}</button><p v-else>{{receiptState(message.action_id)!.receipt!.undo_reason||'仅最近一批可撤销，已有后续修改的物品请在详情中编辑。'}}</p></footer>
         </template>
-        <p v-else class="ai-receipt-note">本批新增内容已撤销，其他物品保留。</p>
+        <p v-else class="ai-receipt-note">{{operationOf(receiptState(message.action_id)!.receipt!)?'本批操作已撤销，物品已恢复操作前状态，其他物品保留。':'本批新增内容已撤销，其他物品保留。'}}</p>
        </template>
        <template v-else><p class="ai-receipt-note">{{receiptState(message.action_id)?.message||(receiptState(message.action_id)?.state==='stale'?'家庭数据已被替换，这条旧回执已失效。':'正在核对登记结果，尚未确认保存成功。')}}</p><button v-if="!busy&&receiptState(message.action_id)?.state!=='stale'" class="button secondary" @click="pending?.id===message.action_id?ai.retryPending():ai.refreshReceipts()"><RefreshCw :size="16" aria-hidden="true"/>重新核对登记结果</button></template>
       </section>
+      <section v-if="answerMessageId===message.id" class="ai-query-answer" aria-label="AI 查询概括">
+       <p v-if="answerText" class="ai-query-answer-text ai-message-text" :data-answer-for="message.id">{{answerText}}</p>
+       <p v-if="answerStatus==='cancelled'||answerStatus==='error'" class="ai-query-answer-incomplete">{{answerStatus==='cancelled'?'本次概括已停止，以上文字尚未完成。':'本次概括未完成。'}} 本机查询结果仍可查看。{{answerError}}</p>
+      </section>
      </article>
+    <AiSetupPreview v-if="isSetup&&setupDraft" :draft="setupDraft" :preview="setupPreview" :busy="busy" :can-confirm="canConfirmSetup" @confirm="confirmSetup" @cancel="cancelDraft" @inspect="ai.inspectDraft()" @correct="correct"/>
+    <AiOperationPreview v-if="operationDraft" :draft="operationDraft" :preview="operationPreview" :candidates="operationCandidates" :busy="busy" :can-confirm="canConfirmOperation" :can-cancel="canCancelOperation" :pending="!!pending?.operation" @confirm="confirmOperation" @cancel="cancelOperation" @inspect="inspectOperation" @choose="chooseOperationTarget" @correct="correct"/>
+  <div v-if="error" class="action-message action-error ai-error" role="alert"><AlertCircle :size="18" aria-hidden="true"/><span>{{error}}</span><button v-if="!busy" class="button secondary" @click="pending?ai.retryPending():ai.init()">{{pending?(pending.operation?'重新核对操作结果':'重新核对登记结果'):'重新读取'}}</button></div>
+  <p v-if="notice" class="ai-notice" role="status">{{notice}}</p>
+  <div v-if="pending&&!busy" class="ai-pending" role="status"><p>{{pending.operation?'有一批操作尚待核对。先确认数据库结果，再继续操作或清空聊天。取消会先核对，已执行的操作需另外撤销。':'有一批登记尚待核对。先确认它的结果，再继续登记或清空聊天。'}}</p><button class="button secondary" @click="ai.retryPending()"><RefreshCw :size="16" aria-hidden="true"/>{{pending.operation?'重新核对操作结果':'重新核对登记结果'}}</button></div>
+    <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
+    <p v-if="queryTiming&&!busy" class="muted small ai-request-duration">本机检索 {{(queryTiming.local_ms/1000).toFixed(2)}} 秒 · 本轮总计 {{(queryTiming.total_ms/1000).toFixed(1)}} 秒<span v-if="queryTiming.first_visible_ms!==null"> · 首段可见 {{(queryTiming.first_visible_ms/1000).toFixed(1)}} 秒</span></p>
+    <p v-else-if="lastTiming&&!busy" class="muted small ai-request-duration">本次 AI 服务请求用时 {{(lastTiming.total_ms/1000).toFixed(1)}} 秒</p>
      <div ref="end" class="ai-transcript-end"/>
     </div>
-    <AiSetupPreview v-if="isSetup&&setupDraft" :draft="setupDraft" :preview="setupPreview" :busy="busy" :can-confirm="canConfirmSetup" @confirm="confirmSetup" @cancel="cancelDraft" @inspect="ai.inspectDraft()" @correct="correct"/>
-    <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
     <form class="ai-composer" @submit.prevent="send">
-     <label for="ai-message">{{isSetup?(setupDraft?'说说草稿哪里需要更正':'描述房间或继续补充收纳空间'):(messages.length?'继续补充或记一笔新购买':'描述你要登记的物品')}}</label>
-     <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" rows="3" maxlength="12000" :placeholder="isSetup?'例如：我住单间，有一个两层置物架':'例如：买了五个橘子，放在冰箱冷藏'" :disabled="!canSend" aria-describedby="ai-message-hint" @keydown="shortcut"/>
-     <div class="ai-composer-actions"><p id="ai-message-hint">{{isSetup?'聊天只更新草稿，点击确认新增后才保存。':'信息齐全后直接新增，可撤销最近一批。'}}<span>Ctrl / ⌘ + Enter 发送</span></p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button></div>
+     <label for="ai-message">{{isSetup?(setupDraft?'说说草稿哪里需要更正':'描述房间或继续补充收纳空间'):(queryEnabled?'询问库存，或描述一笔新购买':messages.length?'继续补充或记一笔新购买':'描述你要登记的物品')}}</label>
+     <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" rows="3" maxlength="12000" :placeholder="isSetup?'例如：我住单间，有一个两层置物架':queryEnabled?'例如：家里有什么吃的？或买了五个橘子，放在冰箱冷藏':'例如：买了五个橘子，放在冰箱冷藏'" :disabled="!canSend" aria-describedby="ai-message-hint" @keydown="shortcut"/>
+     <div class="ai-composer-actions"><p id="ai-message-hint">{{isSetup?'聊天只更新草稿，点击确认新增后才保存。':operationEnabled?'修改和归档先预览确认；库存查询只读。':queryEnabled?'AI 支持查询和新增；修改、归档请在物品页手动操作。':'信息齐全后直接新增，可撤销最近一批。'}}<span>Ctrl / ⌘ + Enter 发送</span></p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button></div>
     </form>
    </div>
   </div>
@@ -94,6 +132,8 @@ watch([()=>messages.value.length,phase],async()=>{await nextTick();end.value?.sc
 </template>
 
 <style scoped>
+.ai-query-shortcuts{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.ai-query-shortcuts>button{border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--green);padding:8px 12px;min-height:44px;font-size:12px}.ai-query-shortcuts>button:hover{background:var(--green-soft)}.ai-query-answer{margin-top:14px;padding:2px 0}.ai-query-answer-incomplete,.ai-query-old-record{font-size:12px;line-height:1.8;color:var(--amber);padding:8px 0;margin:0}.ai-query-answer-text{white-space:pre-wrap;overflow-wrap:anywhere}
+
 .ai-mode-nav{display:flex;gap:8px;margin:0 0 20px;flex-wrap:wrap}.ai-mode-nav>a{display:flex;align-items:center;justify-content:center;min-height:48px;padding:10px 18px;text-decoration:none;font-size:14px;border:1px solid var(--line);border-radius:8px;color:var(--muted);background:var(--surface)}.ai-mode-nav>a.selected{background:var(--green-soft);border-color:var(--green);color:var(--green-dark);font-weight:600}.ai-mode-nav>a:hover{background:var(--surface-muted)}.ai-setup-saved-metadata{list-style:none;padding:0;margin:14px 0;font-size:13px;line-height:1.9}.ai-setup-saved-metadata>li{padding:6px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.ai-setup-page .ai-receipt-actions{display:flex;gap:8px;flex-wrap:wrap}.ai-setup-page .ai-receipt-actions>p{width:100%}
 
 .ai-pending{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px;margin-bottom:18px;background:var(--amber-soft);border:1px solid var(--line-strong);border-radius:10px;color:var(--amber)}.ai-pending>p{margin:0;font-size:13px;line-height:1.8;flex:1;min-width:180px}.ai-pending>.button{min-height:48px}

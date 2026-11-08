@@ -35,7 +35,7 @@ class HouseholdPlugin:Plugin() {
     }
     @PluginMethod fun request(call:PluginCall) = authorized(call) {
         val path=call.getString("path")?:"";val method=call.getString("method","GET")?:"GET";val body=call.getObject("body")?:JSObject()
-        databaseExecutor.execute{try{val response=store.request(path,method,JSONObject(body.toString()));if(method!="GET"&&response.optInt("status")<400)HouseholdNotifications.rebuild(context);call.resolve(JSObject(response.toString()))}catch(e:Exception){call.reject("本地数据操作失败，请重试",e)}}
+        databaseExecutor.execute{try{val response=store.request(path,method,JSONObject(body.toString()));if(HouseholdMutationEffects.shouldRebuild(path,method,response))HouseholdNotifications.rebuild(context);call.resolve(JSObject(response.toString()))}catch(e:Exception){call.reject("本地数据操作失败，请重试",e)}}
     }
     @PluginMethod fun sync(call:PluginCall) = authorized(call) {
         val action=call.getString("action")?:"";val body=call.getObject("body")?:JSObject()

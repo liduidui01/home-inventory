@@ -42,7 +42,8 @@ export async function api<T = Record<string, unknown>>(
   path: string, method = 'GET', body?: unknown,
 ): Promise<T> {
   const encoded = body === undefined ? undefined : JSON.stringify(body)
-  const changesData = method !== 'GET' && method !== 'HEAD' && path !== '/imports/preview'
+  const readOnlyPost = method === 'POST' && ['/imports/preview','/ai/actions/preview','/ai/query'].includes(path)
+  const changesData = method !== 'GET' && method !== 'HEAD' && !readOnlyPost
   if (changesData) pendingWrites.value++
   try {
     const response = await platformFetch('/api/v1' + path, {

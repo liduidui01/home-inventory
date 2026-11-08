@@ -20,6 +20,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.Collections
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -52,21 +53,25 @@ class HouseholdAiEngineTest {
     @After fun close(){engine.close();directory.deleteRecursively()}
     @Test fun capabilitiesAndRejectedSourcesDoNotInitializeStorageOrHttp(){
         val created=AtomicInteger();engine.close();engine=AiEngine({created.incrementAndGet();store},{created.incrementAndGet();http})
-        assertEquals(9,call("capabilities").getJSONObject("data").getJSONArray("actions").length())
+        val capabilities=call("capabilities").getJSONObject("data")
+        assertEquals(10,capabilities.getJSONArray("actions").length());assertTrue(capabilities.getJSONArray("actions").toString().contains("config.select"));assertTrue(capabilities.getJSONArray("features").toString().contains("history_v2"));assertTrue(capabilities.getJSONArray("features").toString().contains("chat_selection"))
         error("unauthorized",async("config.save",config()){false}.get())
+        error("unauthorized",async("config.select",obj("profile_id" to "main","model" to "gpt-5.5","reasoning" to obj("mode" to "default"))){false}.get())
         error("unauthorized",async("config.get"){throw IllegalStateException("synthetic-engine-key")}.get())
         assertEquals(0,created.get());assertFalse(directory.exists())
     }
     @Test fun configurationAndHistoryHaveTheSharedContract(){
         assertTrue(call("config.save",config()).getBoolean("ok"))
         val saved=call("config.get");assertTrue(saved.getJSONObject("data").getJSONArray("profiles").getJSONObject(0).getBoolean("has_key"));assertFalse(saved.toString().contains("synthetic-engine-key"))
-        val document=obj("version" to 1,"conversations" to JSONArray())
+        val document=obj("version" to 2,"conversations" to JSONArray())
         assertEquals(document.toString(),call("history.save",obj("document" to document)).getJSONObject("data").toString())
         assertEquals(document.toString(),call("history.load").getJSONObject("data").toString())
         assertTrue(call("history.clear").getBoolean("ok"));assertEquals(0,http.count.get())
     }
     @Test fun modelsAndGenerationReturnRequestIdsAndRawJson(){
         call("config.save",config());assertTrue(call("models.list",obj("profile_id" to "main")).getBoolean("ok"))
+        val cached=call("config.get").getJSONObject("data").getJSONArray("profiles").getJSONObject(0)
+        assertEquals("model-content",cached.getJSONArray("model_catalog").getJSONObject(0).getString("id"));assertFalse(cached.isNull("models_fetched_at"))
         assertEquals("one",call("chat.generate",generate("one")).getJSONObject("data").getString("request_id"))
         assertEquals(2,http.count.get())
     }
@@ -82,6 +87,39 @@ class HouseholdAiEngineTest {
         call("config.save",config());val gate=http.block();val pending=async("chat.generate",generate("old"));assertTrue(gate.entered.await(2,TimeUnit.SECONDS))
         assertTrue(call("config.save",config("keep")).getBoolean("ok"));error("cancelled",pending.get(3,TimeUnit.SECONDS))
         assertTrue(call("models.list",obj("profile_id" to "main")).getBoolean("ok"))
+    }
+    @Test fun chatSelectionCancelsThePriorRequestWithoutResendingIt(){
+        call("config.save",config());val gate=http.block();val pending=async("chat.generate",generate("old_selection"));assertTrue(gate.entered.await(2,TimeUnit.SECONDS))
+        val result=call("config.select",obj("profile_id" to "main","model" to "selected-model","reasoning" to obj("mode" to "default")))
+        assertTrue(result.getBoolean("ok"));assertEquals("selected-model",result.getJSONObject("data").getJSONArray("profiles").getJSONObject(0).getString("model"))
+        error("cancelled",pending.get(3,TimeUnit.SECONDS));assertEquals(1,http.count.get());assertEquals("synthetic-engine-key",store.resolve("main").key)
+    }
+    @Test fun invalidChatSelectionKeepsConfigButCannotAllowTheOldRequestToSucceed(){
+        call("config.save",config());val before=store.readConfig().toString();val gate=http.block();val pending=async("chat.generate",generate("invalid_selection"));assertTrue(gate.entered.await(2,TimeUnit.SECONDS))
+        error("invalid_configuration",call("config.select",obj("profile_id" to "main","model" to "selected-model","reasoning" to obj("mode" to "default"),"api_key" to "must-not-save")))
+        error("cancelled",pending.get(3,TimeUnit.SECONDS));assertEquals(before,store.readConfig().toString());assertEquals(1,http.count.get())
+    }
+    @Test fun failedConfigurationSaveCancelsPendingModelsWithoutCachingTheirReply(){
+        call("config.save",config());val gate=http.block();val pending=async("models.list",obj("profile_id" to "main"));assertTrue(gate.entered.await(2,TimeUnit.SECONDS))
+        error("invalid_configuration",call("config.save",config("keep").put("version",3)));error("cancelled",pending.get(3,TimeUnit.SECONDS))
+        val profile=call("config.get").getJSONObject("data").getJSONArray("profiles").getJSONObject(0)
+        assertEquals(0,profile.getJSONArray("model_catalog").length());assertTrue(profile.isNull("models_fetched_at"))
+    }
+    @Test fun cacheCommitAndCancelHaveOneConsistentWinner(){
+        val entered=CountDownLatch(1);val release=CountDownLatch(1);val block=AtomicBoolean(false);val real=AiAtomicFiles()
+        val files=object:AiFiles by real {
+            override fun write(path:File,bytes:ByteArray){
+                if(path.name=="ai-config.json"&&block.get()){entered.countDown();check(release.await(5,TimeUnit.SECONDS))}
+                real.write(path,bytes)
+            }
+        }
+        store=AiStore(directory,cipher,files);call("config.save",config());block.set(true)
+        val models=async("models.list",obj("profile_id" to "main"));assertTrue(entered.await(2,TimeUnit.SECONDS))
+        val started=CountDownLatch(1)
+        val cancel=CompletableFuture.runAsync{started.countDown();engine.cancelAll()}
+        try{assertTrue(started.await(2,TimeUnit.SECONDS));release.countDown();assertTrue(models.get(3,TimeUnit.SECONDS).getBoolean("ok"));cancel.get(3,TimeUnit.SECONDS)}
+        finally{release.countDown()}
+        assertEquals(1,call("config.get").getJSONObject("data").getJSONArray("profiles").getJSONObject(0).getJSONArray("model_catalog").length())
     }
     @Test fun revokedSourceNeverReceivesModelContent(){
         call("config.save",config());val allowed=AtomicBoolean(true);val gate=http.block()
@@ -149,17 +187,78 @@ class HouseholdAiEngineTest {
         }
         assertFalse(AiOrigin.allowed("https://localhost",false,"https://localhost"))
     }
+    private fun streamed(id:String,events:MutableList<JSONObject>,allowed:()->Boolean={true},purpose:String="answer",handler:((JSONObject)->Unit)?=null):CompletableFuture<JSONObject>{
+        val future=CompletableFuture<JSONObject>();engine.invoke("chat.generate",generate(id).put("purpose",purpose),allowed,event={value->events.add(value);handler?.invoke(value)}){future.complete(it)};return future
+    }
+    private fun eventList()=Collections.synchronizedList(mutableListOf<JSONObject>())
+    private fun eventOrder(events:List<JSONObject>,terminal:String){
+        assertEquals("start",events.first().getString("type"));assertEquals(terminal,events.last().getString("type"))
+        assertEquals((1..events.size).toList(),events.map{it.getInt("seq")});assertEquals(1,events.count{it.getString("type") in setOf("complete","error","cancelled")})
+        assertFalse(events.toString().contains("synthetic-engine-key"))
+    }
+    @Test fun answerEventsAreOrderedAndFinishBeforeAFinalReceipt(){
+        call("config.save",config());val events=eventList()
+        http.script={_,text->text?.invoke("橘");text?.invoke("子🍊");obj("text" to "橘子🍊")}
+        val result=streamed("ordered",events).get(3,TimeUnit.SECONDS);assertTrue(result.getBoolean("ok"));eventOrder(events,"complete")
+        assertEquals("橘子🍊",events.filter{it.getString("type")=="delta"}.joinToString(""){it.getJSONObject("data").getString("text")})
+        assertEquals("橘子🍊",events.last().getJSONObject("data").getString("text"));assertTrue(events.last().getJSONObject("data").has("timing"))
+        assertFalse(call("chat.cancel",obj("request_id" to "ordered")).getJSONObject("data").getBoolean("cancelled"))
+    }
+    @Test fun shortPendingDeltaFlushesOnTheTimerWhileNetworkIsStillRunning(){
+        call("config.save",config());val release=CountDownLatch(1);val seen=CountDownLatch(1);val events=eventList()
+        http.script={_,text->text?.invoke("first");text?.invoke("second");check(release.await(3,TimeUnit.SECONDS));obj("text" to "firstsecond")}
+        val pending=streamed("timer",events,handler={if(it.getString("type")=="delta"&&it.getJSONObject("data").getString("text")=="second")seen.countDown()})
+        try{assertTrue(seen.await(2,TimeUnit.SECONDS));assertFalse(pending.isDone)}finally{release.countDown()}
+        assertTrue(pending.get(3,TimeUnit.SECONDS).getBoolean("ok"));eventOrder(events,"complete")
+    }
+    @Test fun cancellationCannotBeFollowedByLateTextOrSuccess(){
+        call("config.save",config());val entered=CountDownLatch(1);val release=CountDownLatch(1);val events=eventList()
+        http.script={_,text->text?.invoke("before");entered.countDown();check(release.await(3,TimeUnit.SECONDS));text?.invoke("late-must-not-display");obj("text" to "success-must-not-display")}
+        val pending=streamed("cancel_events",events);assertTrue(entered.await(2,TimeUnit.SECONDS))
+        try{assertTrue(call("chat.cancel",obj("request_id" to "cancel_events")).getJSONObject("data").getBoolean("cancelled"))}finally{release.countDown()}
+        error("cancelled",pending.get(3,TimeUnit.SECONDS));eventOrder(events,"cancelled");assertFalse(events.toString().contains("late-must"));assertFalse(events.toString().contains("success-must"))
+        assertFalse(call("chat.cancel",obj("request_id" to "cancel_events")).getJSONObject("data").getBoolean("cancelled"))
+    }
+    @Test fun configurationChangeStopsOldStreamEvents(){
+        call("config.save",config());val entered=CountDownLatch(1);val release=CountDownLatch(1);val events=eventList()
+        http.script={_,text->text?.invoke("before");entered.countDown();check(release.await(3,TimeUnit.SECONDS));text?.invoke("late");obj("text" to "late")}
+        val pending=streamed("config_changed",events);assertTrue(entered.await(2,TimeUnit.SECONDS))
+        try{assertTrue(call("config.save",config("keep")).getBoolean("ok"))}finally{release.countDown()}
+        error("cancelled",pending.get(3,TimeUnit.SECONDS));eventOrder(events,"cancelled");assertFalse(events.toString().contains("late"))
+    }
+    @Test fun navigationOrRevokedSourceCannotReceiveQueuedStreamContents(){
+        call("config.save",config());val allowed=AtomicBoolean(true);val entered=CountDownLatch(1);val release=CountDownLatch(1);val events=eventList()
+        http.script={_,text->text?.invoke("before");entered.countDown();check(release.await(3,TimeUnit.SECONDS));text?.invoke("private-late-content");obj("text" to "private-late-content")}
+        val pending=streamed("source_revoked",events,{allowed.get()});assertTrue(entered.await(2,TimeUnit.SECONDS));val accepted=events.size
+        allowed.set(false);release.countDown();assertFalse(pending.get(3,TimeUnit.SECONDS).getBoolean("ok"));assertEquals(accepted,events.size);assertFalse(events.toString().contains("private-late"))
+    }
+    @Test fun consumerExceptionsAndIntentJsonNeverBecomePartialWritesOrDeltas(){
+        call("config.save",config());val events=eventList()
+        http.script={_,text->text?.invoke("private-intent-json");obj("response" to obj("synthetic" to true))}
+        assertTrue(streamed("intent_events",events,purpose="intent",handler={throw IllegalStateException("synthetic-engine-key")}).get(3,TimeUnit.SECONDS).getBoolean("ok"))
+        eventOrder(events,"complete");assertEquals(0,events.count{it.getString("type")=="delta"});assertEquals("",events.last().getJSONObject("data").getString("text"))
+    }
+    @Test fun partialAnswerThenErrorHasOneSafeTerminalAndRetainsSeenText(){
+        call("config.save",config());val events=eventList()
+        http.script={_,text->text?.invoke("first");text?.invoke("second");throw AiFault("invalid_response")}
+        error("invalid_response",streamed("failed_stream",events).get(3,TimeUnit.SECONDS));eventOrder(events,"error")
+        assertEquals("firstsecond",events.filter{it.getString("type")=="delta"}.joinToString(""){it.getJSONObject("data").getString("text")})
+    }
     private class Gate(val entered:CountDownLatch=CountDownLatch(1),val release:CountDownLatch=CountDownLatch(1))
     private class FakeHttp:AiHttp(){
         val count=AtomicInteger();@Volatile var closed=false;@Volatile private var next:Gate?=null
+        @Volatile var script:((AiCancellation,((String)->Unit)?)->JSONObject)?=null
         fun block()=Gate().also{next=it}
         private fun response(cancel:AiCancellation):JSONObject {
             count.incrementAndGet();val gate=next;next=null
             if(gate!=null){gate.entered.countDown();while(!gate.release.await(5,TimeUnit.MILLISECONDS))cancel.check()};cancel.check()
             return AiData.json("response" to AiData.json("data" to "model-content"))
         }
-        override fun models(endpoint:AiEndpoint,cancel:AiCancellation)=response(cancel)
-        override fun generate(endpoint:AiEndpoint,requestId:String,request:JSONObject,cancel:AiCancellation)=response(cancel).put("request_id",requestId)
+        override fun models(endpoint:AiEndpoint,cancel:AiCancellation)=response(cancel).put("response",AiData.json("data" to JSONArray().put(AiData.json("id" to "model-content"))))
+        override fun generate(endpoint:AiEndpoint,requestId:String,request:JSONObject,cancel:AiCancellation,purpose:String,onText:((String)->Unit)?):JSONObject {
+            val result=script?.invoke(cancel,onText)?:response(cancel)
+            return result.put("request_id",requestId).put("timing",AiData.json("total_ms" to 4,"headers_ms" to 1,"first_body_ms" to 2,"first_text_ms" to if(purpose=="answer")3 else null,"request_bytes" to 10,"response_bytes" to 20))
+        }
         override fun close(){closed=true}
     }
 }

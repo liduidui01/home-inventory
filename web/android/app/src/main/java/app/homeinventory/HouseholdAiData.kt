@@ -6,9 +6,71 @@ import java.math.BigDecimal
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
-internal class AiFault(val code:String):RuntimeException(code)
-internal data class AiEndpoint(val id:String,val baseUrl:String,val model:String,val protocol:String,val key:String,val compatibilityMode:Boolean)
+internal class AiFault(val code:String,val timing:JSONObject?=null):RuntimeException(code)
+internal data class AiEndpoint(val id:String,val baseUrl:String,val model:String,val protocol:String,val key:String,val compatibilityMode:Boolean,
+    val provider:String="custom",val capabilityProvider:String?=null,val reasoning:JSONObject=AiData.json("mode" to "default"),val configurationSnapshot:String?=null)
+
+/** Exact, reviewed model IDs only. Unknown models retain their provider defaults. */
+internal object AiReasoning {
+    private val openaiOff=setOf("gpt-6-luna","gpt-6-sol","gpt-6.1-terra","gpt-5.5")
+    private val openaiModels=openaiOff+setOf("gpt-6.1-sol","gpt-6-astra")
+    private val qwenModels=setOf("qwen-flash","qwen3.8-flash")
+    private val deepseekModels=setOf("deepseek-flash","deepseek-v4-pro")
+    fun validate(provider:String,capability:String?,protocol:String,model:String,value:Any?):JSONObject {
+        if(capability!=null&&(provider!="custom"||capability !in setOf("openai","qwen","deepseek")))throw AiFault("invalid_configuration")
+        val raw=AiData.obj(value)
+        AiData.keys(raw,"mode","effort")
+        val mode=AiData.text(raw.opt("mode"),20,false,false)
+        if(mode !in setOf("default","off","on","effort")||(mode!="effort"&&raw.has("effort")))throw AiFault("invalid_configuration")
+        if(mode=="default")return AiData.json("mode" to mode)
+        val vendor=if(provider=="custom")capability else provider
+        when(vendor){
+            "openai"->{
+                if(model !in openaiModels||protocol !in setOf("responses","chat_completions")||mode=="on"||(mode=="off"&&model !in openaiOff))throw AiFault("invalid_configuration")
+                if(mode=="effort"){
+                    val effort=AiData.text(raw.opt("effort"),20,false,false)
+                    if(effort !in setOf("low","medium","high","xhigh","max")||(model=="gpt-5.5"&&effort=="max"))throw AiFault("invalid_configuration")
+                    return AiData.json("mode" to mode,"effort" to effort)
+                }
+            }
+            "qwen"->if(protocol!="chat_completions"||model !in qwenModels||mode !in setOf("off","on"))throw AiFault("invalid_configuration")
+            "deepseek"->{
+                if(protocol!="chat_completions"||model !in deepseekModels)throw AiFault("invalid_configuration")
+                if(mode=="effort"){
+                    val effort=AiData.text(raw.opt("effort"),20,false,false)
+                    if(effort !in setOf("low","high","max"))throw AiFault("invalid_configuration")
+                    return AiData.json("mode" to mode,"effort" to effort)
+                }
+            }
+            else->throw AiFault("invalid_configuration")
+        }
+        return AiData.json("mode" to mode)
+    }
+    fun parameters(endpoint:AiEndpoint):JSONObject {
+        val value=validate(endpoint.provider,endpoint.capabilityProvider,endpoint.protocol,endpoint.model,endpoint.reasoning)
+        val mode=value.getString("mode");val output=JSONObject()
+        if(mode=="default")return output
+        when(if(endpoint.provider=="custom")endpoint.capabilityProvider else endpoint.provider){
+            "openai"->{
+                val effort=if(mode=="off")"none" else value.getString("effort")
+                if(endpoint.protocol=="responses")output.put("reasoning",AiData.json("effort" to effort))else output.put("reasoning_effort",effort)
+            }
+            "qwen"->output.put("enable_thinking",mode=="on")
+            "deepseek"->{output.put("thinking",AiData.json("type" to if(mode=="off")"disabled" else "enabled"));if(mode=="effort")output.put("reasoning_effort",value.getString("effort"))}
+        }
+        return output
+    }
+    fun promptJsonOnly(endpoint:AiEndpoint):Boolean {
+        val vendor=if(endpoint.provider=="custom")endpoint.capabilityProvider else endpoint.provider
+        val mode=endpoint.reasoning.optString("mode","default")
+        return vendor=="qwen"&&endpoint.protocol=="chat_completions"&&endpoint.model in qwenModels&&
+            (mode=="on"||(endpoint.model=="qwen3.8-flash"&&mode=="default"))
+    }
+}
 
 internal object AiData {
     const val LIMIT=8*1024*1024
@@ -24,6 +86,34 @@ internal object AiData {
     fun id(value:Any?):String=text(value,80).also{if(!Regex("^[a-zA-Z0-9_-]+$").matches(it))throw AiFault("invalid_configuration")}
     fun bool(value:Any?)=value as? Boolean?:throw AiFault("invalid_configuration")
     fun version(value:JSONObject){if(value.opt("version") !is Int||value.opt("version")!=1)throw AiFault("invalid_configuration")}
+    fun configVersion(value:JSONObject):Int {
+        val version=value.opt("version");if(version !is Int||version !in 1..2)throw AiFault("invalid_configuration");return version
+    }
+    fun catalog(raw:Any?):JSONArray {
+        if(raw==null||raw===JSONObject.NULL)return JSONArray()
+        val values=array(raw);if(values.length()>10000)throw AiFault("invalid_configuration")
+        val ids=mutableSetOf<String>();val output=JSONArray()
+        for(index in 0 until values.length()){
+            val model=obj(values.opt(index));keys(model,"id","name")
+            val id=text(model.opt("id"),200,false,false);if(id!=id.trim())throw AiFault("invalid_configuration")
+            val name=text(model.opt("name"),200,false,false);if(name!=name.trim())throw AiFault("invalid_configuration")
+            if(ids.add(id))output.put(json("id" to id,"name" to name))
+        }
+        return output
+    }
+    fun timestamp(raw:Any?):Any {
+        if(raw==null||raw===JSONObject.NULL)return JSONObject.NULL
+        val value=text(raw,24,false,false)
+        if(!Regex("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?Z$").matches(value))throw AiFault("invalid_configuration")
+        val pattern=if(value.contains('.'))"yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" else "yyyy-MM-dd'T'HH:mm:ss'Z'"
+        val format=SimpleDateFormat(pattern,Locale.ROOT).apply{timeZone=TimeZone.getTimeZone("UTC");isLenient=false}
+        try{
+            val date=format.parse(value)?:throw AiFault("invalid_configuration");if(format.format(date)!=value)throw AiFault("invalid_configuration")
+            return SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT).apply{timeZone=TimeZone.getTimeZone("UTC")}.format(date)
+        }
+        catch(_:Exception){throw AiFault("invalid_configuration")}
+    }
+    fun nowTimestamp():String=SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",Locale.ROOT).apply{timeZone=TimeZone.getTimeZone("UTC")}.format(java.util.Date())
     fun baseUrl(value:Any?):String {
         val raw=text(value,2048)
         if(raw.any{it.isWhitespace()||it=='\\'})throw AiFault("invalid_configuration")
@@ -40,11 +130,14 @@ internal object AiData {
     fun secret(value:Any?):String=text(value,8192,false,false).trim().also{if(it.isEmpty()||it.any(Char::isWhitespace))throw AiFault("invalid_configuration")}
     fun profile(value:JSONObject):JSONObject {
         val provider=text(value.opt("provider"),30);val protocol=text(value.opt("protocol"),30)
-        if(provider !in setOf("openai","deepseek","custom")||protocol !in setOf("responses","chat_completions"))throw AiFault("invalid_configuration")
+        if(provider !in setOf("openai","deepseek","qwen","custom")||protocol !in setOf("responses","chat_completions")||(provider=="qwen"&&protocol!="chat_completions"))throw AiFault("invalid_configuration")
         val model=text(value.opt("model"),200,true,false)
         if(model!=model.trim())throw AiFault("invalid_configuration")
+        val capability=value(value,"capability_provider")?.let{text(it,30,false,false)}
+        val reasoning=AiReasoning.validate(provider,capability,protocol,model,if(value.has("reasoning"))value.opt("reasoning")else json("mode" to "default"))
         return json("id" to id(value.opt("id")),"name" to text(value.opt("name"),80),"provider" to provider,"protocol" to protocol,
-            "base_url" to baseUrl(value.opt("base_url")),"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")))
+            "base_url" to baseUrl(value.opt("base_url")),"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")),
+            "capability_provider" to capability,"reasoning" to reasoning,"model_catalog" to catalog(value(value,"model_catalog")),"models_fetched_at" to timestamp(value(value,"models_fetched_at")))
     }
     fun utf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
     fun decode(text:String,code:String="invalid_configuration"):JSONObject {

@@ -82,20 +82,28 @@ internal class AiStore internal constructor(private val directory:File,private v
     fun readConfig():JSONObject=synchronized(gate){publicConfig(readStoredConfig())}
     fun saveConfig(body:JSONObject):JSONObject=synchronized(gate){
         val old=readStoredConfig();val previous=objects(old.getJSONArray("profiles")).associateBy{it.getString("id")}
-        AiData.keys(body,"version","active_profile_id","profiles");AiData.version(body)
+        AiData.keys(body,"version","active_profile_id","profiles");val version=AiData.configVersion(body)
         val input=AiData.array(body.opt("profiles"));if(input.length()>50)throw AiFault("invalid_configuration")
         val profiles=JSONArray();val replacements=linkedMapOf<String,String>();val ids=mutableSetOf<String>()
         objects(input).forEach { raw ->
-            AiData.keys(raw,"id","name","provider","protocol","base_url","model","compatibility_mode","key_action","api_key")
+            if(version==1)AiData.keys(raw,"id","name","provider","protocol","base_url","model","compatibility_mode","key_action","api_key")
+            else AiData.keys(raw,"id","name","provider","protocol","base_url","model","compatibility_mode","key_action","api_key","reasoning","capability_provider","model_catalog","models_fetched_at")
             val profile=AiData.profile(raw);val id=profile.getString("id");val action=AiData.text(raw.opt("key_action"),10)
             if(!ids.add(id)||action !in setOf("keep","replace","clear")||(action!="replace"&&raw.has("api_key")))throw AiFault("invalid_configuration")
             val prior=previous[id];val reference=prior?.let{AiData.value(it,"secret_ref")}
             if(reference!=null&&action=="keep"&&prior?.getString("base_url")!=profile.getString("base_url"))throw AiFault("invalid_configuration")
+            if(version==1&&prior!=null&&listOf("provider","protocol","model").all{prior.opt(it)==profile.opt(it)}){
+                for(field in listOf("reasoning","capability_provider"))if(!raw.has(field))profile.put(field,prior.opt(field))
+            }
+            if(version==1&&prior!=null&&listOf("provider","protocol","base_url").all{prior.opt(it)==profile.opt(it)})for(field in listOf("model_catalog","models_fetched_at"))if(!raw.has(field))profile.put(field,prior.opt(field))
+            if(prior!=null&&(prior.getString("base_url")!=profile.getString("base_url")||prior.getString("provider")!=profile.getString("provider")||prior.getString("protocol")!=profile.getString("protocol"))){profile.put("model_catalog",JSONArray());profile.put("models_fetched_at",JSONObject.NULL)}
+            // Validate again after preserving v2-only fields for an older client.
+            AiData.profile(profile)
             profile.put("secret_ref",if(action=="keep")reference?:JSONObject.NULL else JSONObject.NULL)
             if(action=="replace")replacements[id]=AiData.secret(raw.opt("api_key"))
             profiles.put(profile)
         }
-        val next=AiData.json("version" to 1,"active_profile_id" to active(body,ids),"profiles" to profiles)
+        val next=AiData.json("version" to 2,"active_profile_id" to active(body,ids),"profiles" to profiles)
         val created=mutableListOf<String>();var committed=false
         try {
             objects(profiles).forEach { profile -> replacements[profile.getString("id")]?.let{profile.put("secret_ref",writeSecret(it,created))} }
@@ -107,6 +115,21 @@ internal class AiStore internal constructor(private val directory:File,private v
         }catch(e:AiFault){throw e}catch(e:Exception){throw AiFault("storage_error")}
         finally{if(!committed)created.forEach{tryDelete(keyPath(it))}}
     }
+    /** Select from the latest config rather than saving a stale settings snapshot. */
+    fun selectConfig(body:JSONObject):JSONObject=synchronized(gate){
+        AiData.keys(body,"profile_id","model","reasoning")
+        val id=AiData.id(body.opt("profile_id"));if(body.opt("profile_id")!=id)throw AiFault("invalid_configuration")
+        val model=AiData.text(body.opt("model"),200,false,false);if(model!=model.trim())throw AiFault("invalid_configuration")
+        val next=readStoredConfig()
+        val profile=objects(next.getJSONArray("profiles")).firstOrNull{it.getString("id")==id}?:throw AiFault("invalid_configuration")
+        val reasoning=AiReasoning.validate(profile.getString("provider"),AiData.value(profile,"capability_provider") as? String,
+            profile.getString("protocol"),model,body.opt("reasoning"))
+        profile.put("model",model);profile.put("reasoning",reasoning);next.put("active_profile_id",id)
+        val result=publicConfig(next);val encoded=next.toString().toByteArray(Charsets.UTF_8)
+        if(encoded.size>AiData.LIMIT)throw AiFault("invalid_configuration")
+        try{files.write(configFile,encoded)}catch(_:Exception){throw AiFault("storage_error")}
+        result
+    }
     fun resolve(profileId:String):AiEndpoint=synchronized(gate){
         val id=AiData.id(profileId)
         val profile=objects(readStoredConfig().getJSONArray("profiles")).firstOrNull{it.getString("id")==id}?:throw AiFault("invalid_configuration")
@@ -115,8 +138,31 @@ internal class AiStore internal constructor(private val directory:File,private v
         try {
             plain=cipher.unprotect(readBytes(keyPath(reference),64*1024),"key:$reference")
             val secret=AiData.utf8(plain);if(AiData.secret(secret)!=secret)throw AiFault("storage_error")
-            AiEndpoint(id,profile.getString("base_url"),profile.getString("model"),profile.getString("protocol"),secret,profile.getBoolean("compatibility_mode"))
+            AiEndpoint(id,profile.getString("base_url"),profile.getString("model"),profile.getString("protocol"),secret,profile.getBoolean("compatibility_mode"),
+                profile.getString("provider"),AiData.value(profile,"capability_provider") as? String,JSONObject(profile.getJSONObject("reasoning").toString()),profile.toString())
         }catch(e:Exception){throw AiFault("storage_error")}finally{plain?.fill(0)}
+    }
+    fun cacheModels(endpoint:AiEndpoint,response:JSONObject):JSONObject=synchronized(gate){
+        val raw=response.opt("data") as? JSONArray?:throw AiFault("invalid_response")
+        if(raw.length()>10000)throw AiFault("invalid_response")
+        val catalog=JSONArray();val ids=mutableSetOf<String>()
+        try{
+            for(index in 0 until raw.length()){
+                val item=AiData.obj(raw.opt(index));val id=AiData.text(item.opt("id"),200,false,false)
+                if(id!=id.trim())throw AiFault("invalid_response")
+                val rawName=item.opt("name")
+                val name=if(rawName is String&&rawName.trim().isNotEmpty()&&rawName.length<=200&&rawName.none{it.isISOControl()})rawName else id
+                if(ids.add(id))catalog.put(AiData.json("id" to id,"name" to name.trim()))
+            }
+        }catch(_:Exception){throw AiFault("invalid_response")}
+        val config=readStoredConfig()
+        val profile=objects(config.getJSONArray("profiles")).firstOrNull{it.getString("id")==endpoint.id}?:throw AiFault("cancelled")
+        if(endpoint.configurationSnapshot==null||profile.toString()!=endpoint.configurationSnapshot)throw AiFault("cancelled")
+        profile.put("model_catalog",catalog);profile.put("models_fetched_at",AiData.nowTimestamp())
+        val encoded=config.toString().toByteArray(Charsets.UTF_8)
+        if(encoded.size>AiData.LIMIT)throw AiFault("invalid_response")
+        try{files.write(configFile,encoded)}catch(_:Exception){throw AiFault("storage_error")}
+        publicConfig(config)
     }
     fun loadHistory():JSONObject=synchronized(gate){
         var plain:ByteArray?=null
@@ -128,7 +174,8 @@ internal class AiStore internal constructor(private val directory:File,private v
         }catch(e:Exception){throw AiFault("storage_error")}finally{plain?.fill(0)}
     }
     fun saveHistory(body:JSONObject):JSONObject=synchronized(gate){
-        AiData.keys(body,"document");val document=history(AiData.obj(body.opt("document")));val plain=document.toString().toByteArray(Charsets.UTF_8)
+        AiData.keys(body,"document");loadHistory() // Never overwrite a damaged prior file without explicit clear.
+        val document=history(AiData.obj(body.opt("document")));val plain=document.toString().toByteArray(Charsets.UTF_8)
         if(plain.size>HISTORY_LIMIT)throw AiFault("invalid_configuration")
         try{files.write(historyFile,cipher.protect(plain,"history"));document}catch(e:Exception){throw AiFault("storage_error")}finally{plain.fill(0)}
     }
@@ -137,18 +184,19 @@ internal class AiStore internal constructor(private val directory:File,private v
     }
     private fun readStoredConfig():JSONObject {
         try {
-            if(!exists(configFile))return AiData.json("version" to 1,"active_profile_id" to null,"profiles" to JSONArray())
+            if(!exists(configFile))return AiData.json("version" to 2,"active_profile_id" to null,"profiles" to JSONArray())
             val raw=AiData.decode(AiData.utf8(readBytes(configFile,AiData.LIMIT)),"storage_error")
-            AiData.keys(raw,"version","active_profile_id","profiles");AiData.version(raw)
+            AiData.keys(raw,"version","active_profile_id","profiles");val version=AiData.configVersion(raw)
             val input=AiData.array(raw.opt("profiles"));if(input.length()>50)throw AiFault("storage_error")
             val profiles=JSONArray();val ids=mutableSetOf<String>()
             objects(input).forEach { item ->
-                AiData.keys(item,"id","name","provider","protocol","base_url","model","compatibility_mode","secret_ref")
+                AiData.keys(item,"id","name","provider","protocol","base_url","model","compatibility_mode","secret_ref","reasoning","capability_provider","model_catalog","models_fetched_at")
+                if(version==2&&listOf("reasoning","capability_provider","model_catalog","models_fetched_at").any{!item.has(it)})throw AiFault("storage_error")
                 val profile=AiData.profile(item);val reference=AiData.value(item,"secret_ref")
                 if(!ids.add(profile.getString("id"))||!item.has("secret_ref")||(reference!=null&&(reference !is String||!Regex("^[a-f0-9]{32}$").matches(reference))))throw AiFault("storage_error")
                 profiles.put(profile.put("secret_ref",reference?:JSONObject.NULL))
             }
-            return AiData.json("version" to 1,"active_profile_id" to active(raw,ids),"profiles" to profiles)
+            return AiData.json("version" to 2,"active_profile_id" to active(raw,ids),"profiles" to profiles)
         }catch(e:Exception){throw AiFault("storage_error")}
     }
     private fun active(raw:JSONObject,ids:Set<String>):Any? {
@@ -157,7 +205,7 @@ internal class AiStore internal constructor(private val directory:File,private v
         if(ids.isEmpty()){if(value!=null)throw AiFault("invalid_configuration");return null}
         return AiData.id(value).also{if(it !in ids)throw AiFault("invalid_configuration")}
     }
-    private fun publicConfig(raw:JSONObject)=AiData.json("version" to 1,"active_profile_id" to AiData.value(raw,"active_profile_id"),
+    private fun publicConfig(raw:JSONObject)=AiData.json("version" to 2,"active_profile_id" to AiData.value(raw,"active_profile_id"),
         "profiles" to JSONArray().apply{objects(raw.getJSONArray("profiles")).forEach{put(AiData.profile(it).put("has_key",AiData.value(it,"secret_ref")!=null))}})
     private fun writeSecret(secret:String,created:MutableList<String>):String {
         val reference=UUID.randomUUID().toString().replace("-","");val plain=secret.toByteArray(Charsets.UTF_8)
@@ -182,26 +230,46 @@ internal class AiStore internal constructor(private val directory:File,private v
         result.toByteArray()
     }
     private fun objects(array:JSONArray)=List(array.length()){AiData.obj(array.opt(it))}
-    private fun emptyHistory()=AiData.json("version" to 1,"conversations" to JSONArray())
+    private fun emptyHistory()=AiData.json("version" to 2,"conversations" to JSONArray())
     private fun history(raw:JSONObject):JSONObject {
-        AiData.keys(raw,"version","conversations");AiData.version(raw)
+        AiData.keys(raw,"version","conversations");val version=AiData.configVersion(raw)
         val input=AiData.array(raw.opt("conversations"));if(input.length()>100)throw AiFault("invalid_configuration")
-        val output=JSONArray()
+        val output=JSONArray();val conversationIds=mutableSetOf<String>()
         objects(input).forEach { item ->
             AiData.keys(item,"id","mode","messages","title","updated_at","draft")
             val mode=hText(item.opt("mode"),true);if(mode !in setOf("daily","setup"))throw AiFault("invalid_configuration")
-            val conversation=AiData.json("id" to hText(item.opt("id"),true),"mode" to mode);copyText(item,conversation,"title","updated_at")
-            val messages=JSONArray()
+            val id=hText(item.opt("id"),true);if(!conversationIds.add(id))throw AiFault("invalid_configuration")
+            val conversation=AiData.json("id" to id,"mode" to mode);copyText(item,conversation,"title","updated_at")
+            val messages=JSONArray();val messageIds=mutableSetOf<String>()
             objects(AiData.array(item.opt("messages"))).forEach { message ->
-                AiData.keys(message,"id","role","content","created_at","action_id","generation")
+                if(version==1)AiData.keys(message,"id","role","content","created_at","action_id","generation")
+                else AiData.keys(message,"id","role","content","created_at","action_id","generation","execution")
                 val role=hText(message.opt("role"),true);if(role !in setOf("user","assistant"))throw AiFault("invalid_configuration")
-                val entry=AiData.json("id" to hText(message.opt("id"),true),"role" to role);copyText(message,entry,"content","created_at","action_id","generation");messages.put(entry)
+                val messageId=hText(message.opt("id"),true);if(!messageIds.add(messageId))throw AiFault("invalid_configuration")
+                val entry=AiData.json("id" to messageId,"role" to role);copyText(message,entry,"content","created_at","action_id","generation")
+                if(message.has("execution"))entry.put("execution",execution(AiData.obj(message.opt("execution"))))
+                messages.put(entry)
             }
             conversation.put("messages",messages)
             if(item.has("draft"))conversation.put("draft",AiData.value(item,"draft")?.let{draft(AiData.obj(it),mode)}?:JSONObject.NULL)
             output.put(conversation)
         }
-        return AiData.json("version" to 1,"conversations" to output).also{if(it.toString().toByteArray(Charsets.UTF_8).size>HISTORY_LIMIT)throw AiFault("invalid_configuration")}
+        return AiData.json("version" to 2,"conversations" to output).also{if(it.toString().toByteArray(Charsets.UTF_8).size>HISTORY_LIMIT)throw AiFault("invalid_configuration")}
+    }
+    private fun execution(raw:JSONObject):JSONObject {
+        AiData.keys(raw,"profile_id","model","reasoning")
+        val id=AiData.id(raw.opt("profile_id"));if(raw.opt("profile_id")!=id)throw AiFault("invalid_configuration")
+        val model=AiData.text(raw.opt("model"),200,false,false);if(model!=model.trim())throw AiFault("invalid_configuration")
+        val reason=AiData.obj(raw.opt("reasoning"));AiData.keys(reason,"mode","effort")
+        val mode=reason.opt("mode") as? String?:throw AiFault("invalid_configuration")
+        if(mode !in setOf("default","off","on","effort")||(mode!="effort"&&reason.has("effort")))throw AiFault("invalid_configuration")
+        val normalized=AiData.json("mode" to mode)
+        if(mode=="effort"){
+            val effort=reason.opt("effort") as? String?:throw AiFault("invalid_configuration")
+            if(effort !in setOf("low","medium","high","xhigh","max"))throw AiFault("invalid_configuration")
+            normalized.put("effort",effort)
+        }
+        return AiData.json("profile_id" to id,"model" to model,"reasoning" to normalized)
     }
     private fun draft(raw:JSONObject,mode:String):JSONObject {
         AiData.keys(raw,"version","action","reply","document");AiData.version(raw)

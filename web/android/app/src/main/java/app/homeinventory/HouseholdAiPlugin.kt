@@ -38,7 +38,13 @@ class HouseholdAiPlugin:Plugin(){
                     val action=AiData.text(request.opt("action"),40)
                     val body=if(request.isNull("body"))org.json.JSONObject()else AiData.obj(request.opt("body"))
                     val page=generation.get()
-                    engine.invoke(action,body,{!destroyed&&foreground&&generation.get()==page}){result->
+                    engine.invoke(action,body,{!destroyed&&foreground&&generation.get()==page},event={event->
+                        activity.runOnUiThread{
+                            if(!destroyed&&foreground&&generation.get()==page&&AiOrigin.local(view.url)){
+                                try{reply.postMessage(AiData.json("id" to id,"event" to event).toString())}catch(_:Exception){}
+                            }
+                        }
+                    }){result->
                         activity.runOnUiThread{
                             if(!destroyed&&foreground&&generation.get()==page&&AiOrigin.local(view.url)){
                                 try{reply.postMessage(AiData.json("id" to id,"reply" to result.toString()).toString())}catch(_:Exception){}

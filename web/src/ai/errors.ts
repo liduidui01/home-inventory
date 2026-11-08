@@ -1,7 +1,8 @@
-export type AiErrorCode='unavailable'|'unsupported'|'invalid_configuration'|'invalid_native_response'|'invalid_response'|'cancelled'|'unauthorized'|'rate_limited'|'model_not_found'|'network_error'|'storage_error'|'request_failed'|'busy'
+export type AiErrorCode='unavailable'|'unsupported'|'stream_unsupported'|'invalid_configuration'|'invalid_native_response'|'invalid_response'|'cancelled'|'unauthorized'|'rate_limited'|'model_not_found'|'network_error'|'storage_error'|'request_failed'|'busy'
 const messages:Record<AiErrorCode,string>={
  unavailable:'此设备的内置 AI 连接暂不可用，物品管理和文件导入可继续使用。',
  unsupported:'当前 AI 组件不支持这项操作。',
+ stream_unsupported:'此服务未提供可用的流式回复。可在连接设置中开启简化兼容模式，再手动重试。',
  invalid_configuration:'请检查 AI 连接配置。',
  invalid_native_response:'本机 AI 组件返回的格式不正确，请重新打开应用后重试。',
  invalid_response:'AI 返回的内容不完整或格式不正确，请重试；尚未登记物品。',

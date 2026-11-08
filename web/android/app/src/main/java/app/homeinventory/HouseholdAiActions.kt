@@ -96,9 +96,10 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         result.put("hash",hash(obj("generation" to generation,"mode" to mode,"document" to document,"records" to result.getJSONObject("records"))))
         return result.put("generation",generation).put("mode",mode)
     }
-    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration())}
+    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration(),"intent_version" to 2,"supported_operations" to JSONArray(listOf("ask","query","add_items","setup_draft","update_items","archive_items")))}
     fun resetGeneration(){transaction{lock();store.putLocal("ai:generation",HouseholdStore.randomId());store.exec("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')")}}
     fun preview(body:JSONObject):JSONObject {
+        if(body.has("version"))return HouseholdAiMutations(store).preview(body)
         val (mode,document)=input(body,false)
         return transaction{lock();member();previewFor(expected(body.value("generation")),mode,document)}
     }
@@ -112,6 +113,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         return result
     }
     fun commit(body:JSONObject):JSONObject {
+        if(body.has("version"))return HouseholdAiMutations(store).commit(body)
         val (mode,document)=input(body,true);val id=validateId(body.value("request_id"))
         val requestHash=hash(obj("mode" to mode,"document" to document))
         return transaction{
@@ -122,6 +124,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
                 if(old.getString("request_hash")!=requestHash)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已用于其他内容，请重新登记")
                 return@transaction renderReceipt(old.getJSONObject("receipt"))
             }
+            if(HouseholdAiMutations(store).cancelled(id)!=null)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已用于已取消的物品操作")
             val preview=previewFor(generation,mode,document);val previewHash=body.value("preview_hash")
             require(previewHash is String&&Regex("^[a-f0-9]{64}$").matches(previewHash)){"请先核对 AI 预览再登记"}
             if(preview.getString("hash")!=previewHash)throw AiActionException("AI_PREVIEW_CHANGED","AI 预览已变化，请重新核对")
@@ -142,7 +145,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
             // so a fresh batch cannot falsely appear modified before undo.
             store.putLocal("ai:undo",HouseholdImport.aiCanonical(obj("request_id" to id,"generation" to generation,"items" to items,"metadata" to metadata,"item_history" to rows("item_history","item_id",itemIds))))
             store.putLocal("ai:latest",id)
-            renderReceipt(result)
+            renderReceipt(result).also{store.markAiBusinessChanged()}
         }
     }
     private fun undoConflict(point:JSONObject):String? {
@@ -166,7 +169,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         }
         return null
     }
-    private fun renderReceipt(source:JSONObject):JSONObject {
+    internal fun renderReceipt(source:JSONObject):JSONObject {
         val result=JSONObject(HouseholdImport.aiCanonical(source));val id=result.getString("request_id")
         var reason:String?=null;var canUndo=false
         if(result.getString("status")=="undone")reason="本批已经撤销"
@@ -174,7 +177,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         else{
             val point=store.local("ai:undo")?.let{JSONObject(it)}
             if(point==null||point.optString("request_id")!=id||point.optString("generation")!=result.getString("generation"))reason="本批撤销点已失效"
-            else{reason=undoConflict(point);canUndo=reason==null}
+            else{reason=if(point.optInt("version",1)==2)HouseholdAiMutations(store).undoConflict(point)else undoConflict(point);canUndo=reason==null}
         }
         return result.put("can_undo",canUndo).put("undo_reason",reason?:JSONObject.NULL)
     }
@@ -182,7 +185,11 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         val checkedId=validateId(id)
         return transaction{
             lock();member();val current=if(generation==null)currentGeneration()else expected(generation)
-            val stored=stored(checkedId)?:throw AiActionException("AI_ACTION_NOT_FOUND","没有找到此 AI 登记回执",404)
+            val stored=stored(checkedId)?:run{
+                val cancelled=HouseholdAiMutations(store).cancelled(checkedId)
+                if(cancelled?.optString("generation")==current)throw AiActionException("AI_REQUEST_CANCELLED","此操作请求已被放弃，迟到的提交不会再执行")
+                throw AiActionException("AI_ACTION_NOT_FOUND","没有找到此 AI 登记回执",404)
+            }
             if(stored.getJSONObject("receipt").getString("generation")!=current)throw AiActionException("AI_STALE_GENERATION","此回执属于替换前的家庭数据")
             renderReceipt(stored.getJSONObject("receipt"))
         }
@@ -198,13 +205,14 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
             if(store.local("ai:latest")!=checkedId)throw AiActionException("AI_NOT_LATEST","只能撤销最近一批 AI 登记")
             val point=store.local("ai:undo")?.let{JSONObject(it)}
             if(point==null||point.optString("request_id")!=checkedId||point.optString("generation")!=generation)throw AiActionException("AI_UNDO_CONFLICT","本批撤销点已失效")
+            if(point.optInt("version",1)==2)return@transaction HouseholdAiMutations(store).undo(stored,point)
             undoConflict(point)?.let{throw AiActionException("AI_UNDO_CONFLICT",it)}
             receipt.getJSONArray("item_ids").values().forEach{store.exec("DELETE FROM items WHERE id=?",it)}
             receipt.getJSONArray("metadata_ids").values().forEach{store.exec("DELETE FROM metadata WHERE id=?",it)}
             receipt.put("status","undone").put("undone_at",timestamp())
             store.putLocal("ai:receipt:$checkedId",HouseholdImport.aiCanonical(stored))
             store.exec("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')")
-            renderReceipt(receipt)
+            renderReceipt(receipt).also{store.markAiBusinessChanged()}
         }
     }
 }

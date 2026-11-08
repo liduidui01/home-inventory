@@ -17,13 +17,15 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.7.0'
+VERSION = '1.8.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
 RUNTIME_FILES = (
     'php.exe', 'php8.dll', 'libsqlite3.dll',
     'ext/php_pdo_sqlite.dll', 'ext/php_zip.dll',
+    'ext/php_intl.dll', 'ext/php_mbstring.dll',
+    'icudt77.dll', 'icuin77.dll', 'icuio77.dll', 'icuuc77.dll',
     'license.txt', 'readme-redist-bins.txt',
 )
 VC_FILES = ('vcruntime140.dll', 'vcruntime140_1.dll')
@@ -170,7 +172,7 @@ def main():
         extract_selected(options.php_zip, RUNTIME_FILES, runtime)
         extract_selected(options.vc_zip, VC_FILES, runtime)
         extract_selected(options.vc_zip, DESKTOP_VC_FILES, stage)
-        for executable in ('php.exe', 'php8.dll', 'libsqlite3.dll'):
+        for executable in (name for name in RUNTIME_FILES if name.endswith(('.exe','.dll'))):
             check_x64(runtime / executable)
         shutil.copyfile(ROOT/'desktop/windows/php.ini', runtime/'php.ini')
 

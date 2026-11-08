@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run AI framework tests only on an owned, disposable project AVD.
+"""Run Android framework/WebView tests only on an owned, disposable project AVD.
 
 The internal fixture omits scanner native libraries for the software emulator;
 it is not a release APK and does not add another supported product architecture.
@@ -16,9 +16,12 @@ ROOT=Path(__file__).resolve().parents[1]
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--api',type=int,choices=[26,36],default=26)
-    parser.add_argument('--stage',type=int,choices=[4,6],default=4)
+    parser.add_argument('--stage',type=int,choices=[4,6,7,9],default=4)
     args=parser.parse_args();env=runtime.environment();tools=runtime.setup.TOOLS
-    work=ROOT/f'.release/v170-stage{args.stage}-instrument-fixture';work.mkdir(exist_ok=True)
+    version='v180' if args.stage>=7 else 'v170'
+    work=ROOT/f'.release/{version}-stage{args.stage}-instrument-fixture';work.mkdir(exist_ok=True)
+    for variable in ('HOUSEHOLD_KEYSTORE_FILE','HOUSEHOLD_KEYSTORE_PASSWORD','HOUSEHOLD_KEY_ALIAS'):
+        env.pop(variable,None)
     key=work/'synthetic-debug.p12'
     if not key.exists():
         subprocess.run([str(tools/'jdk/bin/keytool'),'-genkeypair','-noprompt','-alias','synthetic-only','-keystore',str(key),'-storetype','PKCS12','-storepass','synthetic-only','-keypass','synthetic-only','-keyalg','RSA','-keysize','2048','-validity','2','-dname','CN=Household disposable AI test'],env=env,check=True)
@@ -52,12 +55,12 @@ def main():
         command('uninstall','app.homeinventory',check=False)
         command('install','--no-streaming',str(app),timeout=600)
         command('install','--no-streaming',str(test),timeout=600)
-        test_class='HouseholdAiActionsInstrumentedTest' if args.stage==6 else 'HouseholdAiInstrumentedTest'
-        result=command('shell','am','instrument','-w','-r','-e','class','app.homeinventory.'+test_class,'app.homeinventory.test/androidx.test.runner.AndroidJUnitRunner',timeout=600)
+        test_class={4:'HouseholdAiInstrumentedTest',6:'HouseholdAiActionsInstrumentedTest',7:'HouseholdAiMutationsInstrumentedTest',9:'HouseholdMobileInstrumentedTest'}[args.stage]
+        result=command('shell','am','instrument','-w','-r','-e','class','app.homeinventory.'+test_class,'-e','household_owned_avd','stage'+str(args.stage),'app.homeinventory.test/androidx.test.runner.AndroidJUnitRunner',timeout=600)
         (work/f'result-api{args.api}.txt').write_text(result.stdout+'\n'+result.stderr)
         print(result.stdout,flush=True)
         if 'FAILURES!!!' in result.stdout or 'INSTRUMENTATION_FAILED' in result.stdout or 'OK (' not in result.stdout:
-            raise RuntimeError('AI framework tests failed; see '+str(work))
+            raise RuntimeError('Android framework tests failed; see '+str(work))
     finally:
         command('emu','kill',timeout=20,check=False)
 

@@ -194,7 +194,55 @@ class HouseholdAiHttpTest {
         external.dispatcher.executorService.shutdown();external.connectionPool.evictAll()
     }
 
-    private class TlsServer(val count:Int=1,val reply:(SSLSocket,List<String>)->Unit):AutoCloseable {
+    @Test fun reviewedOpenAiModelsApplyOnlyTheSavedReasoningAndKeepTheCallerBody(){
+        val models=listOf("gpt-6-luna","gpt-6-sol","gpt-6.1-terra","gpt-6.1-sol","gpt-6-astra","gpt-5.5")
+        for(model in models)for(protocol in listOf("responses","chat_completions")){
+            val efforts=if(model=="gpt-5.5")listOf("low","medium","high","xhigh")else listOf("low","medium","high","xhigh","max")
+            for(effort in efforts){
+                val endpoint=endpoint(protocol,selectedModel=model).copy(provider="openai",reasoning=obj("mode" to "effort","effort" to effort))
+                val input=request(endpoint);val before=input.toString()
+                http{sent->val body=parseRequest(sent);assertEquals(effort,if(protocol=="responses")body.getJSONObject("reasoning").getString("effort")else body.getString("reasoning_effort"));response(sent)}.use{it.generate(endpoint,"reasoning_request",input,AiCancellation())}
+                assertEquals(before,input.toString())
+            }
+            if(model !in listOf("gpt-6.1-sol","gpt-6-astra")){
+                val endpoint=endpoint(protocol,selectedModel=model).copy(provider="openai",reasoning=obj("mode" to "off"))
+                http{sent->val body=parseRequest(sent);assertEquals("none",if(protocol=="responses")body.getJSONObject("reasoning").getString("effort")else body.getString("reasoning_effort"));response(sent)}.use{it.generate(endpoint,"off_request",request(endpoint),AiCancellation())}
+            }
+        }
+    }
+    @Test fun qwenAndDeepseekUseTheirOwnFieldsRatherThanOpenAiDefaults(){
+        for(model in listOf("qwen-flash","qwen3.8-flash"))for(mode in listOf("default","off","on")){
+            val endpoint=endpoint("chat_completions",selectedModel=model).copy(provider="qwen",reasoning=obj("mode" to mode))
+            val input=request(endpoint);val before=input.toString()
+            http{sent->
+                val body=parseRequest(sent);assertEquals(mode!="default",body.has("enable_thinking"));if(mode!="default")assertEquals(mode=="on",body.getBoolean("enable_thinking"))
+                assertFalse(body.has("reasoning_effort"));assertEquals(!AiReasoning.promptJsonOnly(endpoint),body.has("response_format"));response(sent)
+            }.use{it.generate(endpoint,"qwen_request",input,AiCancellation())}
+            assertEquals(before,input.toString())
+        }
+        for(model in listOf("deepseek-flash","deepseek-v4-pro"))for(mode in listOf("default","off","on","low","high","max")){
+            val effort=mode in listOf("low","high","max")
+            val endpoint=endpoint("chat_completions",selectedModel=model).copy(provider="deepseek",reasoning=if(effort)obj("mode" to "effort","effort" to mode)else obj("mode" to mode))
+            http{sent->val body=parseRequest(sent);assertEquals(mode!="default",body.has("thinking"));if(mode!="default")assertEquals(if(mode=="off")"disabled" else "enabled",body.getJSONObject("thinking").getString("type"));assertEquals(effort,body.has("reasoning_effort"));if(effort)assertEquals(mode,body.getString("reasoning_effort"));assertFalse(body.has("enable_thinking"));response(sent)}.use{it.generate(endpoint,"deepseek_request",request(endpoint),AiCancellation())}
+        }
+    }
+    @Test fun unknownModelsAndCustomGatewaysCannotGuessReasoningCapabilities(){
+        val unknown=endpoint().copy(reasoning=obj("mode" to "off"))
+        val known=endpoint(selectedModel="gpt-6-luna").copy(capabilityProvider="openai",reasoning=obj("mode" to "off"))
+        http{sent->assertEquals("none",parseRequest(sent).getJSONObject("reasoning").getString("effort"));response(sent)}.use{it.generate(known,"custom_request",request(known),AiCancellation())}
+        val invalid=listOf(unknown,known.copy(model="gpt-6-luna-new"),known.copy(capabilityProvider=null),known.copy(provider="qwen"),known.copy(model="gpt-6-astra"),known.copy(model="gpt-5.5",reasoning=obj("mode" to "effort","effort" to "max")))
+        for(endpoint in invalid)http{error("unsupported capabilities must not send")}.use{fault("invalid_configuration"){it.generate(endpoint,"bad_request",request(endpoint),AiCancellation())}}
+    }
+    @Test fun callerCannotOverrideSavedReasoningOrInjectProviderFields(){
+        val endpoint=endpoint(selectedModel="gpt-6-luna").copy(provider="openai",reasoning=obj("mode" to "off"))
+        for((field,value) in listOf("reasoning" to obj("effort" to "high"),"reasoning" to obj("effort" to "none","summary" to "auto"),"thinking" to obj("type" to "disabled"),"enable_thinking" to false,"reasoning_effort" to "none")){
+            val input=request(endpoint);input.getJSONObject("body").put(field,value)
+            http{error("mismatched reasoning must not send")}.use{fault("invalid_configuration"){it.generate(endpoint,"bad_request",input,AiCancellation())}}
+        }
+        val input=request(endpoint);input.getJSONObject("body").put("reasoning",obj("effort" to "none"))
+        http{sent->assertEquals("none",parseRequest(sent).getJSONObject("reasoning").getString("effort"));response(sent)}.use{it.generate(endpoint,"matching_request",input,AiCancellation())}
+    }
+    internal class TlsServer(val count:Int=1,val reply:(SSLSocket,List<String>)->Unit):AutoCloseable {
         val key=KeyStore.getInstance("PKCS12").apply{File(System.getProperty("household.test.tls")?:error("Missing synthetic TLS fixture")).inputStream().use{load(it,"synthetic-only".toCharArray())}}
         private val managers=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply{init(key,"synthetic-only".toCharArray())}
         private val context=SSLContext.getInstance("TLS").apply{init(managers.keyManagers,null,null)}

@@ -74,7 +74,7 @@ class HouseholdAiInstrumentedTest {
             assertNull("AndroidKeyStore key bytes must not be exportable",actualKey.encoded)
             val reopened=AiStore(directory,AiKeystoreCipher(alias))
             assertEquals(SECRET,reopened.resolve("synthetic").key)
-            assertEquals(document.toString(),reopened.loadHistory().toString())
+            assertEquals(JSONObject(document.toString()).put("version",2).toString(),reopened.loadHistory().toString())
             assertEquals(0,reopened.clearHistory().getJSONArray("conversations").length())
             assertFalse(File(directory,"history.bin").exists())
             assertEquals(SECRET,reopened.resolve("synthetic").key)
@@ -145,7 +145,7 @@ class HouseholdAiInstrumentedTest {
                     try{
                         val incoming=JSONObject(message.data?:"");val label=incoming.getString("who")
                         if(label=="ack"){
-                            assertTrue(isMainFrame);assertEquals(9,incoming.getInt("actions"));mainReply.countDown()
+                            assertTrue(isMainFrame);assertEquals(10,incoming.getInt("actions"));mainReply.countDown()
                         }else{
                             val accepted=AiOrigin.allowed(origin.toString(),isMainFrame,view.url)
                             observations.add(Observation(label,origin.toString(),isMainFrame,accepted));arrived.countDown()

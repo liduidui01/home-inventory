@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
+import { isAndroid } from '../platform'
 const props = defineProps<{title:string;busy?:boolean}>()
 const emit = defineEmits<{close:[]}>()
 const dialog = ref<HTMLDialogElement>()
@@ -15,7 +16,8 @@ function backdropClick(event:MouseEvent) {
 onMounted(() => {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   dialog.value?.showModal()
-  dialog.value?.querySelector<HTMLElement>('input:not([type=checkbox]):not(:disabled),select:not(:disabled),textarea:not(:disabled)')?.focus()
+  // Opening a phone sheet should not immediately summon the soft keyboard.
+  if(!isAndroid)dialog.value?.querySelector<HTMLElement>('input:not([type=checkbox]):not(:disabled),select:not(:disabled),textarea:not(:disabled)')?.focus()
 })
 onBeforeUnmount(() => {
   dialog.value?.close()

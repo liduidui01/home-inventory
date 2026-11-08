@@ -50,7 +50,7 @@ if(str_starts_with($path,"/app/")){
  $types=["js"=>"text/javascript","css"=>"text/css","svg"=>"image/svg+xml","json"=>"application/json","html"=>"text/html","zip"=>"application/zip","png"=>"image/png"];
  header("Content-Type:".($types[pathinfo($asset,PATHINFO_EXTENSION)]??"application/octet-stream"));readfile($asset);return;
 }
-if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/ai","/ai/setup"],true)||str_starts_with($path,"/join/")){header("Content-Type:text/html;charset=utf-8");readfile($testBuild."/index.html");return;}
+if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/assistant","/ai","/ai/setup"],true)||str_starts_with($path,"/join/")){header("Content-Type:text/html;charset=utf-8");readfile($testBuild."/index.html");return;}
 '''.replace('__BUILD__',json.dumps(str(frontend)))
             wrapper.write_text('<?php\n$path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);if(!str_starts_with($path,"/api/")&&!str_starts_with($path,"/join/")){session_save_path(getenv("HOME_INVENTORY_DATA"));session_name("HOUSEHOLDSID");session_start();if(!isset($_SESSION["principal_id"]))$_SESSION=["owner"=>true,"owner_issuer"=>hash("sha256",getenv("HOME_INVENTORY_OWNER_TOKEN")),"principal_id"=>1,"member_id"=>1];session_write_close();}'+frontend_router+'return require '+json.dumps(str(router))+';')
             router=wrapper

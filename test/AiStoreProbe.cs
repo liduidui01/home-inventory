@@ -197,8 +197,68 @@ internal static class AiStoreProbe
         Check(Equal(configBeforeClear, File.ReadAllBytes(config)) && Equal(keyBeforeClear, File.ReadAllBytes(keyPath)), "clearing history preserves config and key bytes");
         Check(File.ReadAllText(household, SyncJson.Utf8) == "synthetic-household-sentinel" && File.ReadAllText(recovery, SyncJson.Utf8) == "synthetic-sync-recovery-sentinel", "all AI operations preserve neighboring household and sync recovery files");
         Check(Directory.GetFiles(ai, "*.new-*").Length == 0, "transactions leave no atomic-write temporary files");
+        VersionTwo(tempDataRoot);
         Console.WriteLine("PASS AiStoreProbe " + count + " checks");
         return count;
+    }
+
+    private static void VersionTwo(string root)
+    {
+        string data = Path.Combine(root, "ai-v180-" + Guid.NewGuid().ToString("N"));
+        string config = Path.Combine(data, "ai", "ai-config.json"); var store = new AiStore(data);
+        store.SaveConfig(Config(Profile("replace", FirstKey)));
+        string reference = Reference(config), keyPath = KeyPath(Path.Combine(data, "ai"), reference);
+        byte[] keyBytes = File.ReadAllBytes(keyPath);
+        var legacy = SyncJson.Decode(File.ReadAllText(config, SyncJson.Utf8)); legacy["version"] = 1;
+        var legacyProfile = AiData.Object(AiData.Array(legacy["profiles"])[0]);
+        foreach (string key in new string[] { "reasoning", "capability_provider", "model_catalog", "models_fetched_at" }) legacyProfile.Remove(key);
+        File.WriteAllText(config, SyncJson.Encode(legacy), SyncJson.Utf8); byte[] oldBytes = File.ReadAllBytes(config);
+        var migrated = AiData.Object(store.ReadConfig()); var profile = ProfileResult(migrated);
+        Check((int)migrated["version"] == 2 && (string)AiData.Object(profile["reasoning"])["mode"] == "default" &&
+            AiData.Array(profile["model_catalog"]).Length == 0 && Equal(oldBytes, File.ReadAllBytes(config)), "v1 read migrates in memory without touching model, key or original config");
+        profile.Remove("has_key"); profile["key_action"] = "keep"; profile["capability_provider"] = "openai"; profile["reasoning"] = SyncJson.Map("mode", "off");
+        var write = SyncJson.Map("version", 2, "active_profile_id", "main", "profiles", new object[] { profile }); store.SaveConfig(write);
+        Check(store.Resolve("main").Key == FirstKey && Equal(keyBytes, File.ReadAllBytes(keyPath)) && Reference(config) == reference,
+            "v2 save reuses original DPAPI blob and selected model");
+        store.SaveConfig(Config(Profile("keep", null)));
+        profile = ProfileResult(store.ReadConfig());
+        Check((string)AiData.Object(profile["reasoning"])["mode"] == "off" && (string)profile["capability_provider"] == "openai",
+            "legacy v1 writer preserves matching v2 reasoning and compatibility template");
+        var endpoint = store.Resolve("main");
+        var models = SyncJson.Map("data", new object[] { SyncJson.Map("id", "one", "name", "合成模型"), SyncJson.Map("id", "two"), SyncJson.Map("id", "one") });
+        store.CacheModels(endpoint, models); profile = ProfileResult(store.ReadConfig());
+        Check(AiData.Array(profile["model_catalog"]).Length == 2 && profile["models_fetched_at"] is string && store.Resolve("main").Model == "gpt-5.5" && Reference(config) == reference,
+            "model discovery persists deduplicated catalog and timestamp without replacing model or key");
+        store.SaveConfig(Config(Profile("keep", null)));
+        Check(AiData.Array(ProfileResult(store.ReadConfig())["model_catalog"]).Length == 2, "legacy save preserves the model catalog");
+        byte[] before = File.ReadAllBytes(config);
+        Fault("invalid_response", delegate { store.CacheModels(store.Resolve("main"), SyncJson.Map("data", new object[] { SyncJson.Map("id", " invalid") })); }, "malformed discovery cannot overwrite cached models");
+        Check(Equal(before, File.ReadAllBytes(config)), "invalid model response leaves old config bytes intact");
+        endpoint = store.Resolve("main");
+        using (var locked = new FileStream(config, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Fault("storage_error", delegate { store.CacheModels(endpoint, models); }, "failed catalog write reports storage error");
+        Check(Equal(before, File.ReadAllBytes(config)) && Equal(keyBytes, File.ReadAllBytes(keyPath)), "failed catalog write preserves config and DPAPI bytes");
+        var renamed = Profile("keep", null); renamed["name"] = "Renamed synthetic connection"; store.SaveConfig(Config(renamed));
+        Fault("cancelled", delegate { store.CacheModels(endpoint, models); }, "stale model discovery cannot write after the profile changed");
+        var changed = Profile("keep", null); changed["model"] = "unknown-model"; store.SaveConfig(Config(changed));
+        Check((string)AiData.Object(ProfileResult(store.ReadConfig())["reasoning"])["mode"] == "default", "legacy model change resets unsupported reasoning");
+        var invalid = ProfileResult(store.ReadConfig()); invalid.Remove("has_key"); invalid["key_action"] = "keep";
+        invalid["reasoning"] = SyncJson.Map("mode", "effort", "effort", "high");
+        Fault("invalid_configuration", delegate { store.SaveConfig(SyncJson.Map("version", 2, "active_profile_id", "main", "profiles", new object[] { invalid })); }, "unknown exact model cannot opt into guessed reasoning");
+        invalid["reasoning"] = SyncJson.Map("mode", "default"); invalid["models_fetched_at"] = "2026-02-30T00:00:00Z";
+        Fault("invalid_configuration", delegate { store.SaveConfig(SyncJson.Map("version", 2, "active_profile_id", "main", "profiles", new object[] { invalid })); }, "invalid catalog timestamp is rejected");
+        foreach (string stamp in new string[] { "2026-11-06T12:13:14Z", "2026-11-06T12:13:14.000Z" }) {
+            invalid["models_fetched_at"] = stamp;
+            store.SaveConfig(SyncJson.Map("version", 2, "active_profile_id", "main", "profiles", new object[] { invalid }));
+            Check((string)ProfileResult(store.ReadConfig())["models_fetched_at"] == "2026-11-06T12:13:14.000Z", "valid seconds and milliseconds timestamps use the same canonical UTC output");
+        }
+        foreach (string stamp in new string[] { "2026-11-06T12:13:14", "2026-11-06T12:13:14+08:00", "2026-11-06T12:13:14.1Z" }) {
+            invalid["models_fetched_at"] = stamp;
+            Fault("invalid_configuration", delegate { store.SaveConfig(SyncJson.Map("version", 2, "active_profile_id", "main", "profiles", new object[] { invalid })); }, "noncanonical timestamp zones and precision cannot change the config");
+        }
+        var newAddress = Profile("clear", null); newAddress["base_url"] = "https://second.invalid/api";
+        store.SaveConfig(Config(newAddress)); profile = ProfileResult(store.ReadConfig());
+        Check(AiData.Array(profile["model_catalog"]).Length == 0 && profile["models_fetched_at"] == null && !(bool)profile["has_key"], "service address change clears old model catalog and key explicitly");
     }
 
     private static Dictionary<string, object> Profile(string action, string key)

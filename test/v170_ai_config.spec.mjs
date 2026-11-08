@@ -30,7 +30,7 @@ export default async function check(ai,mode){
  let support=await ai.getAiSupport();assert.ok(support.available);assert.equal(support.platform,mode);count++
  await ai.aiCommand('models.list',{profile_id:'synthetic'});assert.equal(globalThis.__aiCalls.at(-1).body.profile_id,'synthetic');count++
  globalThis.__aiHandler=async()=>({ok:true,data:{version:2,actions:['config.get','config.save']}})
- assert.equal((await ai.getAiSupport()).available,false);count++
+ assert.equal((await ai.getAiSupport()).available,true);count++
  globalThis.__aiHandler=async()=>({ok:true,data:{version:1,actions:['config.get']}})
  assert.equal((await ai.getAiSupport()).available,false);count++
  globalThis.__aiHandler=async()=>({ok:false,error:{code:'unauthorized',message:'synthetic-only-key'}})

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Net.Http;
@@ -45,14 +46,30 @@ namespace HomeInventory.Desktop
         }
 
         internal async Task<object> Generate(AiEndpoint endpoint, string requestId,
-            Dictionary<string, object> request, CancellationToken token)
+            Dictionary<string, object> request, CancellationToken token, string purpose = "intent", Action<string> onText = null)
         {
+            if (purpose != "intent" && purpose != "answer") throw new AiFault("invalid_configuration");
             string prefix = ValidateEndpoint(endpoint, true);
             if (AiData.Id(requestId) != requestId) throw new AiFault("invalid_configuration");
             string path = endpoint.Protocol == "responses" ? "/responses" : "/chat/completions";
-            byte[] body = GenerationBody(endpoint, request, path);
-            object response = await Send(endpoint, prefix + path, body, generationTimeout, false, token).ConfigureAwait(false);
-            return SyncJson.Map("request_id", requestId, "response", response);
+            byte[] body = GenerationBody(endpoint, request, path, purpose);
+            bool streaming = (bool)AiData.Object(AiData.Get(request, "body"))["stream"];
+            var timing = new AiTiming(body.Length);
+            Action<string> delta = delegate(string text) {
+                if (text.Length == 0) return; timing.Text();
+                if (onText != null) try { onText(text); } catch (AiFault) { throw; } catch { }
+            };
+            try {
+                object response = await Send(endpoint, prefix + path, body, generationTimeout, false, token, timing,
+                    streaming, endpoint.Protocol, delta).ConfigureAwait(false);
+                var result = SyncJson.Map("request_id", requestId, "response", response);
+                if (purpose == "answer") {
+                    string text = AnswerText(endpoint.Protocol, AiData.Object(response, "invalid_response"));
+                    if (!streaming) delta(text);
+                    result["response"] = AnswerResponse(endpoint.Protocol, text); result["text"] = text;
+                }
+                result["timing"] = timing.Finish(); return result;
+            } catch (AiFault fault) { fault.Timing = timing.Finish(); throw; }
         }
 
         private static string ValidateEndpoint(AiEndpoint endpoint, bool requireModel)
@@ -65,24 +82,25 @@ namespace HomeInventory.Desktop
             return AiData.BaseUrl(endpoint.BaseUrl);
         }
 
-        private static byte[] GenerationBody(AiEndpoint endpoint, Dictionary<string, object> request, string path)
+        private static byte[] GenerationBody(AiEndpoint endpoint, Dictionary<string, object> request, string path, string purpose)
         {
             try
             {
                 if (request == null) throw new AiFault("invalid_configuration");
                 AiData.Keys(request, "path", "body");
                 if (!String.Equals(AiData.Get(request, "path"), path)) throw new AiFault("invalid_configuration");
-                var body = AiData.Object(AiData.Get(request, "body"));
+                var body = AiData.Object(AiData.Clone(AiData.Get(request, "body")));
                 if (!String.Equals(AiData.Get(body, "model"), endpoint.Model) ||
-                    !(AiData.Get(body, "stream") is bool) || (bool)body["stream"])
+                    !(AiData.Get(body, "stream") is bool) || (purpose == "intent" && (bool)body["stream"]) ||
+                    (endpoint.CompatibilityMode && (bool)body["stream"]))
                     throw new AiFault("invalid_configuration");
                 if (endpoint.Protocol == "responses")
                 {
-                    AiData.Keys(body, "model", "instructions", "input", "store", "stream", "text");
+                    AiData.Keys(body, "model", "instructions", "input", "store", "stream", "text", "reasoning", "reasoning_effort", "enable_thinking", "thinking");
                     if (!(AiData.Get(body, "store") is bool) || (bool)body["store"] ||
                         !(AiData.Get(body, "instructions") is string)) throw new AiFault("invalid_configuration");
                     Conversation(AiData.Get(body, "input"), false);
-                    if (endpoint.CompatibilityMode)
+                    if (purpose == "answer" || endpoint.CompatibilityMode)
                     {
                         if (body.ContainsKey("text")) throw new AiFault("invalid_configuration");
                     }
@@ -95,14 +113,18 @@ namespace HomeInventory.Desktop
                 }
                 else
                 {
-                    AiData.Keys(body, "model", "messages", "stream", "response_format");
+                    AiData.Keys(body, "model", "messages", "stream", "response_format", "reasoning", "reasoning_effort", "enable_thinking", "thinking");
                     Conversation(AiData.Get(body, "messages"), true);
-                    if (endpoint.CompatibilityMode)
+                    if (purpose == "answer" || endpoint.CompatibilityMode)
                     {
                         if (body.ContainsKey("response_format")) throw new AiFault("invalid_configuration");
                     }
+                    else if (AiModels.QwenThinking(endpoint)) {
+                        if (body.ContainsKey("response_format")) { JsonFormat(body["response_format"]); body.Remove("response_format"); }
+                    }
                     else JsonFormat(AiData.Get(body, "response_format"));
                 }
+                AiModels.Apply(endpoint, body);
                 byte[] bytes = SyncJson.Utf8.GetBytes(SyncJson.Encode(body));
                 if (bytes.Length > AiData.Limit) throw new AiFault("invalid_configuration");
                 return bytes;
@@ -134,7 +156,7 @@ namespace HomeInventory.Desktop
         }
 
         private async Task<object> Send(AiEndpoint endpoint, string url, byte[] body, TimeSpan timeout,
-            bool models, CancellationToken caller)
+            bool models, CancellationToken caller, AiTiming timing = null, bool streaming = false, string protocol = null, Action<string> onText = null)
         {
             try
             {
@@ -146,9 +168,10 @@ namespace HomeInventory.Desktop
                     token.ThrowIfCancellationRequested();
                     // A new message owns its own credential; no shared/default headers or cookie state.
                     request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Key);
-                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+                    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(streaming ? "text/event-stream" : "application/json"));
                     if (body != null)
                     {
+                        if (timing != null) timing.Headers();
                         request.Content = new ByteArrayContent(body);
                         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
                         request.Content.Headers.ContentType.CharSet = "utf-8";
@@ -164,10 +187,14 @@ namespace HomeInventory.Desktop
                         if (status < 200 || status >= 300) throw new AiFault("request_failed");
                         if (response.Content == null || response.Content.Headers.ContentLength > AiData.Limit)
                             throw new AiFault("invalid_response");
+                        if (streaming && (response.Content.Headers.ContentType == null ||
+                            !String.Equals(response.Content.Headers.ContentType.MediaType, "text/event-stream", StringComparison.OrdinalIgnoreCase)))
+                            throw new AiFault("stream_unsupported");
                         using (var stream = await Cancellable(response.Content.ReadAsStreamAsync(), token,
                             delegate(Stream abandoned) { abandoned.Dispose(); }).ConfigureAwait(false))
-                        using (var output = new MemoryStream())
                         {
+                            if (streaming) return await ReadEvents(stream, protocol, token, timing, onText).ConfigureAwait(false);
+                            using (var output = new MemoryStream()) {
                             byte[] buffer = new byte[16384];
                             for (;;)
                             {
@@ -175,6 +202,7 @@ namespace HomeInventory.Desktop
                                 int read = await Cancellable(stream.ReadAsync(buffer, 0, available, token), token, null).ConfigureAwait(false);
                                 token.ThrowIfCancellationRequested();
                                 if (read == 0) break;
+                                if (timing != null) timing.Body(read);
                                 output.Write(buffer, 0, read);
                                 if (output.Length > AiData.Limit) throw new AiFault("invalid_response");
                             }
@@ -187,6 +215,7 @@ namespace HomeInventory.Desktop
                             }
                             catch (OperationCanceledException) { throw; }
                             catch { throw new AiFault("invalid_response"); }
+                            }
                         }
                     }
                 }
@@ -194,6 +223,167 @@ namespace HomeInventory.Desktop
             catch (OperationCanceledException) { throw new AiFault(caller.IsCancellationRequested ? "cancelled" : "network_error"); }
             catch (AiFault) { throw; }
             catch { throw new AiFault(caller.IsCancellationRequested ? "cancelled" : "network_error"); }
+        }
+
+        private static string AnswerText(string protocol, Dictionary<string, object> raw)
+        {
+            try {
+                if (AiData.Get(raw, "error") != null) throw new AiFault("invalid_response");
+                var text = new StringBuilder();
+                if (protocol == "responses") {
+                    if (!Object.Equals(AiData.Get(raw, "status"), "completed") || AiData.Get(raw, "incomplete_details") != null) throw new AiFault("invalid_response");
+                    foreach (object output in AiData.Array(AiData.Get(raw, "output"), "invalid_response")) {
+                        var item = AiData.Object(output, "invalid_response");
+                        if (Object.Equals(AiData.Get(item, "type"), "reasoning")) continue;
+                        if (!Object.Equals(AiData.Get(item, "type"), "message") || !Object.Equals(AiData.Get(item, "role"), "assistant") || Refused(AiData.Get(item, "refusal")) ||
+                            (item.ContainsKey("status") && !Object.Equals(item["status"], "completed"))) throw new AiFault("invalid_response");
+                        foreach (object content in AiData.Array(AiData.Get(item, "content"), "invalid_response")) {
+                            var part = AiData.Object(content, "invalid_response");
+                            if (!Object.Equals(AiData.Get(part, "type"), "output_text") || Refused(AiData.Get(part, "refusal")) || !(AiData.Get(part, "text") is string)) throw new AiFault("invalid_response");
+                            text.Append((string)part["text"]);
+                        }
+                    }
+                } else {
+                    object[] choices = AiData.Array(AiData.Get(raw, "choices"), "invalid_response");
+                    if (choices.Length != 1) throw new AiFault("invalid_response");
+                    var choice = AiData.Object(choices[0], "invalid_response"); var message = AiData.Object(AiData.Get(choice, "message"), "invalid_response");
+                    if ((choice.ContainsKey("index") && !Object.Equals(choice["index"], 0)) || !Object.Equals(AiData.Get(choice, "finish_reason"), "stop") || !Object.Equals(AiData.Get(message, "role"), "assistant") ||
+                        !(AiData.Get(message, "content") is string) || Refused(AiData.Get(message, "refusal")) || AiData.Get(message, "function_call") != null ||
+                        NonemptyTools(AiData.Get(message, "tool_calls"))) throw new AiFault("invalid_response");
+                    text.Append((string)message["content"]);
+                }
+                string result = text.ToString(); ValidateText(result);
+                if (result.Trim().Length == 0) throw new AiFault("invalid_response"); return result;
+            } catch (AiFault) { throw; } catch { throw new AiFault("invalid_response"); }
+        }
+        private static bool Refused(object value) { return value != null && (!(value is string) || ((string)value).Length != 0); }
+        private static bool NonemptyTools(object value) { return value != null && (!(value is object[]) || ((object[])value).Length != 0); }
+        private static void ValidateText(string text)
+        { try { if (new UTF8Encoding(false, true).GetByteCount(text) > AiData.Limit) throw new AiFault("invalid_response"); } catch { throw new AiFault("invalid_response"); } }
+        private static Dictionary<string, object> AnswerResponse(string protocol, string text)
+        {
+            return protocol == "responses"
+                ? SyncJson.Map("status", "completed", "output", new object[] { SyncJson.Map("type", "message", "role", "assistant", "status", "completed", "content", new object[] { SyncJson.Map("type", "output_text", "text", text) }) })
+                : SyncJson.Map("choices", new object[] { SyncJson.Map("index", 0, "finish_reason", "stop", "message", SyncJson.Map("role", "assistant", "content", text)) });
+        }
+        private static async Task<object> ReadEvents(Stream stream, string protocol, CancellationToken token, AiTiming timing, Action<string> onText)
+        {
+            var parser = new AiEvents(protocol, onText); var encoding = new UTF8Encoding(false, true); var decoder = encoding.GetDecoder();
+            byte[] bytes = new byte[16384]; char[] chars = new char[encoding.GetMaxCharCount(bytes.Length)];
+            try {
+                while (!parser.Completed) {
+                    int available = (int)Math.Min(bytes.Length, (long)AiData.Limit + 1 - timing.ResponseBytes);
+                    int read = await Cancellable(stream.ReadAsync(bytes, 0, available, token), token, null).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    if (read == 0) {
+                        int final = decoder.GetChars(bytes, 0, 0, chars, 0, true); parser.Feed(chars, final);
+                        throw new AiFault("invalid_response");
+                    }
+                    timing.Body(read); if (timing.ResponseBytes > AiData.Limit) throw new AiFault("invalid_response");
+                    int count = decoder.GetChars(bytes, 0, read, chars, 0, false); parser.Feed(chars, count);
+                }
+                token.ThrowIfCancellationRequested();
+                return AnswerResponse(protocol, parser.Text);
+            } catch (DecoderFallbackException) { throw new AiFault("invalid_response"); }
+        }
+        private sealed class AiTiming
+        {
+            private readonly Stopwatch clock = Stopwatch.StartNew();
+            private readonly long requestBytes; private long? headers, firstBody, firstText;
+            internal long ResponseBytes;
+            internal AiTiming(long bytes) { requestBytes = bytes; }
+            internal void Headers() { headers = clock.ElapsedMilliseconds; }
+            internal void Body(int bytes) { if (!firstBody.HasValue) firstBody = clock.ElapsedMilliseconds; ResponseBytes += bytes; }
+            internal void Text() { if (!firstText.HasValue) firstText = clock.ElapsedMilliseconds; }
+            internal object Finish()
+            { clock.Stop(); return SyncJson.Map("total_ms", clock.ElapsedMilliseconds, "headers_ms", headers, "first_body_ms", firstBody, "first_text_ms", firstText, "request_bytes", requestBytes, "response_bytes", ResponseBytes); }
+        }
+        private sealed class AiEvents
+        {
+            private readonly string protocol; private readonly Action<string> delta;
+            private readonly StringBuilder line = new StringBuilder(), data = new StringBuilder(), text = new StringBuilder();
+            private bool carriageReturn, initial = true, stopped, hasData; private string eventName;
+            internal bool Completed; internal string Text { get { return text.ToString(); } }
+            internal AiEvents(string protocol, Action<string> delta) { this.protocol = protocol; this.delta = delta; }
+            internal void Feed(char[] chars, int count)
+            {
+                for (int i = 0; i < count && !Completed; i++) {
+                    char c = chars[i]; if (initial) { initial = false; if (c == '\ufeff') continue; }
+                    if (c == '\r') { Line(); carriageReturn = true; }
+                    else if (c == '\n') { if (!carriageReturn) Line(); carriageReturn = false; }
+                    else { carriageReturn = false; line.Append(c); }
+                }
+            }
+            private void Line()
+            {
+                string value = line.ToString(); line.Clear();
+                if (value.Length == 0) {
+                    if (hasData) Dispatch(data.ToString(), eventName);
+                    data.Clear(); hasData = false; eventName = null; return;
+                }
+                if (value[0] == ':') return;
+                int split = value.IndexOf(':'); string field = split < 0 ? value : value.Substring(0, split);
+                string content = split < 0 ? "" : value.Substring(split + 1); if (content.StartsWith(" ", StringComparison.Ordinal)) content = content.Substring(1);
+                if (field == "event") eventName = content;
+                else if (field == "data") { if (hasData) data.Append('\n'); data.Append(content); hasData = true; }
+            }
+            private void Append(string value)
+            { ValidateText(value); text.Append(value); if (value.Length > 0 && delta != null) delta(value); }
+            private void Dispatch(string value, string name)
+            {
+                if (protocol == "chat_completions" && value.Trim() == "[DONE]") {
+                    if (!stopped || text.ToString().Trim().Length == 0) throw new AiFault("invalid_response"); Completed = true; return;
+                }
+                var raw = JsonSyntax.Decode(value);
+                if (AiData.Get(raw, "error") != null) throw new AiFault("invalid_response");
+                if (protocol == "chat_completions") { Chat(raw); return; }
+                string type = AiData.Get(raw, "type") as string;
+                if (type == null || (!String.IsNullOrEmpty(name) && name != "message" && name != type)) throw new AiFault("invalid_response");
+                if (type == "response.output_text.delta") {
+                    if (!(AiData.Get(raw, "delta") is string)) throw new AiFault("invalid_response"); Append((string)raw["delta"]); return;
+                }
+                if (type == "response.completed") {
+                    string final = AnswerText(protocol, AiData.Object(AiData.Get(raw, "response"), "invalid_response"));
+                    if (text.Length == 0) Append(final); else if (text.ToString() != final) throw new AiFault("invalid_response");
+                    Completed = true; return;
+                }
+                if (type == "response.output_item.added" || type == "response.output_item.done") {
+                    var item = AiData.Object(AiData.Get(raw, "item"), "invalid_response");
+                    if (Object.Equals(AiData.Get(item, "type"), "reasoning")) return;
+                    if (!Object.Equals(AiData.Get(item, "type"), "message") || !Object.Equals(AiData.Get(item, "role"), "assistant") || Refused(AiData.Get(item, "refusal"))) throw new AiFault("invalid_response");
+                    if (item.ContainsKey("content")) foreach (object content in AiData.Array(item["content"], "invalid_response")) {
+                        var part = AiData.Object(content, "invalid_response");
+                        if (!Object.Equals(AiData.Get(part, "type"), "output_text") || Refused(AiData.Get(part, "refusal"))) throw new AiFault("invalid_response");
+                    }
+                    return;
+                }
+                if (type == "response.content_part.added" || type == "response.content_part.done") {
+                    var part = AiData.Object(AiData.Get(raw, "part"), "invalid_response");
+                    if (!Object.Equals(AiData.Get(part, "type"), "output_text") || Refused(AiData.Get(part, "refusal"))) throw new AiFault("invalid_response"); return;
+                }
+                switch (type) {
+                    case "response.created": case "response.in_progress": case "response.queued":
+                    case "response.output_text.done": case "response.output_text.annotation.added":
+                    case "response.reasoning_summary_part.added": case "response.reasoning_summary_part.done":
+                    case "response.reasoning_summary_text.delta": case "response.reasoning_summary_text.done":
+                    case "response.reasoning_text.delta": case "response.reasoning_text.done": return;
+                    default: throw new AiFault("invalid_response");
+                }
+            }
+            private void Chat(Dictionary<string, object> raw)
+            {
+                object[] choices = AiData.Array(AiData.Get(raw, "choices"), "invalid_response"); if (choices.Length == 0) return;
+                if (choices.Length != 1) throw new AiFault("invalid_response"); var choice = AiData.Object(choices[0], "invalid_response");
+                if (!Object.Equals(AiData.Get(choice, "index"), 0)) throw new AiFault("invalid_response");
+                var part = AiData.Object(AiData.Get(choice, "delta"), "invalid_response");
+                if ((AiData.Get(part, "role") != null && !Object.Equals(part["role"], "assistant")) || Refused(AiData.Get(part, "refusal")) ||
+                    AiData.Get(part, "function_call") != null || NonemptyTools(AiData.Get(part, "tool_calls"))) throw new AiFault("invalid_response");
+                object content = AiData.Get(part, "content"); if (content != null && !(content is string)) throw new AiFault("invalid_response");
+                if (stopped && content is string && ((string)content).Length > 0) throw new AiFault("invalid_response");
+                if (content is string) Append((string)content);
+                object reason = AiData.Get(choice, "finish_reason");
+                if (reason != null) { if (!Object.Equals(reason, "stop") || stopped) throw new AiFault("invalid_response"); stopped = true; }
+            }
         }
 
         // Some streams do not honor ReadAsync's token. Still bound the complete response by the deadline.
@@ -256,7 +446,7 @@ namespace HomeInventory.Desktop
                     offset++; White(); if (Take('}')) return result;
                     for (;;)
                     {
-                        string key = String(); White(); Need(':'); White(); result[key] = Value(depth + 1);
+                        string key = String(); if (result.ContainsKey(key)) throw new AiFault("invalid_response"); White(); Need(':'); White(); result[key] = Value(depth + 1);
                         White(); if (Take('}')) return result; Need(','); White();
                     }
                 }

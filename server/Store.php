@@ -8,10 +8,12 @@ require_once __DIR__.'/SyncStore.php';
 require_once __DIR__.'/V150Store.php';
 require_once __DIR__.'/V160Lists.php';
 require_once __DIR__.'/AiActions.php';
+require_once __DIR__.'/AiQuery.php';
+require_once __DIR__.'/AiMutations.php';
 
 class Store
 {
-    use SyncStore, V150Store, V160Lists, AiActions;
+    use SyncStore, V150Store, V160Lists, AiActions, AiQuery, AiMutations;
     public PDO $db;
     public int $memberId;
     private array $statements = [];

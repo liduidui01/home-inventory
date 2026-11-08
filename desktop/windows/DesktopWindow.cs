@@ -293,16 +293,23 @@ namespace HomeInventory.Desktop
                 string id = AiData.Id(AiData.Get(message, "id"));
                 string request = AiData.Get(message, "request") as string;
                 if (String.IsNullOrEmpty(request) || request.Length > AiData.Limit) return;
-                string reply = await aiBridge.Invoke(request, delegate { return IsAiFrameAllowed(identifier, generation); });
-                if (!IsAiFrameAllowed(identifier, generation)) return;
-                string detail = SyncJson.Encode(SyncJson.Map("id", id, "reply", reply)).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
-                using (IFrame current = Browser.GetBrowser().GetFrameByIdentifier(identifier))
-                {
+                string reply = await aiBridge.Invoke(request, delegate { return IsAiFrameAllowed(identifier, generation); },
+                    delegate(object value) { PublishAi(identifier, generation, SyncJson.Map("id", id, "event", value)); });
+                PublishAi(identifier, generation, SyncJson.Map("id", id, "reply", reply));
+            }
+            catch { /* Invalid/unrelated renderer messages never reach local AI storage. */ }
+        }
+
+        private void PublishAi(string identifier, long generation, object value)
+        {
+            if (!IsAiFrameAllowed(identifier, generation)) return;
+            try {
+                string detail = SyncJson.Encode(value).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
+                using (IFrame current = Browser.GetBrowser().GetFrameByIdentifier(identifier)) {
                     if (!IsAiFrameAllowed(current) || System.Threading.Interlocked.Read(ref aiNavigationGeneration) != generation) return;
                     current.ExecuteJavaScriptAsync("window.dispatchEvent(new CustomEvent('household-ai-response',{detail:" + detail + "}));");
                 }
-            }
-            catch { /* Invalid/unrelated renderer messages never reach local AI storage. */ }
+            } catch { /* Navigation or renderer disposal drops old callbacks. */ }
         }
 
         private bool IsApplicationUrl(string address)

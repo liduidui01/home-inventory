@@ -22,6 +22,8 @@ import java.util.UUID
 /** Native schema-4 household store. Every public operation is serialized, never a network wait. */
 class HouseholdStore(private val context: Context, name: String = "household.db") : Closeable {
     private val db: SQLiteDatabase
+    private var aiBusinessMutationSerial=0L
+    internal fun markAiBusinessChanged(){aiBusinessMutationSerial++}
     private val zone = ZoneId.of("Asia/Shanghai")
     private val tables = listOf("settings", "members", "metadata", "items", "item_history", "reminders", "reminder_logs", "lists", "list_entries", "import_sources", "item_photos", "import_batches")
     private val fieldNames = setOf("expiry", "purchase", "shelf_life", "price", "season", "daily_cost", "brand", "tags", "state", "note")
@@ -73,9 +75,11 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
 
     internal fun <T> transaction(block: () -> T): T {
         if (db.inTransaction()) return block()
+        val beforeEffects=aiBusinessMutationSerial
+        var successful=false
         db.beginTransaction()
-        try { val result = block(); db.setTransactionSuccessful(); return result }
-        finally { db.endTransaction() }
+        try { val result = block(); db.setTransactionSuccessful();successful=true; return result }
+        finally { try{db.endTransaction()}catch(error:Exception){successful=false;throw error}finally{if(!successful)aiBusinessMutationSerial=beforeEffects} }
     }
     internal fun exec(sql: String, vararg args: Any?) { db.execSQL(sql, args.map { if (it === JSONObject.NULL) null else it }.toTypedArray()) }
     internal fun insert(sql: String, vararg args: Any?): Long = db.compileStatement(sql).use { statement ->
@@ -108,6 +112,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     internal fun setting(key:String):String?=one("SELECT value FROM settings WHERE key=?",key)?.getString("value")
     internal fun local(key:String):String?=one("SELECT value FROM local_state WHERE key=?",key)?.getString("value")
     internal fun putLocal(key:String,value:String) { exec("INSERT OR REPLACE INTO local_state(key,value) VALUES(?,?)",key,value) }
+    internal fun aiQueryRules():JSONObject=context.assets.open("ai-query-rules.json").bufferedReader(Charsets.UTF_8).use{JSONObject(it.readText())}
     internal fun aiMemberId():Long {
         val selected=local("member").let{if(it==null)1L else it.toLongOrNull()}
         if(selected==null||selected<1||one("SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL",selected)==null)
@@ -177,13 +182,16 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     private fun stamp():String=LocalDateTime.now(zone).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"))
 
     @Synchronized fun request(path:String,method:String,body:JSONObject):JSONObject {
+        val beforeEffects=aiBusinessMutationSerial
         return try {
             val result=if(method=="GET") dispatch(path,method,body) else transaction { dispatch(path,method,body) }
             val content=result.toString()
             json("status" to if(method=="POST"&&(path in setOf("/items","/metadata","/reminders","/lists")||Regex("^/lists/[1-9][0-9]*/entries$").matches(path)))201 else 200,"content" to content).also {
+                if(path.startsWith("/ai/"))it.put("business_changed",aiBusinessMutationSerial!=beforeEffects)
                 if(path=="/state")it.put("etag","\""+sha(content)+"\"")
             }
         }catch(e:AiActionException){json("status" to e.status,"content" to json("error" to e.message,"code" to e.codeName).toString())}
+        catch(e:AiQueryInputException){json("status" to 400,"content" to json("error" to e.message).toString())}
         catch(e:Forbidden){json("status" to 403,"content" to json("error" to e.message).toString())}
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
@@ -191,14 +199,16 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         if(path.startsWith("/ai/")){
             val uri=android.net.Uri.parse(path);val route=path.substringBefore('?')
             if(route=="/ai/context"&&method=="GET")return HouseholdAiActions(this).context()
+            if(route=="/ai/query"&&method=="POST")return HouseholdAiQuery(this).query(d)
             if(route=="/ai/actions/preview"&&method=="POST")return HouseholdAiActions(this).preview(d)
             if(route=="/ai/actions/commit"&&method=="POST")return HouseholdAiActions(this).commit(d)
-            Regex("^/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo)?$").matchEntire(route)?.let{match->
+            Regex("^/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$").matchEntire(route)?.let{match->
                 if(method=="GET"&&match.groupValues[2].isEmpty()){
                     require(uri.queryParameterNames.all{it=="generation"}&&uri.getQueryParameters("generation").size<=1){"AI 数据代次不正确"}
                     return HouseholdAiActions(this).action(match.groupValues[1],uri.getQueryParameter("generation"))
                 }
-                if(method=="POST"&&match.groupValues[2].isNotEmpty())return HouseholdAiActions(this).undo(match.groupValues[1],d)
+                if(method=="POST"&&match.groupValues[2]=="/undo")return HouseholdAiActions(this).undo(match.groupValues[1],d)
+                if(method=="POST"&&match.groupValues[2]=="/cancel")return HouseholdAiMutations(this).cancel(match.groupValues[1],d)
             }
             throw NoRoute("接口不存在")
         }
@@ -529,6 +539,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     @Synchronized override fun close(){db.close()}
     companion object {
+        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/household-import/preview"))
         fun json(vararg pairs:Pair<String,Any?>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second?:JSONObject.NULL)}}
         fun sha(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
         fun randomId():String=UUID.randomUUID().toString().replace("-","")

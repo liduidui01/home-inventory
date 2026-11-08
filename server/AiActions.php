@@ -22,7 +22,7 @@ trait AiActions
         if(!$this->memberActive($this->memberId))throw new AiActionException('AI_ACCESS_DENIED','成员已被移除，不能继续登记或撤销',403);
     }
     public function aiContext():array{
-        return $this->transaction(function(){$this->aiLock();$this->aiMember();return ['generation'=>$this->aiGeneration()];});
+        return $this->transaction(function(){$this->aiLock();$this->aiMember();return ['generation'=>$this->aiGeneration(),'intent_version'=>2,'supported_operations'=>['ask','query','add_items','setup_draft','update_items','archive_items']];});
     }
     public function resetAiGeneration():void{
         $this->transaction(function(){
@@ -92,6 +92,7 @@ trait AiActions
         return [...$preview,'generation'=>$generation,'mode'=>$mode];
     }
     public function previewAiAction(array $d):array{
+        if(($d['version']??null)===2)return $this->previewAiMutation($d);
         [$mode,$document]=$this->aiInput($d,false);
         return $this->transaction(function()use($d,$mode,$document){
             $this->aiLock();$this->aiMember();$generation=$this->aiExpected($d['generation']??null);
@@ -108,6 +109,7 @@ trait AiActions
         return $rows;
     }
     public function commitAiAction(array $d):array{
+        if(($d['version']??null)===2)return $this->commitAiMutation($d);
         [$mode,$document]=$this->aiInput($d,true);$id=$this->aiId($d['request_id']??null);
         $requestHash=hash('sha256',HouseholdImport::canonical(['mode'=>$mode,'document'=>$document]));
         return $this->transaction(function()use($d,$mode,$document,$id,$requestHash){
@@ -117,6 +119,7 @@ trait AiActions
                 if(!hash_equals($old['request_hash'],$requestHash))throw new AiActionException('AI_REQUEST_CONFLICT','此请求编号已用于其他内容，请重新登记');
                 return $this->aiReceipt($old['receipt']);
             }
+            if($this->aiCancelled($id))throw new AiActionException('AI_REQUEST_CONFLICT','此请求编号已被其他操作使用，请使用新编号');
             $preview=$this->aiPreview($generation,$mode,$document);
             if(!is_string($d['preview_hash']??null)||!preg_match('/^[a-f0-9]{64}$/D',$d['preview_hash']))throw new InvalidArgumentException('请先核对 AI 预览再登记');
             if(!hash_equals($preview['hash'],$d['preview_hash']))throw new AiActionException('AI_PREVIEW_CHANGED','AI 预览已变化，请重新核对');
@@ -163,7 +166,7 @@ trait AiActions
         else{
             $raw=$this->localValue('ai:undo');$point=$raw===null?null:json_decode($raw,true,512,JSON_THROW_ON_ERROR);
             if(!$point||$point['request_id']!==$receipt['request_id']||$point['generation']!==$receipt['generation'])$reason='本批撤销点已失效';
-            else{$reason=$this->aiUndoConflict($point);$canUndo=$reason===null;}
+            else{$reason=($point['version']??1)===2?$this->aiMutationUndoConflict($point):$this->aiUndoConflict($point);$canUndo=$reason===null;}
         }
         return [...$receipt,'can_undo'=>$canUndo,'undo_reason'=>$reason];
     }
@@ -171,7 +174,11 @@ trait AiActions
         $id=$this->aiId($id);
         return $this->transaction(function()use($id,$generation){
             $this->aiLock();$this->aiMember();$current=$generation===null?$this->aiGeneration():$this->aiExpected($generation);
-            $stored=$this->aiStored($id);if(!$stored)throw new AiActionException('AI_ACTION_NOT_FOUND','没有找到此 AI 登记回执',404);
+            $stored=$this->aiStored($id);if(!$stored){
+                $cancelled=$this->aiCancelled($id);
+                if($cancelled&&($cancelled['generation']??null)===$current)throw new AiActionException('AI_REQUEST_CANCELLED','此操作请求已被放弃，迟到的提交不会再执行');
+                throw new AiActionException('AI_ACTION_NOT_FOUND','没有找到此 AI 登记回执',404);
+            }
             if($stored['receipt']['generation']!==$current)throw new AiActionException('AI_STALE_GENERATION','此回执属于替换前的家庭数据');
             return $this->aiReceipt($stored['receipt']);
         });
@@ -186,6 +193,7 @@ trait AiActions
             if($this->localValue('ai:latest')!==$id)throw new AiActionException('AI_NOT_LATEST','只能撤销最近一批 AI 登记');
             $point=json_decode($this->localValue('ai:undo')??'null',true,512,JSON_THROW_ON_ERROR);
             if(!$point||$point['request_id']!==$id||$point['generation']!==$generation)throw new AiActionException('AI_UNDO_CONFLICT','本批撤销点已失效');
+            if(($point['version']??1)===2)return $this->undoAiMutation($stored,$point);
             if($reason=$this->aiUndoConflict($point))throw new AiActionException('AI_UNDO_CONFLICT',$reason);
             foreach($receipt['item_ids'] as $item)$this->run('DELETE FROM items WHERE id=?',[$item]);
             foreach($receipt['metadata_ids'] as $metadata)$this->run('DELETE FROM metadata WHERE id=?',[$metadata]);

@@ -73,6 +73,18 @@ try {
  handler=async()=>json(snapshot(4),'"four"');await store.load()
  check(store.state.value.items[0].quantity===4&&!store.refreshing.value,'post-save refresh applies the final quantity')
 
+ // Read-only POST tools may overlap a real state read without marking it stale.
+ for(const [index,path] of ['/ai/query','/ai/actions/preview'].entries()){
+  let finishTool,finishRead,readCount=0
+  handler=(_url,options)=>options.method==='POST'?new Promise(resolve=>{finishTool=resolve}):new Promise(resolve=>{readCount++;finishRead=resolve})
+  const tool=store.api(path,'POST',{}),duringTool=store.refreshState()
+  await tick()
+  check(store.pendingWrites.value===0&&readCount===1,'read-only '+path+' allows background state reads')
+  finishTool(json({ok:true}));await tool
+  finishRead(json(snapshot(5+index),'"readonly-'+index+'"'));await duringTool
+  check(store.state.value.items[0].quantity===5+index&&readCount===1,'read-only '+path+' completion preserves the in-flight state response')
+ }
+
  // Native snapshot replacement is not an api() mutation.
  reads=[]
  handler=()=>new Promise(resolve=>reads.push(resolve))

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -9,14 +10,21 @@ namespace HomeInventory.Desktop
     internal sealed class AiFault : Exception
     {
         internal readonly string Code;
+        internal object Timing;
         internal AiFault(string code) : base(code) { Code = code; }
     }
     internal sealed class AiEndpoint
     {
         internal readonly string Id, BaseUrl, Model, Protocol, Key;
         internal readonly bool CompatibilityMode;
+        internal readonly string Provider, CapabilityProvider, Snapshot;
+        internal readonly Dictionary<string, object> Reasoning;
         internal AiEndpoint(string id, string baseUrl, string model, string protocol, string key, bool compatibilityMode)
-        { Id = id; BaseUrl = baseUrl; Model = model; Protocol = protocol; Key = key; CompatibilityMode = compatibilityMode; }
+            : this(id, baseUrl, model, protocol, key, compatibilityMode, "custom", null, null, null) { }
+        internal AiEndpoint(string id, string baseUrl, string model, string protocol, string key, bool compatibilityMode,
+            string provider, string capabilityProvider, Dictionary<string, object> reasoning, string snapshot)
+        { Id = id; BaseUrl = baseUrl; Model = model; Protocol = protocol; Key = key; CompatibilityMode = compatibilityMode;
+          Provider = provider; CapabilityProvider = capabilityProvider; Reasoning = reasoning ?? SyncJson.Map("mode", "default"); Snapshot = snapshot; }
     }
     internal static class AiData
     {
@@ -59,6 +67,8 @@ namespace HomeInventory.Desktop
         { if (!(value is bool)) throw new AiFault("invalid_configuration"); return (bool)value; }
         internal static void Version(Dictionary<string, object> value)
         { if (!(Get(value, "version") is int) || (int)value["version"] != 1) throw new AiFault("invalid_configuration"); }
+        internal static int ConfigVersion(Dictionary<string, object> value)
+        { object version = Get(value, "version"); if (!(version is int) || ((int)version != 1 && (int)version != 2)) throw new AiFault("invalid_configuration"); return (int)version; }
         internal static string BaseUrl(object value)
         {
             string text = Text(value, 2048);
@@ -72,13 +82,28 @@ namespace HomeInventory.Desktop
         internal static Dictionary<string, object> Profile(Dictionary<string, object> value)
         {
             string provider = Text(Get(value, "provider"), 30), protocol = Text(Get(value, "protocol"), 30);
-            if (provider != "openai" && provider != "deepseek" && provider != "custom") throw new AiFault("invalid_configuration");
+            if (provider != "openai" && provider != "deepseek" && provider != "custom" && provider != "qwen") throw new AiFault("invalid_configuration");
             if (protocol != "responses" && protocol != "chat_completions") throw new AiFault("invalid_configuration");
+            if (provider == "qwen" && protocol != "chat_completions") throw new AiFault("invalid_configuration");
             string model = Text(Get(value, "model"), 200, true, false);
             if (model != model.Trim()) throw new AiFault("invalid_configuration");
+            object capability = Get(value, "capability_provider");
+            if (capability != null && (provider != "custom" || !(capability is string) ||
+                ((string)capability != "openai" && (string)capability != "qwen" && (string)capability != "deepseek"))) throw new AiFault("invalid_configuration");
+            var reasoning = value.ContainsKey("reasoning") ? AiModels.Reasoning(Get(value, "reasoning")) : SyncJson.Map("mode", "default");
+            AiModels.Parameters(provider, capability as string, model, protocol, reasoning);
+            object[] catalog = value.ContainsKey("model_catalog") ? AiModels.Catalog(Get(value, "model_catalog"), false) : new object[0];
+            object fetched = Get(value, "models_fetched_at");
+            if (fetched != null) {
+                DateTime timestamp; string date = Text(fetched, 30, false, false);
+                if (!DateTime.TryParseExact(date, new string[] { "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.fff'Z'" }, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out timestamp)) throw new AiFault("invalid_configuration");
+                fetched = timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+            }
             return SyncJson.Map("id", Id(Get(value, "id")), "name", Text(Get(value, "name"), 80), "provider", provider,
                 "protocol", protocol, "base_url", BaseUrl(Get(value, "base_url")), "model", model,
-                "compatibility_mode", Bool(Get(value, "compatibility_mode")));
+                "compatibility_mode", Bool(Get(value, "compatibility_mode")), "reasoning", reasoning,
+                "capability_provider", capability, "model_catalog", catalog, "models_fetched_at", fetched);
         }
         internal static string Secret(object value)
         {
@@ -110,6 +135,80 @@ namespace HomeInventory.Desktop
                 if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
+    }
+    // This exact-ID matrix is mirrored by the shared web and Android adapters.
+    // No wildcard recognition: an unknown vendor/model must keep service defaults.
+    internal static class AiModels
+    {
+        internal static Dictionary<string, object> Reasoning(object value)
+        {
+            var raw = AiData.Object(value); AiData.Keys(raw, "mode", "effort");
+            string mode = AiData.Text(AiData.Get(raw, "mode"), 10, false, false);
+            if (mode != "default" && mode != "off" && mode != "on" && mode != "effort") throw new AiFault("invalid_configuration");
+            if (mode == "effort") return SyncJson.Map("mode", mode, "effort", AiData.Text(AiData.Get(raw, "effort"), 20, false, false));
+            if (raw.ContainsKey("effort")) throw new AiFault("invalid_configuration");
+            return SyncJson.Map("mode", mode);
+        }
+        internal static Dictionary<string, object> Parameters(string provider, string capability, string model, string protocol, Dictionary<string, object> raw)
+        {
+            var selection = Reasoning(raw); string mode = (string)selection["mode"], vendor = provider == "custom" ? capability : provider;
+            var result = SyncJson.Map(); if (mode == "default") return result;
+            if (vendor == "openai") {
+                bool six = model == "gpt-6-luna" || model == "gpt-6-sol" || model == "gpt-6.1-terra" || model == "gpt-6.1-sol" || model == "gpt-6-astra";
+                bool five = model == "gpt-5.5";
+                if ((!six && !five) || mode == "on" || (mode == "off" && (model == "gpt-6.1-sol" || model == "gpt-6-astra"))) throw new AiFault("invalid_configuration");
+                string effort = mode == "off" ? "none" : (string)selection["effort"];
+                if (effort != "none" && effort != "low" && effort != "medium" && effort != "high" && effort != "xhigh" && !(six && effort == "max")) throw new AiFault("invalid_configuration");
+                if (mode == "effort" && effort == "none") throw new AiFault("invalid_configuration");
+                result[protocol == "responses" ? "reasoning" : "reasoning_effort"] = protocol == "responses" ? (object)SyncJson.Map("effort", effort) : effort;
+                return result;
+            }
+            if (vendor == "qwen" && protocol == "chat_completions" && (model == "qwen-flash" || model == "qwen3.8-flash") && (mode == "off" || mode == "on")) {
+                result["enable_thinking"] = mode == "on"; return result;
+            }
+            if (vendor == "deepseek" && protocol == "chat_completions" && (model == "deepseek-flash" || model == "deepseek-v4-pro")) {
+                result["thinking"] = SyncJson.Map("type", mode == "off" ? "disabled" : "enabled");
+                if (mode == "effort") {
+                    string effort = (string)selection["effort"];
+                    if (effort != "low" && effort != "high" && effort != "max") throw new AiFault("invalid_configuration");
+                    result["reasoning_effort"] = effort;
+                }
+                return result;
+            }
+            throw new AiFault("invalid_configuration");
+        }
+        internal static bool QwenThinking(AiEndpoint endpoint)
+        {
+            string vendor = endpoint.Provider == "custom" ? endpoint.CapabilityProvider : endpoint.Provider;
+            if (vendor != "qwen" || endpoint.Protocol != "chat_completions") return false;
+            string mode = (string)endpoint.Reasoning["mode"];
+            return (endpoint.Model == "qwen-flash" && mode == "on") || (endpoint.Model == "qwen3.8-flash" && (mode == "default" || mode == "on"));
+        }
+        internal static object[] Catalog(object value, bool response)
+        {
+            object[] input = AiData.Array(value); if (input.Length > 10000) throw new AiFault("invalid_configuration");
+            var seen = new HashSet<string>(StringComparer.Ordinal); var result = new List<object>();
+            foreach (object entry in input) {
+                var raw = AiData.Object(entry);
+                if (!response) AiData.Keys(raw, "id", "name");
+                string id = AiData.Text(AiData.Get(raw, "id"), 200, false, false);
+                if (id != id.Trim()) throw new AiFault("invalid_configuration");
+                string name = id;
+                if (response) { try { name = AiData.Text(AiData.Get(raw, "name"), 200, false, false).Trim(); if (name.Length == 0) name = id; } catch (AiFault) { name = id; } }
+                else name = AiData.Text(AiData.Get(raw, "name"), 200);
+                if (seen.Add(id)) result.Add(SyncJson.Map("id", id, "name", name));
+            }
+            return result.ToArray();
+        }
+        internal static void Apply(AiEndpoint endpoint, Dictionary<string, object> body)
+        {
+            var expected = Parameters(endpoint.Provider, endpoint.CapabilityProvider, endpoint.Model, endpoint.Protocol, endpoint.Reasoning);
+            foreach (string key in new string[] { "reasoning", "reasoning_effort", "enable_thinking", "thinking" }) {
+                object actual;
+                if (body.TryGetValue(key, out actual) && (!expected.ContainsKey(key) || SyncJson.Encode(actual) != SyncJson.Encode(expected[key]))) throw new AiFault("invalid_configuration");
+            }
+            foreach (var parameter in expected) body[parameter.Key] = parameter.Value;
         }
     }
 }

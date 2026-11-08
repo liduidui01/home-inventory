@@ -55,7 +55,7 @@ JAVASCRIPT = r'''
   await measure('next_page_ms',async()=>{const before=document.querySelector('.item-card').dataset.itemId;next.click();await wait(()=>document.querySelector('.item-card')?.dataset.itemId!==before,'pagination did not change items')});
   let refreshes=[];const originalFetch=window.fetch.bind(window);
   window.fetch=async(...args)=>{const response=await originalFetch(...args);if(String(args[0]).endsWith('/api/v1/state'))refreshes.push({status:response.status,bytes:response.headers.get('Content-Length')});return response};
-  await measure('unchanged_refresh_ms',async()=>{document.querySelector('[aria-label="刷新共享数据"]').click();await wait(()=>refreshes.length>0,'refresh did not complete')});
+  await measure('unchanged_refresh_ms',async()=>{window.dispatchEvent(new Event('focus'));await wait(()=>refreshes.length>0,'refresh did not complete')});
   metrics.unchanged_refresh=refreshes[0];
   await measure('reminders_navigation_ms',async()=>{document.querySelector('.main-nav a[href="/reminders"]').click();await wait(()=>location.pathname==='/reminders'&&document.querySelector('.reminder-row'),'reminders did not render')});
   metrics.reminder_dom_rows=document.querySelectorAll('.reminder-row').length;

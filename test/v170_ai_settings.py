@@ -14,7 +14,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='household-ai-ui-') as directory:
         temp=Path(directory);mock=temp/'mock.html'
         mock.write_text((build/'index.html').read_text().replace('<head>','<head><script src="/__ai_mock_bridge.js"></script>'))
-        visual=temp/'visual.html';visual.write_text('''<!doctype html><meta charset="utf-8"><style>body{margin:0}iframe{border:0;height:1100px}</style><iframe title="合成AI配置"></iframe><script>const f=document.querySelector('iframe');f.style.width=new URL(location.href).searchParams.get('width')+'px';f.src='/__ai_mock?scenario=seeded';const t=setInterval(()=>{const p=f.contentDocument?.querySelector('.ai-connection-settings');if(p?.querySelector('[name=ai-model]')){p.scrollIntoView({block:'start'});clearInterval(t)}},50)</script>''')
+        visual=temp/'visual.html';visual.write_text('''<!doctype html><meta charset="utf-8"><style>body{margin:0}iframe{border:0;height:1100px}</style><iframe title="合成AI配置"></iframe><script>const f=document.querySelector('iframe');f.style.width=new URL(location.href).searchParams.get('width')+'px';f.src='/__ai_mock?scenario=v2';const t=setInterval(()=>{const p=f.contentDocument?.querySelector('.ai-connection-settings');if(p?.querySelector('[name=ai-model]')){p.scrollIntoView({block:'start'});clearInterval(t)}},50)</script>''')
         routes={'/__v170_ai_settings':ROOT/'test/v170_ai_settings.html','/__ai_mock':mock,'/__ai_mock_bridge.js':ROOT/'test/v170_ai_settings.mock.js','/__ai_visual':visual}
         code='<?php $path=parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH);\n'
         for path,file in routes.items():code+='if($path==='+json.dumps(path)+'){header("Content-Type:'+('text/javascript' if path.endswith('.js') else 'text/html')+';charset=utf-8");readfile('+json.dumps(str(file))+');return;}\n'
@@ -28,7 +28,7 @@ def main():
             print(unescape(report.group(1)))
             if 'data-status="passed"' not in report.group(0):raise AssertionError('AI settings check failed; /tmp/household-v170-ai-settings.html')
             assert client.call('/backup')['data']==before;print('PASS all household tables unchanged by AI configuration tests')
-            output=ROOT/'.release/v170-stage2-visual';output.mkdir(exist_ok=True)
+            output=ROOT/'.release/v180-stage2-visual';output.mkdir(exist_ok=True)
             for width in [375,1440]:
                 target=output/f'ai-settings-{width}.png';winpath=subprocess.check_output(['wslpath','-w',str(target)],text=True).strip()
                 chrome_run(['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--no-proxy-server','--log-level=3','--virtual-time-budget=12000',f'--window-size={max(width,500)},1100','--screenshot='+winpath,url+f'/__ai_visual?width={width}'],timeout=60)

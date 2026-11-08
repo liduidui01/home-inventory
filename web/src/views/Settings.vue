@@ -50,6 +50,7 @@ const rows=computed(()=>state.value.metadata.filter(m=>m.kind===kind.value))
 const metadataPage=ref(1),pageSize=40
 const metadataRows=computed(()=>rows.value.slice((metadataPage.value-1)*pageSize,metadataPage.value*pageSize))
 watch(kind,()=>{metadataPage.value=1})
+watch(()=>route.query.kind,value=>{if(typeof value==='string'&&Object.prototype.hasOwnProperty.call(metadataLabels,value))kind.value=value},{immediate:true})
 const familyName=ref(state.value.family_name),reminderDays=ref(state.value.reminder_days),inviteName=ref(''),inviteUrl=ref(''),inviteToken=ref(''),inviteQrImage=ref('')
 let savedFamilyName=state.value.family_name,savedReminderDays=state.value.reminder_days,initialMeta=''
 watch([()=>state.value.family_name,()=>state.value.reminder_days],([name,days])=>{

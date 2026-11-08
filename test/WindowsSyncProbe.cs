@@ -132,7 +132,7 @@ internal static class WindowsSyncProbe
                 Check(!(bool)Call(qr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", qr["nonce"], "name", "duplicate"))["ok"], "a used pairing QR cannot be replayed");
                 string secret = SyncJson.Text(first, "secret");
                 var capability = Result(Call(qr, "capabilities", firstId, secret, SyncJson.Map()));
-                Check(SyncJson.Number(capability, "schema") == 4 && SyncJson.Text(capability, "app_version") == "1.7.0", "authorized peers negotiate schema4 before transferring family data");
+                Check(SyncJson.Number(capability, "schema") == 4 && SyncJson.Text(capability, "app_version") == "1.8.0", "authorized peers negotiate schema4 before transferring family data");
                 Check(!(bool)Call(qr, "pull", firstId, secret, SyncJson.Map())["ok"], "old clients cannot download and silently discard reminder clocks or photographs");
                 var download = Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4)));
                 var snapshot = SyncJson.Object(download["snapshot"]);

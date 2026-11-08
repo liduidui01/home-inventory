@@ -18,7 +18,7 @@ try{
  frame.src='/items';await wait(()=>d()?.querySelectorAll('.item-card').length===2,'物品页未就绪');
  const original=w().fetch.bind(w());let releaseRefresh;
  w().fetch=(url,options)=>String(url).endsWith('/api/v1/state')?new Promise(resolve=>{releaseRefresh=()=>resolve(new (w().Response)(JSON.stringify({error:'合成断线提示'}),{status:503,headers:{'Content-Type':'application/json'}}));}):original(url,options);
- d().querySelector('[aria-label="刷新共享数据"]').click();await wait(()=>releaseRefresh,'刷新请求未开始');
+ w().dispatchEvent(new (w().Event)('focus'));await wait(()=>releaseRefresh,'刷新请求未开始');
  const opener=button('登记物品');opener.focus();opener.click();await wait(()=>d().querySelector('dialog[open]'),'登记弹窗未打开');fill('name','仍未保存的合成草稿');
  const dialog=d().querySelector('dialog'),rect=dialog.getBoundingClientRect();
  dialog.dispatchEvent(new (w().MouseEvent)('click',{bubbles:true,clientX:rect.left+5,clientY:rect.top+5}));
@@ -28,7 +28,7 @@ try{
  check(d().querySelector('dialog[open]')&&d().querySelector('[name=name]').value==='仍未保存的合成草稿','背景刷新失败不会卸载页面或丢失正在编辑的草稿');
  button('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'草稿关闭确认未出现');check(d().querySelectorAll('dialog[open]').length===2,'放弃草稿需要用户确认');button('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===1,'取消放弃未返回原草稿');button('取消').click();await wait(()=>button('放弃修改'),'再次放弃确认未出现');button('放弃修改').click();await wait(()=>!d().querySelector('dialog'),'弹窗未关闭');
  check(d().activeElement===opener,'关闭弹窗后键盘焦点回到原操作按钮');
- w().fetch=original;d().querySelector('[aria-label="刷新共享数据"]').click();await wait(()=>!d().body.innerText.includes('合成断线提示'),'重试后错误未消失');
+ w().fetch=original;w().dispatchEvent(new (w().Event)('focus'));await wait(()=>!d().body.innerText.includes('合成断线提示'),'重试后错误未消失');
  check(d().querySelectorAll('.item-card').length===2,'重试恢复可用状态且保留物品');
 
  // An old history response must never populate a different item's dialog.

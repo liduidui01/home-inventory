@@ -14,6 +14,9 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -85,7 +88,7 @@ class HouseholdAiStoreTest {
         for(invalid in listOf(
             config(profile("keep",keyOne)),config(profile("clear",keyOne)),config(profile("replace",null)),config(profile("replace","Bearer secret")),
             config(profile().put("model"," gpt-5.5 ")),config(profile().put("base_url","http://example.invalid")),config(profile().put("has_key",true)),
-            config(profile(),profile()),config(profile()).put("active_profile_id","missing"),config(profile()).put("version",2),
+            config(profile(),profile()),config(profile()).put("active_profile_id","missing"),config(profile()).put("version",3),
             config(profile("keep",null).put("base_url","https://changed.invalid/v1"))
         ))fault("invalid_configuration"){store.saveConfig(invalid)}
         assertArrayEquals(before,configFile.readBytes());assertArrayEquals(blob,keyFile().readBytes());assertEquals(keyOne,store.resolve("main").key)
@@ -199,6 +202,180 @@ class HouseholdAiStoreTest {
         assertEquals(1.25e-30,(decoded.get("tiny") as Number).toDouble(),0.0);assertEquals("/Date(0)/",decoded.getString("date"));assertTrue(decoded.isNull("nil"))
         for(text in listOf("{'a':1}","{a:1}","{\"a\":1,}","{\"a\":1,\"a\":2}","{\"a\":NaN}","[]","{}{}","{\"a\":01}","{\"a\":\"bare\nnewline\"}","{\"a\":\"bare\u0000null\"}","{\"a\":\"\\v\"}","{\"a\":${"9".repeat(400)}}","{\"a\":1e9999}"))fault("invalid_configuration"){AiData.decode(text)}
     }
+    @Test fun legacyConfigMigratesInMemoryWithoutReplacingItsModelOrKey(){
+        store.saveConfig(config(profile()));val disk=JSONObject(configFile.readText());val row=disk.getJSONArray("profiles").getJSONObject(0)
+        listOf("reasoning","capability_provider","model_catalog","models_fetched_at").forEach{row.remove(it)};disk.put("version",1);configFile.writeText(disk.toString())
+        val before=configFile.readBytes();val ref=reference();val public=store.readConfig()
+        assertEquals(2,public.getInt("version"));assertEquals("default",savedProfile().getJSONObject("reasoning").getString("mode"));assertEquals("gpt-5.5",savedProfile().getString("model"))
+        assertArrayEquals(before,configFile.readBytes());assertEquals(keyOne,store.resolve("main").key);assertEquals(ref,reference())
+    }
+    @Test fun incompleteStoredV2ConfigurationIsRefusedRatherThanReset(){
+        store.saveConfig(config(profile()));val original=configFile.readText()
+        for(field in listOf("reasoning","capability_provider","model_catalog","models_fetched_at")){
+            val disk=JSONObject(original);disk.getJSONArray("profiles").getJSONObject(0).remove(field);val broken=disk.toString();configFile.writeText(broken)
+            fault("storage_error"){store.readConfig()};fault("storage_error"){store.saveConfig(config())};assertEquals(broken,configFile.readText())
+        }
+    }
+    @Test fun legacyWritesRejectV2FieldsAndExplicitNullReasoningIsInvalid(){
+        store.saveConfig(config(profile()));val before=configFile.readBytes()
+        val fields=mapOf("reasoning" to obj("mode" to "default"),"capability_provider" to JSONObject.NULL,"model_catalog" to JSONArray(),"models_fetched_at" to JSONObject.NULL)
+        for((field,value) in fields)fault("invalid_configuration"){store.saveConfig(config(profile("keep",null).put(field,value)))}
+        fault("invalid_configuration"){store.saveConfig(config(profile("keep",null).put("reasoning",JSONObject.NULL)).put("version",2))}
+        for(row in listOf(
+            profile("keep",null).put("capability_provider","openai "),
+            profile("keep",null).put("capability_provider","openai").put("reasoning",obj("mode" to "off ")),
+            profile("keep",null).put("capability_provider","openai").put("reasoning",obj("mode" to "effort","effort" to " high "))
+        ))fault("invalid_configuration"){store.saveConfig(config(row).put("version",2))}
+        assertArrayEquals(before,configFile.readBytes())
+        val disk=JSONObject(configFile.readText());disk.getJSONArray("profiles").getJSONObject(0).put("reasoning",JSONObject.NULL);configFile.writeText(disk.toString())
+        fault("storage_error"){store.readConfig()};assertEquals(disk.toString(),configFile.readText())
+    }
+    @Test fun v2ReasoningSurvivesLegacyClientSavesAndModelChangesResetIt(){
+        val row=profile().put("capability_provider","openai").put("reasoning",obj("mode" to "off"))
+        store.saveConfig(config(row).put("version",2));val ref=reference()
+        store.saveConfig(config(profile("keep",null).put("name","旧客户端改名")))
+        assertEquals("off",savedProfile().getJSONObject("reasoning").getString("mode"));assertEquals("openai",savedProfile().getString("capability_provider"));assertEquals(ref,reference())
+        store.saveConfig(config(profile("keep",null).put("model","unknown-model")))
+        assertEquals("default",savedProfile().getJSONObject("reasoning").getString("mode"));assertTrue(savedProfile().isNull("capability_provider"));assertEquals(keyOne,store.resolve("main").key)
+    }
+    @Test fun modelCachePersistsAcrossRestartWithoutChangingCredentialsOrSelection(){
+        store.saveConfig(config(profile()));val endpoint=store.resolve("main");val ref=reference()
+        val public=store.cacheModels(endpoint,obj("data" to JSONArray().put(obj("id" to "model-a","name" to "模型A")).put(obj("id" to "model-a")).put(obj("id" to "model-b","private" to "must-not-save"))))
+        val cached=public.getJSONArray("profiles").getJSONObject(0);assertEquals(2,cached.getJSONArray("model_catalog").length());assertEquals("model-b",cached.getJSONArray("model_catalog").getJSONObject(1).getString("name"))
+        assertTrue(Regex("^\\d{4}-.*\\.\\d{3}Z$").matches(cached.getString("models_fetched_at")));assertFalse(configFile.readText().contains("must-not-save"))
+        store=AiStore(directory,cipher,files);assertEquals(2,savedProfile().getJSONArray("model_catalog").length());assertEquals("gpt-5.5",savedProfile().getString("model"));assertEquals(ref,reference());assertEquals(keyOne,store.resolve("main").key)
+        store.saveConfig(config(profile("keep",null).put("model","manual-model")));assertEquals(2,savedProfile().getJSONArray("model_catalog").length())
+    }
+    @Test fun failedMalformedOrStaleModelCacheNeverOverwritesCurrentConfiguration(){
+        store.saveConfig(config(profile()));val response=obj("data" to JSONArray().put(obj("id" to "model-a")))
+        store.cacheModels(store.resolve("main"),response);val endpoint=store.resolve("main");val before=configFile.readBytes()
+        for(bad in listOf(obj(),obj("data" to "wrong"),obj("data" to JSONArray().put(obj("id" to " bad"))),obj("data" to JSONArray().put(obj("id" to "bad\n")))))fault("invalid_response"){store.cacheModels(endpoint,bad)}
+        assertArrayEquals(before,configFile.readBytes());files.failWrite="ai-config.json";fault("storage_error"){store.cacheModels(endpoint,response)};assertArrayEquals(before,configFile.readBytes());files.failWrite=null
+        store.saveConfig(config(profile("keep",null).put("name","已更改配置")));val changed=configFile.readBytes();fault("cancelled"){store.cacheModels(endpoint,response)};assertArrayEquals(changed,configFile.readBytes())
+    }
+    @Test fun qwenReasoningAndCacheValidationUseStrictModelAndDateCapabilities(){
+        assertEquals("2026-11-06T01:02:03.000Z",AiData.timestamp("2026-11-06T01:02:03Z"))
+        val qwen=profile().put("provider","qwen").put("protocol","chat_completions").put("model","qwen-flash").put("reasoning",obj("mode" to "off"))
+        store.saveConfig(config(qwen).put("version",2));assertEquals("qwen",store.resolve("main").provider)
+        val before=configFile.readBytes()
+        for(bad in listOf(
+            qwenCopy(qwen).put("reasoning",obj("mode" to "effort","effort" to "low")),qwenCopy(qwen).put("model","qwen-flash-latest"),
+            qwenCopy(qwen).put("protocol","responses"),qwenCopy(qwen).put("capability_provider","openai"),
+            qwenCopy(qwen).put("models_fetched_at","2026-02-30T01:02:03.000Z"),qwenCopy(qwen).put("models_fetched_at","2026-11-06T01:02:03"),
+            qwenCopy(qwen).put("model_catalog",JSONArray().put(obj("id" to "a","name" to "bad\nname")))
+        ))fault("invalid_configuration"){store.saveConfig(config(bad).put("version",2))}
+        assertArrayEquals(before,configFile.readBytes());assertEquals(keyOne,store.resolve("main").key)
+        store.cacheModels(store.resolve("main"),obj("data" to JSONArray().put(obj("id" to "qwen-flash"))))
+        val change=qwenCopy(qwen).put("base_url","https://different.invalid/v1").put("key_action","clear").apply{remove("api_key")}
+        store.saveConfig(config(change).put("version",2));assertEquals(0,savedProfile().getJSONArray("model_catalog").length());assertTrue(savedProfile().isNull("models_fetched_at"))
+    }
+    @Test fun legacyHistoryLoadIsReadOnlyAndSuccessfulSaveMigratesAllPendingState(){
+        val legacy=history();val daily=legacy.getJSONArray("conversations").getJSONObject(0)
+        val setup=JSONObject(daily.toString()).put("id","setup_conversation").put("mode","setup")
+        setup.getJSONObject("draft").put("action","setup_draft");legacy.getJSONArray("conversations").put(setup)
+        directory.mkdirs();historyFile.writeBytes(cipher.protect(legacy.toString().toByteArray(),"history"));val original=historyFile.readBytes()
+        val loaded=store.loadHistory();assertEquals(2,loaded.getInt("version"));assertArrayEquals(original,historyFile.readBytes())
+        assertEquals(2,loaded.getJSONArray("conversations").length())
+        for(index in 0..1){
+            val actual=loaded.getJSONArray("conversations").getJSONObject(index);val previous=legacy.getJSONArray("conversations").getJSONObject(index)
+            assertEquals(previous.getString("mode"),actual.getString("mode"));assertEquals(previous.getString("title"),actual.getString("title"))
+            val message=actual.getJSONArray("messages").getJSONObject(0)
+            assertEquals("action-1",message.getString("action_id"));assertEquals("generation-1",message.getString("generation"));assertFalse(message.has("execution"))
+            assertEquals(previous.getJSONObject("draft").getString("action"),actual.getJSONObject("draft").getString("action"))
+        }
+        val saved=store.saveHistory(obj("document" to loaded));assertEquals(loaded.toString(),saved.toString());assertEquals(saved.toString(),AiStore(directory,cipher,files).loadHistory().toString())
+        assertEquals(2,JSONObject(cipher.unprotect(historyFile.readBytes(),"history").toString(Charsets.UTF_8)).getInt("version"))
+        assertFalse(historyFile.readBytes().contentEquals(original));assertFalse(configFile.exists())
+    }
+    @Test fun historyV2KeepsExecutionForRemovedProfilesWithoutCapabilityLookups(){
+        val document=history().put("version",2);val messages=document.getJSONArray("conversations").getJSONObject(0).getJSONArray("messages");messages.remove(0)
+        val modes=listOf("default","off","on","low","medium","high","xhigh","max")
+        for((index,mode) in modes.withIndex()){
+            val reasoning=if(mode in setOf("default","off","on"))obj("mode" to mode)else obj("mode" to "effort","effort" to mode)
+            messages.put(obj("id" to "execution_$index","role" to if(index%2==0)"user"else "assistant","content" to "合成执行记录","execution" to obj("profile_id" to "removed_profile","model" to "former-service-model","reasoning" to reasoning)))
+        }
+        val saved=store.saveHistory(obj("document" to document));assertEquals(saved.toString(),AiStore(directory,cipher,files).loadHistory().toString())
+        assertEquals(modes.size,saved.getJSONArray("conversations").getJSONObject(0).getJSONArray("messages").length());assertFalse(configFile.exists())
+        assertFalse(historyFile.readBytes().toString(Charsets.UTF_8).contains("former-service-model"));assertEquals(0,directory.listFiles()!!.count{it.name.startsWith("key-")})
+    }
+    @Test fun invalidExecutionsAndV1ExtraFieldsCannotOverwriteHistory(){
+        store.saveHistory(obj("document" to history()));val original=historyFile.readBytes()
+        val execution=obj("profile_id" to "old_profile","model" to "historical-model","reasoning" to obj("mode" to "default"))
+        val bad=listOf<Any>(JSONObject.NULL,obj(),JSONObject(execution.toString()).put("profile_id"," bad"),JSONObject(execution.toString()).put("profile_id","x".repeat(81)),
+            JSONObject(execution.toString()).put("model",""),JSONObject(execution.toString()).put("model"," bad"),JSONObject(execution.toString()).put("model","x".repeat(201)),JSONObject(execution.toString()).put("model","bad\u0085"),
+            JSONObject(execution.toString()).put("reasoning",JSONObject.NULL),JSONObject(execution.toString()).put("reasoning",obj("mode" to "off","effort" to "low")),JSONObject(execution.toString()).put("reasoning",obj("mode" to "effort")),
+            JSONObject(execution.toString()).put("reasoning",obj("mode" to "effort","effort" to "ultra")),JSONObject(execution.toString()).put("reasoning",obj("mode" to " default ")),
+            JSONObject(execution.toString()).put("api_key","must-not-save"),JSONObject(execution.toString()).put("base_url","https://example.invalid"),JSONObject(execution.toString()).put("permissions",obj("owner" to true)))
+        for(value in bad){val document=history().put("version",2);document.getJSONArray("conversations").getJSONObject(0).getJSONArray("messages").getJSONObject(0).put("execution",value);fault("invalid_configuration"){store.saveHistory(obj("document" to document))}}
+        val legacy=history();legacy.getJSONArray("conversations").getJSONObject(0).getJSONArray("messages").getJSONObject(0).put("execution",execution)
+        fault("invalid_configuration"){store.saveHistory(obj("document" to legacy))};assertArrayEquals(original,historyFile.readBytes())
+    }
+    @Test fun duplicateHistoryIdsFailAtomicallyButMessageIdsAreScopedToTheirConversation(){
+        store.saveHistory(obj("document" to history()));val original=historyFile.readBytes()
+        for(version in listOf(1,2)){
+            val duplicateConversation=history().put("version",version);val conversations=duplicateConversation.getJSONArray("conversations");conversations.put(JSONObject(conversations.getJSONObject(0).toString()))
+            fault("invalid_configuration"){store.saveHistory(obj("document" to duplicateConversation))}
+            val duplicateMessage=history().put("version",version);val messages=duplicateMessage.getJSONArray("conversations").getJSONObject(0).getJSONArray("messages");messages.put(JSONObject(messages.getJSONObject(0).toString()))
+            fault("invalid_configuration"){store.saveHistory(obj("document" to duplicateMessage))}
+        }
+        assertArrayEquals(original,historyFile.readBytes())
+        val separate=history().put("version",2);val conversations=separate.getJSONArray("conversations");conversations.put(JSONObject(conversations.getJSONObject(0).toString()).put("id","other_conversation"))
+        assertEquals(2,store.saveHistory(obj("document" to separate)).getJSONArray("conversations").length())
+    }
+    @Test fun corruptedExistingHistoryRequiresExplicitClearBeforeNewSave(){
+        directory.mkdirs();val invalidVersion=history().put("version",3)
+        for(bytes in listOf(byteArrayOf(3,4,5),cipher.protect(invalidVersion.toString().toByteArray(),"history"))){
+            historyFile.writeBytes(bytes);fault("storage_error"){store.loadHistory()};fault("storage_error"){store.saveHistory(obj("document" to history()))};assertArrayEquals(bytes,historyFile.readBytes())
+        }
+        assertEquals(2,store.clearHistory().getInt("version"));assertFalse(historyFile.exists());assertEquals(2,store.saveHistory(obj("document" to history())).getInt("version"))
+    }
+    @Test fun failedLegacyMigrationKeepsTheOriginalAuthenticatedCiphertext(){
+        directory.mkdirs();historyFile.writeBytes(cipher.protect(history().toString().toByteArray(),"history"));val original=historyFile.readBytes();val normalized=store.loadHistory()
+        files.failWrite="history.bin";fault("storage_error"){store.saveHistory(obj("document" to normalized))};assertArrayEquals(original,historyFile.readBytes())
+        files.failWrite=null;cipher.failEncrypt=true;fault("storage_error"){store.saveHistory(obj("document" to normalized))};assertArrayEquals(original,historyFile.readBytes())
+        assertEquals(2,store.loadHistory().getInt("version"))
+    }
+    @Test fun atomicSelectionDoesNotDecryptReplaceKeysOrDiscardModelCache(){
+        store.saveConfig(config(profile().put("provider","openai"),profile().put("id","other")))
+        store.cacheModels(store.resolve("main"),obj("data" to JSONArray().put(obj("id" to "gpt-6-luna","name" to "合成模型"))))
+        val before=store.readConfig();val keys=directory.listFiles()!!.filter{it.name.startsWith("key-")}.associate{it.name to it.readBytes()};val encryptions=cipher.encryptions;val decryptions=cipher.decryptions
+        cipher.failEncrypt=true;cipher.failDecrypt=true
+        val selected=store.selectConfig(obj("profile_id" to "main","model" to "gpt-6-luna","reasoning" to obj("mode" to "off")))
+        assertEquals("main",selected.getString("active_profile_id"));assertEquals("gpt-6-luna",selected.getJSONArray("profiles").getJSONObject(0).getString("model"));assertEquals("off",selected.getJSONArray("profiles").getJSONObject(0).getJSONObject("reasoning").getString("mode"))
+        assertEquals(before.getJSONArray("profiles").getJSONObject(1).toString(),selected.getJSONArray("profiles").getJSONObject(1).toString())
+        for(field in listOf("model_catalog","models_fetched_at"))assertEquals(before.getJSONArray("profiles").getJSONObject(0).get(field).toString(),selected.getJSONArray("profiles").getJSONObject(0).get(field).toString())
+        assertEquals(encryptions,cipher.encryptions);assertEquals(decryptions,cipher.decryptions)
+        for((name,bytes) in keys)assertArrayEquals(bytes,File(directory,name).readBytes())
+        assertEquals(keys.size,directory.listFiles()!!.count{it.name.startsWith("key-")})
+    }
+    @Test fun selectingAConnectionWithoutAKeySucceedsButDoesNotCreateCredentials(){
+        store.saveConfig(config(profile(),profile("clear",null).put("id","without_key")))
+        val before=directory.listFiles()!!.filter{it.name.startsWith("key-")}.map{it.name}.toSet()
+        val selected=store.selectConfig(obj("profile_id" to "without_key","model" to "manual-model","reasoning" to obj("mode" to "default")))
+        assertEquals("without_key",selected.getString("active_profile_id"));assertFalse(selected.getJSONArray("profiles").getJSONObject(1).getBoolean("has_key"));fault("unauthorized"){store.resolve("without_key")}
+        assertEquals(before,directory.listFiles()!!.filter{it.name.startsWith("key-")}.map{it.name}.toSet())
+    }
+    @Test fun invalidOrFailedSelectionPreservesTheEntireLatestConfiguration(){
+        store.saveConfig(config(profile().put("provider","openai")));val original=configFile.readBytes();val key=keyFile().readBytes()
+        val valid=obj("profile_id" to "main","model" to "gpt-6-luna","reasoning" to obj("mode" to "off"))
+        val invalid=listOf(JSONObject(valid.toString()).put("profile_id","missing"),JSONObject(valid.toString()).put("profile_id"," main"),JSONObject(valid.toString()).put("model",""),JSONObject(valid.toString()).put("model"," gpt-6-luna"),
+            JSONObject(valid.toString()).put("reasoning",JSONObject.NULL),JSONObject(valid.toString()).put("reasoning",obj("mode" to "effort","effort" to "ultra")),JSONObject(valid.toString()).put("model","unknown-model"),
+            JSONObject(valid.toString()).put("api_key","must-not-save"),JSONObject(valid.toString()).put("base_url","https://changed.invalid"),JSONObject(valid.toString()).put("provider","custom"),JSONObject(valid.toString()).apply{remove("reasoning")})
+        for(body in invalid)fault("invalid_configuration"){store.selectConfig(body)}
+        files.failWrite="ai-config.json";fault("storage_error"){store.selectConfig(valid)};assertArrayEquals(original,configFile.readBytes());assertArrayEquals(key,keyFile().readBytes())
+    }
+    @Test fun selectionReadsOtherProfileEditsCommittedWhileItWaitsForTheRepositoryLock(){
+        store.saveConfig(config(profile(),profile().put("id","other")));val entered=CountDownLatch(1);val release=CountDownLatch(1);val worker=Executors.newFixedThreadPool(2)
+        files.beforeWrite={path->if(path.name=="ai-config.json"){entered.countDown();check(release.await(3,TimeUnit.SECONDS))}}
+        try{
+            val edit=worker.submit<JSONObject>{store.saveConfig(config(profile("keep",null),profile("keep",null).put("id","other").put("name","并发修改的连接")))}
+            assertTrue(entered.await(2,TimeUnit.SECONDS))
+            val selected=worker.submit<JSONObject>{AiStore(directory,cipher,files).selectConfig(obj("profile_id" to "main","model" to "new-model","reasoning" to obj("mode" to "default")))}
+            release.countDown();edit.get(3,TimeUnit.SECONDS)
+            val actual=selected.get(3,TimeUnit.SECONDS);assertEquals("并发修改的连接",actual.getJSONArray("profiles").getJSONObject(1).getString("name"));assertEquals("new-model",actual.getJSONArray("profiles").getJSONObject(0).getString("model"))
+        }finally{release.countDown();files.beforeWrite=null;worker.shutdownNow()}
+    }
+    private fun qwenCopy(value:JSONObject)=JSONObject(value.toString())
     private fun history():JSONObject {
         val document=obj("format" to "household-import","version" to 1,"metadata" to JSONArray().put(obj("kind" to "category","value" to "食品","fields" to JSONArray(listOf("expiry","note")),"custom_fields" to JSONArray().put(obj("key" to "origin","label" to "产地","type" to "text")))),
             "items" to JSONArray().put(obj("name" to "合成橘子","quantity" to 5,"note" to "一行\n另一行","tags" to JSONArray(listOf("合成")),"custom_values" to obj("origin" to "合成产地"))),"reminders" to JSONArray(),"lists" to JSONArray())
@@ -210,7 +387,8 @@ class HouseholdAiStoreTest {
     private class ControlledFiles:AiFiles {
         private val delegate=AiAtomicFiles()
         var failWrite:String?=null;var failDelete:String?=null;var failCreate=false
-        override fun write(path:File,bytes:ByteArray){if(path.name==failWrite)throw IOException();delegate.write(path,bytes)}
+        var beforeWrite:((File)->Unit)?=null
+        override fun write(path:File,bytes:ByteArray){if(path.name==failWrite)throw IOException();beforeWrite?.invoke(path);delegate.write(path,bytes)}
         override fun create(path:File,bytes:ByteArray){if(failCreate)throw IOException();delegate.create(path,bytes)}
         override fun delete(path:File){if(path.name==failDelete)throw IOException();delegate.delete(path)}
     }
