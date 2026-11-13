@@ -57,6 +57,7 @@ export function aiReasoningParameters(profile:AiProfile):Record<string,unknown>{
  return profile.protocol==='responses'?{reasoning:{effort}}:{reasoning_effort:effort}
 }
 export function aiUsesJsonMode(profile:AiProfile):boolean{
+ if(profile.protocol==='anthropic_messages')return false
  if(profile.compatibility_mode)return false
  // A conservative local policy for Qwen thinking; the prompt and local validator still require JSON.
  if(getAiModelCapability(profile)?.provider==='qwen'){

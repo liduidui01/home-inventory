@@ -170,7 +170,7 @@ internal static class AiHttpProbe
             await http.Models(emptyModel, None).ConfigureAwait(false);
             Check(true, "models discovery permits a saved connection with an empty model");
             handler.Reply = delegate { return Task.FromResult(Response(200, "{\"date\":\"\\/Date(0)\\/\",\"escaped\":\"\\u4e2d\\n\\\"\\\\\\/\",\"numbers\":[0,-1,1.25,1e3,1.25e-30],\"flags\":[true,false,null]}")); };
-            var plainJson = SyncJson.Object(SyncJson.Object(await http.Models(one, None).ConfigureAwait(false))["response"]);
+            var plainJson = SyncJson.Object(SyncJson.Object(await http.Generate(one, "plain_json", Request(one), None).ConfigureAwait(false))["response"]);
             Check((string)plainJson["date"] == "/Date(0)/" && (string)plainJson["escaped"] == "中\n\"\\/" &&
                 ((object[])plainJson["numbers"]).Length == 5 && Convert.ToDouble(((object[])plainJson["numbers"])[4]) == 1.25e-30 && ((object[])plainJson["flags"])[2] == null,
                 "raw JSON strings, escapes, numbers, booleans and null preserve their data types");
@@ -192,13 +192,13 @@ internal static class AiHttpProbe
                     response.Headers.Location = new Uri("https://different.invalid/credential-target");
                     return Task.FromResult(response);
                 };
-                string code = status == 401 || status == 403 ? "unauthorized" : status == 429 ? "rate_limited" : status == 404 ? "unsupported" : "request_failed";
+                string code = status == 401 || status == 403 ? "unauthorized" : status == 429 ? "rate_limited" : status == 404 ? "endpoint_or_model_not_found" : "request_failed";
                 int before = handler.Requests.Count;
                 await Fault(delegate { return http.Models(endpoint, None); }, code, "models HTTP " + status + " has a sanitized error").ConfigureAwait(false);
                 if (status >= 300 && status < 400)
                     Check(handler.Requests.Count == before + 1, "HTTP " + status + " never follows a redirect with the credential");
                 if (status == 404)
-                    await Fault(delegate { return http.Generate(endpoint, "request_404", Request(endpoint), None); }, "model_not_found", "generation HTTP 404 reports the selected model as unavailable").ConfigureAwait(false);
+                    await Fault(delegate { return http.Generate(endpoint, "request_404", Request(endpoint), None); }, "endpoint_or_model_not_found", "generation HTTP 404 reports an unavailable endpoint or model without guessing").ConfigureAwait(false);
             }
             handler.Reply = delegate { throw new HttpRequestException("Authorization synthetic-key-one private TLS detail"); };
             await Fault(delegate { return http.Models(endpoint, None); }, "network_error", "network and TLS exception details never escape").ConfigureAwait(false);
@@ -231,7 +231,7 @@ internal static class AiHttpProbe
             string exact = "{\"padding\":\"" + new string(' ', AiData.Limit - 14) + "\"}";
             Check(SyncJson.Utf8.GetByteCount(exact) == AiData.Limit, "exact-limit synthetic response fixture is 8 MiB");
             handler.Reply = delegate { return Task.FromResult(Response(200, exact)); };
-            var result = SyncJson.Object(await http.Models(endpoint, None).ConfigureAwait(false));
+            var result = SyncJson.Object(await http.Generate(endpoint, "exact_limit", Request(endpoint), None).ConfigureAwait(false));
             Check(((string)SyncJson.Object(result["response"])["padding"]).Length == AiData.Limit - 14, "a valid object at the response limit remains accepted");
         }
     }

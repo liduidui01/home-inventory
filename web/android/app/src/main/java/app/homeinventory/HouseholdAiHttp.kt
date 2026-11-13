@@ -101,17 +101,34 @@ internal object AiAnswers {
                 }
                 result.toString()
             }
+            "anthropic_messages"->{
+                if(response.opt("type")!="message"||response.opt("role")!="assistant"||response.opt("stop_reason")!="end_turn")invalid()
+                if(present(response,"incomplete_details")||(present(response,"status")&&response.opt("status")!="completed"))invalid()
+                noTools(response);noRefusal(response)
+                val content=response.opt("content") as? JSONArray?:invalid();val result=StringBuilder()
+                for(index in 0 until content.length()){
+                    val part=content.opt(index) as? JSONObject?:invalid();noTools(part);noRefusal(part)
+                    when(part.opt("type")){
+                        "text"->result.append(validText(part.opt("text") as? String?:invalid()))
+                        "thinking","redacted_thinking"->{}
+                        else->invalid()
+                    }
+                }
+                result.toString()
+            }
             else->invalid()
         }
         return text.also{if(it.isBlank())invalid()}
     }
-    fun response(protocol:String,text:String):JSONObject=if(protocol=="responses")AiData.json("status" to "completed","output" to JSONArray().put(
+    fun response(protocol:String,text:String):JSONObject=if(protocol=="anthropic_messages")AiData.json("type" to "message","role" to "assistant","stop_reason" to "end_turn","content" to JSONArray().put(AiData.json("type" to "text","text" to text)))
+        else if(protocol=="responses")AiData.json("status" to "completed","output" to JSONArray().put(
         AiData.json("type" to "message","role" to "assistant","status" to "completed","content" to JSONArray().put(AiData.json("type" to "output_text","text" to text,"annotations" to JSONArray())))))
         else AiData.json("choices" to JSONArray().put(AiData.json("index" to 0,"finish_reason" to "stop","message" to AiData.json("role" to "assistant","content" to text))))
     fun stream(protocol:String,input:InputStream,cancel:AiCancellation,onText:(String)->Unit):JSONObject {
         val decoder=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
         val reader=BufferedReader(InputStreamReader(input,decoder),4096)
         val text=StringBuilder();var stopped=false;val data=StringBuilder();var declaredEvent:String?=null;var firstLine=true
+        var messageStarted=false;var blockIndex:Int?=null;var blockType:String?=null;var nextBlock=0
         fun append(value:String){validText(value);if(value.isNotEmpty()){text.append(value);if(text.length>AiData.LIMIT)invalid();onText(value)}}
         fun partialItem(item:JSONObject){
             if(item.opt("type")=="reasoning")return
@@ -133,6 +150,54 @@ internal object AiAnswers {
             }
             val frame=AiData.decode(payload,"invalid_response")
             if(present(frame,"error"))invalid()
+            if(protocol=="anthropic_messages"){
+                val type=frame.opt("type") as? String?:invalid()
+                if(declared!=null&&declared!=type)invalid()
+                noTools(frame);noRefusal(frame)
+                when(type){
+                    "ping"->{}
+                    "message_start"->{
+                        if(messageStarted||stopped)invalid()
+                        val message=frame.opt("message") as? JSONObject?:invalid()
+                        if(message.opt("type")!="message"||message.opt("role")!="assistant"||present(message,"stop_reason"))invalid()
+                        if(present(message,"incomplete_details")||(present(message,"status")&&message.opt("status")!="in_progress"))invalid()
+                        noTools(message);noRefusal(message)
+                        val content=message.opt("content") as? JSONArray?:invalid();if(content.length()!=0)invalid()
+                        messageStarted=true
+                    }
+                    "content_block_start"->{
+                        if(!messageStarted||stopped||blockIndex!=null||frame.opt("index")!=nextBlock)invalid()
+                        val block=frame.opt("content_block") as? JSONObject?:invalid();noTools(block);noRefusal(block)
+                        val kind=block.opt("type") as? String?:invalid()
+                        if(kind !in setOf("text","thinking","redacted_thinking"))invalid()
+                        blockIndex=nextBlock++;blockType=kind
+                        if(kind=="text")append(block.opt("text") as? String?:invalid())
+                    }
+                    "content_block_delta"->{
+                        if(!messageStarted||stopped||blockIndex==null||frame.opt("index")!=blockIndex)invalid()
+                        val delta=frame.opt("delta") as? JSONObject?:invalid();noTools(delta);noRefusal(delta)
+                        when(delta.opt("type")){
+                            "text_delta"->{if(blockType!="text")invalid();append(delta.opt("text") as? String?:invalid())}
+                            "thinking_delta"->{if(blockType!="thinking"||delta.opt("thinking") !is String)invalid()}
+                            "signature_delta"->{if(blockType!="thinking"||delta.opt("signature") !is String)invalid()}
+                            else->invalid()
+                        }
+                    }
+                    "content_block_stop"->{
+                        if(!messageStarted||stopped||blockIndex==null||frame.opt("index")!=blockIndex)invalid()
+                        blockIndex=null;blockType=null
+                    }
+                    "message_delta"->{
+                        if(!messageStarted||stopped||blockIndex!=null)invalid()
+                        val delta=frame.opt("delta") as? JSONObject?:invalid();noTools(delta);noRefusal(delta)
+                        if(present(frame,"incomplete_details")||present(delta,"incomplete_details")||(present(delta,"status")&&delta.opt("status")!="completed"))invalid()
+                        if(delta.opt("stop_reason")!="end_turn")invalid();stopped=true
+                    }
+                    "message_stop"->{if(!messageStarted||!stopped||blockIndex!=null||text.isBlank())invalid();return response(protocol,text.toString())}
+                    else->invalid()
+                }
+                return null
+            }
             if(protocol=="chat_completions"){
                 val choices=frame.opt("choices") as? JSONArray?:invalid()
                 if(choices.length()==0){if(!frame.has("usage"))invalid();return null}
@@ -206,13 +271,14 @@ internal open class AiHttp(
 
     open fun models(endpoint:AiEndpoint,cancel:AiCancellation):JSONObject {
         val prefix=validateEndpoint(endpoint,false)
-        return AiData.json("response" to send(endpoint,prefix+"/models",null,modelsTimeoutMs,true,cancel))
+        val suffix=if(endpoint.modelCatalogMode=="codex")"?client_version=0.158.0"else ""
+        return AiData.json("response" to AiData.modelResponse(send(endpoint,prefix+"/models"+suffix,null,modelsTimeoutMs,true,cancel)))
     }
     open fun generate(endpoint:AiEndpoint,requestId:String,request:JSONObject,cancel:AiCancellation,purpose:String="intent",onText:((String)->Unit)?=null):JSONObject {
         val prefix=validateEndpoint(endpoint,true)
         if(AiData.id(requestId)!=requestId)throw AiFault("invalid_configuration")
         if(purpose !in setOf("intent","answer"))throw AiFault("invalid_configuration")
-        val path=if(endpoint.protocol=="responses")"/responses" else "/chat/completions"
+        val path=when(endpoint.protocol){"responses"->"/responses";"anthropic_messages"->"/messages";else->"/chat/completions"}
         val bytes=generationBody(endpoint,request,path,purpose)
         val streaming=request.getJSONObject("body").getBoolean("stream")
         val timing=AiTiming(bytes.size,clock)
@@ -220,10 +286,10 @@ internal open class AiHttp(
             val emit:(String)->Unit={text->if(text.isNotEmpty()){timing.text();onText?.invoke(text)}}
             var response=send(endpoint,prefix+path,bytes,generationTimeoutMs,false,cancel,timing,streaming,if(purpose=="answer")emit else null)
             var answer:String?=null
-            if(purpose=="answer"){
-                answer=AiAnswers.text(endpoint.protocol,response)
-                if(!streaming)emit(answer)
-                response=AiAnswers.response(endpoint.protocol,answer)
+            if(purpose=="answer"||endpoint.protocol=="anthropic_messages"){
+                val text=AiAnswers.text(endpoint.protocol,response)
+                if(purpose=="answer"){answer=text;if(!streaming)emit(text)}
+                response=AiAnswers.response(endpoint.protocol,text)
             }
             cancel.check()
             return AiData.json("request_id" to requestId,"response" to response,"timing" to timing.snapshot()).apply{if(answer!=null)put("text",answer)}
@@ -232,8 +298,9 @@ internal open class AiHttp(
     }
 
     private fun validateEndpoint(endpoint:AiEndpoint,requireModel:Boolean):String {
-        if(endpoint.protocol!in setOf("responses","chat_completions"))throw AiFault("invalid_configuration")
+        if(endpoint.protocol!in setOf("responses","chat_completions","anthropic_messages"))throw AiFault("invalid_configuration")
         if(endpoint.provider !in setOf("custom","openai","qwen","deepseek")||(endpoint.provider=="qwen"&&endpoint.protocol!="chat_completions"))throw AiFault("invalid_configuration")
+        AiData.relay(endpoint.protocol,endpoint.authType,endpoint.modelCatalogMode)
         AiReasoning.validate(endpoint.provider,endpoint.capabilityProvider,endpoint.protocol,endpoint.model,endpoint.reasoning)
         val model=AiData.text(endpoint.model,200,!requireModel,false)
         if(model!=model.trim()||AiData.secret(endpoint.key)!=endpoint.key)throw AiFault("invalid_configuration")
@@ -257,6 +324,12 @@ internal open class AiHttp(
                 conversation(body.opt("input"),false)
                 if(endpoint.compatibilityMode||purpose=="answer"){if(body.has("text"))throw AiFault("invalid_configuration")}
                 else{val text=AiData.obj(body.opt("text"));AiData.keys(text,"format");jsonFormat(text.opt("format"))}
+            }else if(endpoint.protocol=="anthropic_messages"){
+                AiData.keys(body,"model","system","messages","max_tokens","stream")
+                if(body.opt("system") !is String||body.opt("max_tokens")!=4096)throw AiFault("invalid_configuration")
+                val messages=body.opt("messages") as? JSONArray?:throw AiFault("invalid_configuration")
+                if(messages.length()==0)throw AiFault("invalid_configuration")
+                conversation(messages,false)
             }else{
                 AiData.keys(body,"model","messages","stream","response_format","reasoning_effort","thinking","enable_thinking")
                 conversation(body.opt("messages"),true)
@@ -287,7 +360,10 @@ internal open class AiHttp(
         var call:okhttp3.Call?=null
         try{
             val request=okhttp3.Request.Builder().url(url)
-                .header("Authorization","Bearer ${endpoint.key}")
+                .apply{
+                    if(endpoint.authType=="x_api_key")header("x-api-key",endpoint.key)else header("Authorization","Bearer ${endpoint.key}")
+                    if(endpoint.protocol=="anthropic_messages")header("anthropic-version","2023-06-01")
+                }
                 .header("Accept",if(streaming)"text/event-stream" else "application/json")
                 .header("Accept-Encoding","identity")
                 .apply{if(body!=null)post(body.toRequestBody("application/json; charset=utf-8".toMediaType()))}
@@ -302,7 +378,7 @@ internal open class AiHttp(
                 when(response.code){
                     401,403->throw AiFault("unauthorized")
                     429->throw AiFault("rate_limited")
-                    404->throw AiFault(if(models)"unsupported" else "model_not_found")
+                    404->throw AiFault("endpoint_or_model_not_found")
                 }
                 if(response.code !in 200..299)throw AiFault("request_failed")
                 val content=response.body?:throw AiFault("invalid_response")

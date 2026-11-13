@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {confirmAction} from '../lib/confirm'
-import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database } from 'lucide-vue-next'
+import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot } from 'lucide-vue-next'
 import { api,state,load,messageOf,download,today } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
@@ -22,6 +22,7 @@ const groups=[
  {id:'storage',label:'收纳管理',description:'位置、分类与常用选项',icon:Boxes},
  {id:'family',label:'家庭与成员',description:'家庭设置、成员与邀请',icon:Users},
  {id:'devices',label:'设备与通知',description:'设备联动与本机通知',icon:MonitorSmartphone},
+ {id:'ai',label:'AI 连接',description:'服务、密钥、模型与配置指南',icon:Bot},
  {id:'data',label:'数据管理',description:'AI 导入、导出与备份',icon:Database},
 ] as const
 type SettingsSection=typeof groups[number]['id']
@@ -35,7 +36,7 @@ const sectionHeading=ref<HTMLElement>()
 async function selectSection(next:SettingsSection){
  if(navigationBusy.value||next===section.value)return
  await router.push({query:{...route.query,section:next}})
- await nextTick();sectionHeading.value?.focus({preventScroll:true})
+ await nextTick();const heading=sectionHeading.value??document.getElementById('ai-settings-title');heading?.focus({preventScroll:true});if(next==='ai'&&window.innerWidth<=760)heading?.scrollIntoView({block:'start'})
 }
 // Router guards also cover the browser/Android back action while a transfer is active.
 onBeforeRouteUpdate((to)=>!navigationBusy.value||validSection(to.query.section)===section.value)
@@ -96,7 +97,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   </button>
  </nav>
  <section class="settings-content" aria-labelledby="settings-section-title" :aria-busy="navigationBusy">
-  <header class="settings-group-heading">
+  <header v-if="section!=='ai'" class="settings-group-heading">
    <h2 id="settings-section-title" ref="sectionHeading" tabindex="-1">{{currentGroup.label}}</h2>
    <p class="muted small">{{currentGroup.description}}</p>
   </header>
@@ -116,8 +117,8 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
    <NotificationSettings v-if="isAndroid" @busy="childBusy.notifications=$event"/>
    <p v-else class="muted small settings-platform-note">电脑可以编辑提醒时间，同步到安卓后由手机发送后台通知。</p>
   </div>
+  <div v-show="section==='ai'" class="settings-group" data-settings-group="ai"><AiSettings @busy="childBusy.ai=$event"/></div>
   <div v-show="section==='data'" class="settings-group" data-settings-group="data">
-   <AiSettings @busy="childBusy.ai=$event"/>
    <HouseholdImport @busy="childBusy.household=$event"/>
    <OrderImport v-if="!isAndroid" id="order-import" @busy="childBusy.orders=$event"/>
    <section id="backup-settings" class="panel">

@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.8.0'
+VERSION = '1.8.1'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -138,6 +138,7 @@ def copy_desktop_runtime(nuget, stage):
 
 
 def main():
+    subprocess.run([sys.executable, str(ROOT/'scripts/build-ai-guide.py')], check=True)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--php-zip', type=Path, required=True)
     parser.add_argument('--vc-zip', type=Path, required=True)

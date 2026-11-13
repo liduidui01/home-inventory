@@ -1,7 +1,9 @@
 export type AiVendor='openai'|'deepseek'|'qwen'
 export type AiProvider=AiVendor|'custom'
 export interface AiReasoning {mode:'default'|'off'|'on'|'effort';effort?:string}
-export type AiProtocol='responses'|'chat_completions'
+export type AiProtocol='responses'|'chat_completions'|'anthropic_messages'
+export type AiAuthType='bearer'|'x_api_key'
+export type AiCatalogMode='standard'|'codex'
 export type AiPurpose='intent'|'answer'
 export interface AiRequestTiming {total_ms:number;headers_ms:number|null;first_body_ms:number|null;first_text_ms:number|null;request_bytes:number;response_bytes:number}
 export type AiStreamEvent={request_id:string;seq:number}&(
@@ -14,11 +16,12 @@ export type AiAction='capabilities'|'config.get'|'config.save'|'config.select'|'
 export interface AiProfile {
  id:string;name:string;provider:AiProvider;protocol:AiProtocol;base_url:string;model:string;compatibility_mode:boolean;has_key:boolean
  reasoning?:AiReasoning;capability_provider?:AiVendor|null;model_catalog?:AiModel[];models_fetched_at?:string|null
+ auth_type?:AiAuthType;model_catalog_mode?:AiCatalogMode
 }
 export interface AiProfileDraft extends AiProfile {key_action:AiKeyAction;api_key:string}
-export interface AiConfig {version:1|2;active_profile_id:string|null;profiles:AiProfile[]}
+export interface AiConfig {version:1|2|3;active_profile_id:string|null;profiles:AiProfile[]}
 export interface AiProfileWrite extends Omit<AiProfile,'has_key'> {key_action:AiKeyAction;api_key?:string}
-export interface AiConfigWrite {version:1|2;active_profile_id:string|null;profiles:AiProfileWrite[]}
+export interface AiConfigWrite {version:1|2|3;active_profile_id:string|null;profiles:AiProfileWrite[]}
 export interface AiModel {id:string;name:string}
 export interface AiCapabilities {version:1|2;actions:AiAction[];features?:string[];stream_events?:string[]}
 export interface AiSupport {available:boolean;platform:'browser'|'windows'|'android';message:string;capabilities:AiCapabilities|null}
@@ -28,7 +31,7 @@ export interface AiOrganizerContext {
  mode:AiMode;local_date:string;locations:string[];units:string[]
  categories:Array<{value:string;fields:string[];custom_fields:Array<{key:string;label:string;type:'text'|'number'|'date'}>}>
 }
-export interface AiHttpRequest {path:'/responses'|'/chat/completions';body:Record<string,unknown>}
+export interface AiHttpRequest {path:'/responses'|'/chat/completions'|'/messages';body:Record<string,unknown>}
 export interface AiGenerateCommand {profile_id:string;request_id:string;purpose?:AiPurpose;request:AiHttpRequest}
 export interface AiGenerateResponse extends AiRawResponse {request_id:string;timing?:AiRequestTiming;text?:string}
 export interface AiImportDocument {

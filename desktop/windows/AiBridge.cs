@@ -52,7 +52,7 @@ namespace HomeInventory.Desktop
                         case "capabilities":
                             AiData.Keys(body);
                             result = SyncJson.Map("version", 2, "actions", new string[] { "capabilities", "config.get", "config.save", "config.select", "models.list", "chat.generate", "chat.cancel", "history.load", "history.save", "history.clear" },
-                                "features", new string[] { "reasoning", "model_catalog", "streaming", "timing", "history_v2", "chat_selection" },
+                                "features", new string[] { "reasoning", "model_catalog", "streaming", "timing", "history_v2", "chat_selection", "relay_v3", "anthropic_messages", "auth_modes", "codex_models" },
                                 "stream_events", new string[] { "start", "delta", "complete", "error", "cancelled" }); break;
                         case "config.get":
                             AiData.Keys(body); Check(allowed); result = Store().ReadConfig(); break;
@@ -215,7 +215,7 @@ namespace HomeInventory.Desktop
             switch (code)
             {
                 case "unavailable": case "unsupported": case "invalid_configuration": case "invalid_native_response": case "invalid_response":
-                case "cancelled": case "unauthorized": case "rate_limited": case "model_not_found": case "network_error": case "storage_error": case "busy": case "stream_unsupported": break;
+                case "cancelled": case "unauthorized": case "rate_limited": case "model_not_found": case "endpoint_or_model_not_found": case "network_error": case "storage_error": case "busy": case "stream_unsupported": break;
                 default: code = "request_failed"; break;
             }
             return code;

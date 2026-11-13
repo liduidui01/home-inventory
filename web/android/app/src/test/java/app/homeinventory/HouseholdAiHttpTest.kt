@@ -87,10 +87,11 @@ class HouseholdAiHttpTest {
             }.use{client->val result=client.generate(endpoint,"request_one",request(endpoint),AiCancellation());assertEquals("request_one",result.getString("request_id"));assertTrue(result.getJSONObject("response").has("output"))}
         }
     }
-    @Test fun modelsAllowBlankModelAndReturnTheProviderObjectUnmodified(){
+    @Test fun modelsAllowBlankModelAndReturnACanonicalCatalog(){
         val endpoint=endpoint(selectedModel="")
         http{sent->assertEquals("GET",sent.method);assertNull(sent.body);assertEquals("/gateway/v1/models",sent.url.encodedPath);response(sent)}.use{
-            assertEquals("model-one",it.models(endpoint,AiCancellation()).getJSONObject("response").getJSONArray("data").getJSONObject(0).getString("id"))
+            val response=it.models(endpoint,AiCancellation()).getJSONObject("response")
+            assertEquals("model-one",response.getJSONArray("data").getJSONObject(0).getString("id"));assertEquals("model-one",response.getJSONArray("data").getJSONObject(0).getString("name"))
         }
     }
     @Test fun savedEndpointAndModelAreRequiredAndNeverSilentlyChanged(){
@@ -137,11 +138,11 @@ class HouseholdAiHttpTest {
         }
     }
     @Test fun httpErrorsMapToSafeCodesWithoutReadingSensitiveServerBody(){
-        for((status,code) in listOf(401 to "unauthorized",403 to "unauthorized",429 to "rate_limited",404 to "unsupported",301 to "request_failed",302 to "request_failed",307 to "request_failed",500 to "request_failed",204 to "invalid_response")){
+        for((status,code) in listOf(401 to "unauthorized",403 to "unauthorized",429 to "rate_limited",404 to "endpoint_or_model_not_found",301 to "request_failed",302 to "request_failed",307 to "request_failed",500 to "request_failed",204 to "invalid_response")){
             http{sent->response(sent,status,if(status==204)byteArrayOf() else "synthetic-private-server-detail".toByteArray())}.use{client->fault(code){client.models(endpoint(),AiCancellation())}}
         }
         val endpoint=endpoint("chat_completions")
-        http{sent->response(sent,404)}.use{client->fault("model_not_found"){client.generate(endpoint,"request_one",request(endpoint),AiCancellation())}}
+        http{sent->response(sent,404)}.use{client->fault("endpoint_or_model_not_found"){client.generate(endpoint,"request_one",request(endpoint),AiCancellation())}}
     }
     @Test fun malformedUtf8OrJavascriptExtensionsNeverBecomeModelData(){
         val bad=listOf("", "[]", "null", "true", "{data:[]}", "{'data':[]}", "{\"data\":undefined}", "{\"data\":NaN}","{\"data\":Infinity}","{\"data\":1e400}","{\"x\":01}","{\"x\":1.}","{\"x\":+1}","{\"x\":true,}","{\"x\":[1,]}","{\"x\":1} trailing", "{\"x\":\"bad\\q\"}","{\"x\":\"bad\nline\"}","{\"x\":1,\"x\":2}")
@@ -153,7 +154,7 @@ class HouseholdAiHttpTest {
     @Test fun strictJsonPreservesStringsUnicodeScalarsArraysAndTinyNumbers(){
         val json="{\"s\":\"/Date(0)/\\n\\u4e2d\\/\\\\\\\"\",\"a\":[true,false,null,-4,1.25e-30],\"o\":{}}"
         http{sent->response(sent,bytes=json.toByteArray())}.use{client->
-            val result=client.models(endpoint(),AiCancellation()).getJSONObject("response")
+            val endpoint=endpoint();val result=client.generate(endpoint,"json_scalars",request(endpoint),AiCancellation()).getJSONObject("response")
             assertEquals("/Date(0)/\n中/\\\"",result.getString("s"));val array=result.getJSONArray("a")
             assertTrue(array.getBoolean(0));assertFalse(array.getBoolean(1));assertTrue(array.isNull(2));assertEquals(-4,array.getInt(3));assertEquals(1.25e-30,array.getDouble(4),1e-40)
         }
@@ -165,7 +166,7 @@ class HouseholdAiHttpTest {
     @Test fun exactUtf8LimitIsAcceptedButOneAdditionalByteIsRejected(){
         val exact="{\"x\":\""+"x".repeat(AiData.LIMIT-8)+"\"}"
         assertEquals(AiData.LIMIT,exact.toByteArray().size)
-        http{sent->response(sent,bytes=exact.toByteArray(),advertised=-1)}.use{client->assertEquals(AiData.LIMIT-8,client.models(endpoint(),AiCancellation()).getJSONObject("response").getString("x").length)}
+        http{sent->response(sent,bytes=exact.toByteArray(),advertised=-1)}.use{client->val endpoint=endpoint();assertEquals(AiData.LIMIT-8,client.generate(endpoint,"exact_limit",request(endpoint),AiCancellation()).getJSONObject("response").getString("x").length)}
         http{sent->response(sent,bytes=(exact+" ").toByteArray(),advertised=-1)}.use{client->fault("invalid_response"){client.models(endpoint(),AiCancellation())}}
     }
     @Test fun oversizedRequestNeverSends(){

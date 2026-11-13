@@ -12,7 +12,8 @@ import java.util.TimeZone
 
 internal class AiFault(val code:String,val timing:JSONObject?=null):RuntimeException(code)
 internal data class AiEndpoint(val id:String,val baseUrl:String,val model:String,val protocol:String,val key:String,val compatibilityMode:Boolean,
-    val provider:String="custom",val capabilityProvider:String?=null,val reasoning:JSONObject=AiData.json("mode" to "default"),val configurationSnapshot:String?=null)
+    val provider:String="custom",val capabilityProvider:String?=null,val reasoning:JSONObject=AiData.json("mode" to "default"),val configurationSnapshot:String?=null,
+    val authType:String="bearer",val modelCatalogMode:String="standard")
 
 /** Exact, reviewed model IDs only. Unknown models retain their provider defaults. */
 internal object AiReasoning {
@@ -86,8 +87,8 @@ internal object AiData {
     fun id(value:Any?):String=text(value,80).also{if(!Regex("^[a-zA-Z0-9_-]+$").matches(it))throw AiFault("invalid_configuration")}
     fun bool(value:Any?)=value as? Boolean?:throw AiFault("invalid_configuration")
     fun version(value:JSONObject){if(value.opt("version") !is Int||value.opt("version")!=1)throw AiFault("invalid_configuration")}
-    fun configVersion(value:JSONObject):Int {
-        val version=value.opt("version");if(version !is Int||version !in 1..2)throw AiFault("invalid_configuration");return version
+    fun configVersion(value:JSONObject,maximum:Int=3):Int {
+        val version=value.opt("version");if(version !is Int||version !in 1..maximum)throw AiFault("invalid_configuration");return version
     }
     fun catalog(raw:Any?):JSONArray {
         if(raw==null||raw===JSONObject.NULL)return JSONArray()
@@ -100,6 +101,27 @@ internal object AiData {
             if(ids.add(id))output.put(json("id" to id,"name" to name))
         }
         return output
+    }
+    /** Provider metadata never crosses the bridge; only exact IDs and display names do. */
+    fun modelResponse(response:JSONObject):JSONObject {
+        try {
+            val codex=!response.has("data")&&response.has("models")
+            val raw=(if(codex)response.opt("models")else response.opt("data")) as? JSONArray?:throw AiFault("invalid_response")
+            if(raw.length()>10000)throw AiFault("invalid_response")
+            val ids=mutableSetOf<String>();val output=JSONArray()
+            for(index in 0 until raw.length()){
+                val item=obj(raw.opt(index))
+                val id=text(if(codex)value(item,"slug")?:item.opt("id")else item.opt("id"),200,false,false)
+                if(id!=id.trim())throw AiFault("invalid_response")
+                val candidate=if(codex)value(item,"display_name")else value(item,"name")?:value(item,"display_name")
+                val name=if(candidate is String&&candidate.trim().isNotEmpty()&&candidate.length<=200&&candidate.none{it.isISOControl()})candidate.trim()else id
+                if(ids.add(id))output.put(json("id" to id,"name" to name))
+            }
+            return json("data" to output)
+        }catch(_:Exception){throw AiFault("invalid_response")}
+    }
+    fun relay(protocol:String,auth:String,catalogMode:String){
+        if(auth !in setOf("bearer","x_api_key")||(auth=="x_api_key"&&protocol!="anthropic_messages")||catalogMode !in setOf("standard","codex"))throw AiFault("invalid_configuration")
     }
     fun timestamp(raw:Any?):Any {
         if(raw==null||raw===JSONObject.NULL)return JSONObject.NULL
@@ -122,22 +144,27 @@ internal object AiData {
             if(!uri.scheme.equals("https",true)||uri.host.isNullOrEmpty()||uri.rawUserInfo!=null||uri.rawQuery!=null||uri.rawFragment!=null||uri.port !in -1..65535)throw AiFault("invalid_configuration")
             // URI.normalize matches the URL parser's dot-segment treatment.
             val path=uri.normalize().rawPath.orEmpty().trimEnd('/')
-            if(Regex("/(responses|chat/completions|models)$",RegexOption.IGNORE_CASE).containsMatchIn(path))throw AiFault("invalid_configuration")
+            if(Regex("/(responses|chat/completions|messages|models)$",RegexOption.IGNORE_CASE).containsMatchIn(path))throw AiFault("invalid_configuration")
             val host=uri.host.lowercase();val authority=if(uri.port==-1||uri.port==443)host else "$host:${uri.port}"
             return "https://$authority$path"
         }catch(e:AiFault){throw e}catch(e:Exception){throw AiFault("invalid_configuration")}
     }
     fun secret(value:Any?):String=text(value,8192,false,false).trim().also{if(it.isEmpty()||it.any(Char::isWhitespace))throw AiFault("invalid_configuration")}
-    fun profile(value:JSONObject):JSONObject {
+    fun profile(value:JSONObject,version:Int=2):JSONObject {
         val provider=text(value.opt("provider"),30);val protocol=text(value.opt("protocol"),30)
-        if(provider !in setOf("openai","deepseek","qwen","custom")||protocol !in setOf("responses","chat_completions")||(provider=="qwen"&&protocol!="chat_completions"))throw AiFault("invalid_configuration")
+        if(provider !in setOf("openai","deepseek","qwen","custom")||protocol !in (if(version==3)setOf("responses","chat_completions","anthropic_messages")else setOf("responses","chat_completions"))||(provider=="qwen"&&protocol!="chat_completions"))throw AiFault("invalid_configuration")
         val model=text(value.opt("model"),200,true,false)
         if(model!=model.trim())throw AiFault("invalid_configuration")
         val capability=value(value,"capability_provider")?.let{text(it,30,false,false)}
         val reasoning=AiReasoning.validate(provider,capability,protocol,model,if(value.has("reasoning"))value.opt("reasoning")else json("mode" to "default"))
-        return json("id" to id(value.opt("id")),"name" to text(value.opt("name"),80),"provider" to provider,"protocol" to protocol,
+        val result=json("id" to id(value.opt("id")),"name" to text(value.opt("name"),80),"provider" to provider,"protocol" to protocol,
             "base_url" to baseUrl(value.opt("base_url")),"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")),
             "capability_provider" to capability,"reasoning" to reasoning,"model_catalog" to catalog(value(value,"model_catalog")),"models_fetched_at" to timestamp(value(value,"models_fetched_at")))
+        if(version==3){
+            val auth=text(value.opt("auth_type"),30,false,false);val catalogMode=text(value.opt("model_catalog_mode"),30,false,false)
+            relay(protocol,auth,catalogMode);result.put("auth_type",auth);result.put("model_catalog_mode",catalogMode)
+        }
+        return result
     }
     fun utf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
     fun decode(text:String,code:String="invalid_configuration"):JSONObject {

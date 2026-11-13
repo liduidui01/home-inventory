@@ -14,8 +14,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.8.0"
+        versionCode 7
+        versionName "1.8.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -49,6 +49,7 @@ android {
     testOptions { unitTests.includeAndroidResources = true }
     sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/householdAssets'))
     sourceSets.test.resources.srcDir(rootProject.file('../../test/fixtures/v180'))
+    sourceSets.test.resources.srcDir(rootProject.file('../../test/fixtures'))
 }
 
 repositories {

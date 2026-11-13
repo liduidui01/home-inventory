@@ -5,6 +5,7 @@ import {MessageSquareText,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapP
 import {useDailyAi} from '../ai/daily'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
 import AiModelPicker from '../components/AiModelPicker.vue'
+import AiGuide from '../components/AiGuide.vue'
 import AiQueryResults from '../components/AiQueryResults.vue'
 import AiOperationPreview from '../components/AiOperationPreview.vue'
 import {queryMessageResult} from '../ai/query'
@@ -68,13 +69,9 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
 
 <template>
  <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
-  <header class="ai-page-top">
-   <div class="ai-page-intro"><div><h2>{{current?.title||'从一件物品，一个房间开始'}}</h2><p>{{isSetup?'整理房间 · 先核对草稿，再确认新增':queryEnabled?'查询现有库存，也能登记新物品':'登记物品 · 信息齐全后新增，可撤销最近一批'}}</p></div></div>
-   <div class="ai-page-actions" aria-label="开始新任务"><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="17" aria-hidden="true"/>登记物品</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="17" aria-hidden="true"/>整理房间</button><RouterLink class="icon-button" to="/settings?section=data" aria-label="连接设置" title="连接设置"><Settings2 :size="18" aria-hidden="true"/></RouterLink></div>
-  </header>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h3>此设备暂不支持内置 AI</h3><p>{{support.message}}</p><RouterLink class="button secondary" to="/settings?section=data">使用技能包与文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
-  <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>先设置你的 AI 连接</h3><p>在连接设置中填写服务地址、密钥和模型，保存后回来就能开始。</p><RouterLink class="button primary" to="/settings?section=data">设置 AI 连接</RouterLink></div></div>
+  <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>先设置你的 AI 连接</h3><p>在连接设置中填写服务地址、密钥和模型，保存后回来就能开始。</p><AiGuide/><RouterLink class="button primary" to="/settings?section=ai">设置 AI 连接</RouterLink></div></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
     <div class="ai-history-heading"><h3>本机对话</h3><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
@@ -82,7 +79,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     <p class="ai-history-note">聊天与连接保存在这台设备。登记的物品参与家庭备份和设备联动。</p>
    </aside>
    <div class="ai-chat">
-    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel"/></div>
+    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel"/><div class="ai-toolbar-actions"><button type="button" class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="16" aria-hidden="true"/><span>登记物品</span></button><button type="button" class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="16" aria-hidden="true"/><span>整理房间</span></button><RouterLink class="icon-button" to="/settings?section=ai" aria-label="连接设置" title="连接设置"><Settings2 :size="18" aria-hidden="true"/></RouterLink></div></div><div class="ai-conversation-caption"><h2>{{current?.title||'家庭物品助手'}}</h2><span>{{isSetup?'整理房间 · 先核对草稿':'查询库存 · 记录生活'}}</span></div>
     <div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
      <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isSetup?'先说说，你家有哪些房间':queryEnabled?'找找家里有什么，也能记一笔新购买':'新添的东西，随口记下来'}}</h3><p>{{isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><div v-if="queryEnabled&&!isSetup" class="ai-query-shortcuts" aria-label="库存查询示例"><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有什么吃的？')">有什么吃的</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有哪些电子产品？')">电子产品</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('哪些物品库存不足，需要补货？')">需要补货</button></div><p class="ai-empty-note">{{isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'不知道的日期、价格可以不填。每次购买各记一笔，不改原库存。'}}</p></div>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">

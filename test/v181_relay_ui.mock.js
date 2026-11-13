@@ -1,0 +1,63 @@
+// Test-router-only CEF v3 bridge. Credentials and responses are synthetic.
+(() => {
+ const scenario=new URL(location.href).searchParams.get('scenario')||'empty'
+ history.replaceState(null,'','/settings?section=ai')
+ const copy=value=>JSON.parse(JSON.stringify(value)),vault=new Map(),catalog=[{id:'relay/gpt-exact:2026',name:'家庭 GPT 精确型号'},{id:'claude-exact:2026',name:'家庭 Claude 精确型号'},{id:'claude-antigravity:exact',name:'Antigravity 精确型号'}]
+ let config={version:3,active_profile_id:null,profiles:[]}
+ if(scenario==='seeded'){
+  config={version:3,active_profile_id:'seeded',profiles:[{id:'seeded',name:'合成 Claude 连接',provider:'custom',protocol:'anthropic_messages',base_url:'https://ai.maok.shop/antigravity/v1',model:'claude-exact:2026',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:'standard',reasoning:{mode:'default'},capability_provider:null,model_catalog:copy(catalog),models_fetched_at:'2026-11-13T00:00:00.000Z'}]}
+  vault.set('seeded','synthetic-stored-secret-never-public')
+ }
+ const mock=window.__relayMock={calls:[],foreignFetches:0,writes:[],downloads:[],mode:'normal',release:null,getConfig:()=>copy(config),hasKey:id=>vault.has(id)}
+ const originalFetch=window.fetch.bind(window)
+ window.fetch=(input,init)=>{
+  const url=new URL(typeof input==='string'?input:input.url,location.href),method=(init?.method||'GET').toUpperCase()
+  if(url.origin!==location.origin){mock.foreignFetches++;throw Error('External provider fetch forbidden in relay UI fixture')}
+  if(url.pathname.startsWith('/api/')&&method!=='GET'){mock.writes.push(url.pathname);throw Error('Household writes forbidden in relay UI fixture')}
+  return originalFetch(input,init)
+ }
+ const blobs=new Map(),create=URL.createObjectURL.bind(URL),revoke=URL.revokeObjectURL.bind(URL)
+ URL.createObjectURL=blob=>{const url=create(blob);blobs.set(url,blob);return url}
+ URL.revokeObjectURL=url=>{blobs.delete(url);revoke(url)}
+ const click=HTMLAnchorElement.prototype.click
+ HTMLAnchorElement.prototype.click=function(){
+  if(this.download){const blob=blobs.get(this.href);mock.downloads.push({name:this.download,type:blob?.type,content:blob?.text()});return}
+  return click.call(this)
+ }
+ window.CefSharp={BindObjectAsync:async()=>{}}
+ window.householdSync={invoke:async()=>JSON.stringify({ok:true,data:{enabled:false,devices:[],revision:'synthetic'}})}
+ const ok=data=>JSON.stringify({ok:true,data})
+ window.householdAi={invoke:async raw=>{
+  const request=JSON.parse(raw),body=request.body||{};mock.calls.push(copy(request))
+  switch(request.action){
+   case 'capabilities':return ok({version:2,actions:['capabilities','config.get','config.save','config.select','models.list','chat.generate','chat.cancel','history.load','history.save','history.clear'],features:['reasoning','model_catalog','streaming','history_v2','chat_selection','relay_v3','anthropic_messages','auth_modes','codex_models'],stream_events:['start','delta','complete','error','cancelled']})
+   case 'config.get':return ok(copy(config))
+   case 'config.save':{
+    if(body.version!==3)throw Error('Relay-capable UI must write schema v3')
+    const profiles=body.profiles.map(p=>{
+     if(!['bearer','x_api_key'].includes(p.auth_type)||!['standard','codex'].includes(p.model_catalog_mode))throw Error('Explicit v3 modes required')
+     if(p.auth_type==='x_api_key'&&p.protocol!=='anthropic_messages')throw Error('Incompatible authentication')
+     if(p.key_action==='replace')vault.set(p.id,p.api_key)
+     else if(p.key_action==='clear')vault.delete(p.id)
+     const {key_action,api_key,...fields}=p;return {...copy(fields),has_key:vault.has(p.id)}
+    })
+    for(const id of vault.keys())if(!profiles.some(p=>p.id===id))vault.delete(id)
+    config={version:3,active_profile_id:body.active_profile_id,profiles};return ok(copy(config))
+   }
+   case 'models.list':{
+    const p=config.profiles.find(p=>p.id===body.profile_id);if(!p||!vault.has(p.id))throw Error('Models require a saved credential')
+    p.model_catalog=copy(catalog);p.models_fetched_at='2026-11-13T01:02:03.000Z'
+    return ok({response:{data:copy(catalog)},config:copy(config)})
+   }
+   case 'chat.generate':{
+    if(mock.mode==='hold')await new Promise(resolve=>{mock.release=resolve})
+    mock.release=null
+    const text=JSON.stringify({version:1,action:'ask',reply:'连接正常',document:null})
+    const response=body.request.path==='/messages'?{type:'message',role:'assistant',stop_reason:'end_turn',content:[{type:'text',text}]}:body.request.path==='/responses'?{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}:{choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]}
+    return ok({request_id:body.request_id,response})
+   }
+   case 'chat.cancel':return ok({request_id:body.request_id,cancelled:true})
+   default:throw Error('Unexpected native action in settings fixture: '+request.action)
+  }
+ }}
+})()

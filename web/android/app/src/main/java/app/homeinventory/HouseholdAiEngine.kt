@@ -61,7 +61,7 @@ internal class AiEngine(
         try{
             check(allowed)
             when(action){
-                "capabilities"->finish{AiData.keys(body);AiData.json("version" to 2,"actions" to JSONArray(ACTIONS),"features" to JSONArray(listOf("reasoning","model_catalog","streaming","timing","history_v2","chat_selection")),"stream_events" to JSONArray(listOf("start","delta","complete","error","cancelled")))}
+                "capabilities"->finish{AiData.keys(body);AiData.json("version" to 2,"actions" to JSONArray(ACTIONS),"features" to JSONArray(listOf("reasoning","model_catalog","streaming","timing","history_v2","chat_selection","relay_v3","anthropic_messages","auth_modes","codex_models")),"stream_events" to JSONArray(listOf("start","delta","complete","error","cancelled")))}
                 "chat.cancel"->finish{
                     AiData.keys(body,"request_id");val id=AiData.id(body.opt("request_id"))
                     val cancelled=synchronized(requestGate){active?.takeIf{it.id==id&&!it.terminal}?.let{it.cancel.cancel();true}?:false}
@@ -161,7 +161,7 @@ internal class AiEngine(
     }
     companion object {
         val ACTIONS=listOf("capabilities","config.get","config.save","config.select","models.list","chat.generate","chat.cancel","history.load","history.save","history.clear")
-        fun safeCode(code:String)=if(code in setOf("unavailable","unsupported","stream_unsupported","invalid_configuration","invalid_native_response","invalid_response","cancelled","unauthorized","rate_limited","model_not_found","network_error","storage_error","busy"))code else "request_failed"
+        fun safeCode(code:String)=if(code in setOf("unavailable","unsupported","stream_unsupported","invalid_configuration","invalid_native_response","invalid_response","cancelled","unauthorized","rate_limited","model_not_found","endpoint_or_model_not_found","network_error","storage_error","busy"))code else "request_failed"
         fun failure(code:String):JSONObject=AiData.json("ok" to false,"error" to AiData.json("code" to safeCode(code)))
     }
 }

@@ -116,6 +116,7 @@ export function parseAssistantResponse(protocol:AiProtocol,response:unknown,mode
 function request(profile:AiProfile,messages:AiMessage[],instructions:string):AiHttpRequest{
  const params=aiReasoningParameters(profile)
  if(!profile.model.trim())throw new AiError('invalid_configuration')
+ if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:instructions,messages:messages.map(m=>({role:m.role,content:m.content})),max_tokens:4096,stream:false}}
  if(profile.protocol==='responses'){const body:Record<string,unknown>={model:profile.model,instructions,input:messages.map(m=>({role:m.role,content:m.content})),store:false,stream:false,...params};if(aiUsesJsonMode(profile))body.text={format:{type:'json_object'}};return {path:'/responses',body}}
  if(profile.protocol!=='chat_completions')throw new AiError('invalid_configuration')
  const body:Record<string,unknown>={model:profile.model,messages:[{role:'system',content:instructions},...messages.map(m=>({role:m.role,content:m.content}))],stream:false,...params};if(aiUsesJsonMode(profile))body.response_format={type:'json_object'};return {path:'/chat/completions',body}

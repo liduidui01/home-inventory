@@ -14,21 +14,23 @@
   CefSharp.PostMessage(JSON.stringify({channel:'household-ai-v1',id,request:JSON.stringify({action,body})}))
  })
  try{
-  await wait(()=>document.querySelector('[data-section="data"]'))
-  document.querySelector('[data-section="data"]').click()
+  await wait(()=>document.querySelector('[data-section="ai"]'))
+  document.querySelector('[data-section="ai"]').click()
   await wait(()=>button('添加连接')&&!button('添加连接').disabled)
   const backup=async()=>{const r=await fetch('/api/v1/backup');if(!r.ok)throw Error('backup failed');return (await r.json()).data}
   const before=JSON.stringify(await backup())
   check(typeof CefSharp.PostMessage==='function','real CEF PostMessage is available')
-  const cap=await command('capabilities');check(cap.ok&&cap.data.version===2&&cap.data.actions.includes('config.select')&&['streaming','timing','chat_selection','history_v2'].every(feature=>cap.data.features.includes(feature))&&cap.data.stream_events.length===5,'native capabilities and model-selection/history-v2 support reach the main frame')
+  const cap=await command('capabilities');check(cap.ok&&cap.data.version===2&&cap.data.actions.includes('config.select')&&['streaming','timing','chat_selection','history_v2','relay_v3','anthropic_messages','auth_modes','codex_models'].every(feature=>cap.data.features.includes(feature))&&cap.data.stream_events.length===5,'native capabilities and v3 relay/model-selection/history-v2 support reach the main frame')
   const phase=new URL(location.href).searchParams.get('phase')
   if(phase==='first'){
    check((await command('config.get')).data.profiles.length===0,'first run begins with empty native configuration')
    button('添加连接').click();await wait(()=>document.querySelector('[name="ai-name"]'))
-   field('ai-name','Windows 合成连接');field('ai-provider','custom');field('ai-base-url','https://example.invalid/v1');field('ai-model','gpt-5.5');field('ai-api-key','synthetic-cef-key-only')
+   check(['gptch-gpt','gptch-claude','hx-gpt','hx-claude','hx-antigravity'].every(id=>[...document.querySelector('[name="ai-provider"]').options].some(option=>option.value===id)),'actual Vue form offers all five relay presets')
+   field('ai-name','Windows 合成连接');field('ai-provider','custom');field('ai-protocol','responses');field('ai-base-url','https://example.invalid/v1');field('ai-model','gpt-5.5');field('ai-key-action','replace')
+   await wait(()=>document.querySelector('[name="ai-api-key"]'));field('ai-api-key','synthetic-cef-key-only')
    document.querySelector('.ai-config-form').requestSubmit()
    await wait(()=>document.querySelector('.ai-connection-settings').innerText.includes('AI 连接配置已保存'))
-   check(document.querySelector('.ai-key-state')?.innerText.includes('不会在此回显'),'actual Vue form saves native key without displaying it')
+   check(document.querySelector('.ai-key-state')?.innerText.includes('密钥不会回显'),'actual Vue form saves native key without displaying it')
    const generationResponse=await fetch('/api/v1/ai/context');if(!generationResponse.ok)throw Error('AI context failed')
    const generation=(await generationResponse.json()).generation
    const setupDraft={version:1,action:'setup_draft',reply:'',document:{format:'household-import',version:1,metadata:['CEF单间','CEF单间 / 置物架','CEF单间 / 置物架 / 第1层','CEF单间 / 置物架 / 第2层'].map(value=>({kind:'location',value})),items:[]}}
@@ -40,6 +42,7 @@
    check((await command('history.load')).data.conversations[0].messages[0].content==='合成聊天\n仅保存在本机。','encrypted chat history survives process restart')
   }
   const config=await command('config.get')
+  check(config.ok&&config.data.version===3&&config.data.profiles[0].auth_type==='bearer'&&config.data.profiles[0].model_catalog_mode==='standard','actual CEF saves and restores explicit relay v3 modes')
   check(config.ok&&config.data.profiles[0].has_key&&!JSON.stringify(config).includes('synthetic-cef-key-only')&&!JSON.stringify(config).includes('secret_ref'),'configuration replies expose neither key nor storage reference')
   const progress=[]
   const rejected=await command('chat.generate',{profile_id:config.data.profiles[0].id,request_id:'cef_stream_validation',purpose:'answer',request:{path:'/responses',body:{model:'wrong-model-never-sent',instructions:'synthetic',input:[],store:false,stream:true}}},event=>progress.push(event))

@@ -17,6 +17,7 @@ def main():
     key=signing/'release.p12';password=signing/'password.txt'
     if not key.is_file() or not password.is_file() or not key.stat().st_size or not password.read_text().strip():
         raise RuntimeError('Original Android signing key/password is missing; refusing to create a replacement release identity')
+    subprocess.run([sys.executable,str(ROOT/'scripts/build-ai-guide.py')],check=True)
     if not (setup.TOOLS/'sdk/build-tools/36.0.0/apksigner').is_file():setup.main()
     env=setup.environment()
     env.update(HOUSEHOLD_KEYSTORE_FILE=str(key),HOUSEHOLD_KEYSTORE_PASSWORD=password.read_text().strip(),HOUSEHOLD_KEY_ALIAS='household')

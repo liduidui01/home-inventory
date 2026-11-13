@@ -41,8 +41,9 @@ namespace HomeInventory.Desktop
         internal async Task<object> Models(AiEndpoint endpoint, CancellationToken token)
         {
             string prefix = ValidateEndpoint(endpoint, false);
-            object response = await Send(endpoint, prefix + "/models", null, modelsTimeout, true, token).ConfigureAwait(false);
-            return SyncJson.Map("response", response);
+            string suffix = endpoint.ModelCatalogMode == "codex" ? "/models?client_version=0.158.0" : "/models";
+            object response = await Send(endpoint, prefix + suffix, null, modelsTimeout, true, token).ConfigureAwait(false);
+            return SyncJson.Map("response", AiModels.NormalizeCatalog(response));
         }
 
         internal async Task<object> Generate(AiEndpoint endpoint, string requestId,
@@ -51,7 +52,7 @@ namespace HomeInventory.Desktop
             if (purpose != "intent" && purpose != "answer") throw new AiFault("invalid_configuration");
             string prefix = ValidateEndpoint(endpoint, true);
             if (AiData.Id(requestId) != requestId) throw new AiFault("invalid_configuration");
-            string path = endpoint.Protocol == "responses" ? "/responses" : "/chat/completions";
+            string path = endpoint.Protocol == "responses" ? "/responses" : endpoint.Protocol == "anthropic_messages" ? "/messages" : "/chat/completions";
             byte[] body = GenerationBody(endpoint, request, path, purpose);
             bool streaming = (bool)AiData.Object(AiData.Get(request, "body"))["stream"];
             var timing = new AiTiming(body.Length);
@@ -63,10 +64,10 @@ namespace HomeInventory.Desktop
                 object response = await Send(endpoint, prefix + path, body, generationTimeout, false, token, timing,
                     streaming, endpoint.Protocol, delta).ConfigureAwait(false);
                 var result = SyncJson.Map("request_id", requestId, "response", response);
-                if (purpose == "answer") {
+                if (purpose == "answer" || endpoint.Protocol == "anthropic_messages") {
                     string text = AnswerText(endpoint.Protocol, AiData.Object(response, "invalid_response"));
-                    if (!streaming) delta(text);
-                    result["response"] = AnswerResponse(endpoint.Protocol, text); result["text"] = text;
+                    if (!streaming && purpose == "answer") delta(text);
+                    result["response"] = AnswerResponse(endpoint.Protocol, text); if (purpose == "answer") result["text"] = text;
                 }
                 result["timing"] = timing.Finish(); return result;
             } catch (AiFault fault) { fault.Timing = timing.Finish(); throw; }
@@ -75,7 +76,8 @@ namespace HomeInventory.Desktop
         private static string ValidateEndpoint(AiEndpoint endpoint, bool requireModel)
         {
             if (endpoint == null) throw new AiFault("invalid_configuration");
-            if (endpoint.Protocol != "responses" && endpoint.Protocol != "chat_completions") throw new AiFault("invalid_configuration");
+            if (endpoint.Protocol != "responses" && endpoint.Protocol != "chat_completions" && endpoint.Protocol != "anthropic_messages") throw new AiFault("invalid_configuration");
+            AiData.RelayModes(endpoint.Protocol, endpoint.AuthType, endpoint.ModelCatalogMode);
             string model = AiData.Text(endpoint.Model, 200, !requireModel, false);
             if (model != model.Trim()) throw new AiFault("invalid_configuration");
             if (AiData.Secret(endpoint.Key) != endpoint.Key) throw new AiFault("invalid_configuration");
@@ -110,6 +112,13 @@ namespace HomeInventory.Desktop
                         AiData.Keys(text, "format");
                         JsonFormat(AiData.Get(text, "format"));
                     }
+                }
+                else if (endpoint.Protocol == "anthropic_messages")
+                {
+                    AiData.Keys(body, "model", "system", "messages", "max_tokens", "stream");
+                    if (!(AiData.Get(body, "system") is string) || !Object.Equals(AiData.Get(body, "max_tokens"), 4096)) throw new AiFault("invalid_configuration");
+                    Conversation(AiData.Get(body, "messages"), false);
+                    if (AiData.Array(body["messages"]).Length == 0) throw new AiFault("invalid_configuration");
                 }
                 else
                 {
@@ -167,7 +176,9 @@ namespace HomeInventory.Desktop
                     CancellationToken token = linked.Token;
                     token.ThrowIfCancellationRequested();
                     // A new message owns its own credential; no shared/default headers or cookie state.
-                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Key);
+                    if (endpoint.AuthType == "x_api_key") request.Headers.Add("x-api-key", endpoint.Key);
+                    else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.Key);
+                    if (endpoint.Protocol == "anthropic_messages") request.Headers.Add("anthropic-version", "2023-06-01");
                     request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(streaming ? "text/event-stream" : "application/json"));
                     if (body != null)
                     {
@@ -183,7 +194,7 @@ namespace HomeInventory.Desktop
                         int status = (int)response.StatusCode;
                         if (status == 401 || status == 403) throw new AiFault("unauthorized");
                         if (status == 429) throw new AiFault("rate_limited");
-                        if (status == 404) throw new AiFault(models ? "unsupported" : "model_not_found");
+                        if (status == 404) throw new AiFault("endpoint_or_model_not_found");
                         if (status < 200 || status >= 300) throw new AiFault("request_failed");
                         if (response.Content == null || response.Content.Headers.ContentLength > AiData.Limit)
                             throw new AiFault("invalid_response");
@@ -243,6 +254,18 @@ namespace HomeInventory.Desktop
                             text.Append((string)part["text"]);
                         }
                     }
+                } else if (protocol == "anthropic_messages") {
+                    if (!Object.Equals(AiData.Get(raw, "type"), "message") || !Object.Equals(AiData.Get(raw, "role"), "assistant") ||
+                        !Object.Equals(AiData.Get(raw, "stop_reason"), "end_turn") || Refused(AiData.Get(raw, "refusal")) ||
+                        AiData.Get(raw, "incomplete_details") != null || HasTools(raw) ||
+                        (raw.ContainsKey("status") && !Object.Equals(raw["status"], "completed"))) throw new AiFault("invalid_response");
+                    foreach (object content in AiData.Array(AiData.Get(raw, "content"), "invalid_response")) {
+                        var part = AiData.Object(content, "invalid_response"); string type = AiData.Get(part, "type") as string;
+                        if (Refused(AiData.Get(part, "refusal")) || HasTools(part)) throw new AiFault("invalid_response");
+                        if (type == "thinking" || type == "redacted_thinking") continue;
+                        if (type != "text" || Refused(AiData.Get(part, "refusal")) || !(AiData.Get(part, "text") is string)) throw new AiFault("invalid_response");
+                        text.Append((string)part["text"]);
+                    }
                 } else {
                     object[] choices = AiData.Array(AiData.Get(raw, "choices"), "invalid_response");
                     if (choices.Length != 1) throw new AiFault("invalid_response");
@@ -258,10 +281,12 @@ namespace HomeInventory.Desktop
         }
         private static bool Refused(object value) { return value != null && (!(value is string) || ((string)value).Length != 0); }
         private static bool NonemptyTools(object value) { return value != null && (!(value is object[]) || ((object[])value).Length != 0); }
+        private static bool HasTools(Dictionary<string, object> value) { return AiData.Get(value, "function_call") != null || NonemptyTools(AiData.Get(value, "tool_calls")); }
         private static void ValidateText(string text)
         { try { if (new UTF8Encoding(false, true).GetByteCount(text) > AiData.Limit) throw new AiFault("invalid_response"); } catch { throw new AiFault("invalid_response"); } }
         private static Dictionary<string, object> AnswerResponse(string protocol, string text)
         {
+            if (protocol == "anthropic_messages") return SyncJson.Map("type", "message", "role", "assistant", "stop_reason", "end_turn", "content", new object[] { SyncJson.Map("type", "text", "text", text) });
             return protocol == "responses"
                 ? SyncJson.Map("status", "completed", "output", new object[] { SyncJson.Map("type", "message", "role", "assistant", "status", "completed", "content", new object[] { SyncJson.Map("type", "output_text", "text", text) }) })
                 : SyncJson.Map("choices", new object[] { SyncJson.Map("index", 0, "finish_reason", "stop", "message", SyncJson.Map("role", "assistant", "content", text)) });
@@ -303,6 +328,7 @@ namespace HomeInventory.Desktop
             private readonly string protocol; private readonly Action<string> delta;
             private readonly StringBuilder line = new StringBuilder(), data = new StringBuilder(), text = new StringBuilder();
             private bool carriageReturn, initial = true, stopped, hasData; private string eventName;
+            private bool messageStarted, messageEnded, blockOpen; private int nextBlock; private string blockType;
             internal bool Completed; internal string Text { get { return text.ToString(); } }
             internal AiEvents(string protocol, Action<string> delta) { this.protocol = protocol; this.delta = delta; }
             internal void Feed(char[] chars, int count)
@@ -338,7 +364,8 @@ namespace HomeInventory.Desktop
                 if (AiData.Get(raw, "error") != null) throw new AiFault("invalid_response");
                 if (protocol == "chat_completions") { Chat(raw); return; }
                 string type = AiData.Get(raw, "type") as string;
-                if (type == null || (!String.IsNullOrEmpty(name) && name != "message" && name != type)) throw new AiFault("invalid_response");
+                if (type == null || (!String.IsNullOrEmpty(name) && name != type && (protocol == "anthropic_messages" || name != "message"))) throw new AiFault("invalid_response");
+                if (protocol == "anthropic_messages") { Messages(raw, type); return; }
                 if (type == "response.output_text.delta") {
                     if (!(AiData.Get(raw, "delta") is string)) throw new AiFault("invalid_response"); Append((string)raw["delta"]); return;
                 }
@@ -369,6 +396,54 @@ namespace HomeInventory.Desktop
                     case "response.reasoning_text.delta": case "response.reasoning_text.done": return;
                     default: throw new AiFault("invalid_response");
                 }
+            }
+            private void Messages(Dictionary<string, object> raw, string type)
+            {
+                if (Refused(AiData.Get(raw, "refusal")) || HasTools(raw) || AiData.Get(raw, "incomplete_details") != null) throw new AiFault("invalid_response");
+                if (type == "ping") return;
+                if (type == "message_start") {
+                    var message = AiData.Object(AiData.Get(raw, "message"), "invalid_response");
+                    if (messageStarted || !Object.Equals(AiData.Get(message, "type"), "message") || !Object.Equals(AiData.Get(message, "role"), "assistant") ||
+                        AiData.Get(message, "stop_reason") != null || Refused(AiData.Get(message, "refusal")) ||
+                        AiData.Get(message, "incomplete_details") != null || HasTools(message) ||
+                        (message.ContainsKey("status") && !Object.Equals(message["status"], "in_progress")) ||
+                        AiData.Array(AiData.Get(message, "content"), "invalid_response").Length != 0) throw new AiFault("invalid_response");
+                    messageStarted = true; return;
+                }
+                if (!messageStarted) throw new AiFault("invalid_response");
+                if (type == "message_stop") {
+                    if (!messageEnded || blockOpen || text.ToString().Trim().Length == 0) throw new AiFault("invalid_response");
+                    Completed = true; return;
+                }
+                if (messageEnded) throw new AiFault("invalid_response");
+                if (type == "message_delta") {
+                    var change = AiData.Object(AiData.Get(raw, "delta"), "invalid_response");
+                    if (blockOpen || !Object.Equals(AiData.Get(change, "stop_reason"), "end_turn") || Refused(AiData.Get(change, "refusal")) ||
+                        AiData.Get(change, "incomplete_details") != null || HasTools(change) ||
+                        (change.ContainsKey("status") && !Object.Equals(change["status"], "completed"))) throw new AiFault("invalid_response");
+                    messageEnded = true; return;
+                }
+                if (!(AiData.Get(raw, "index") is int) || (int)raw["index"] != nextBlock) throw new AiFault("invalid_response");
+                if (type == "content_block_start") {
+                    var part = AiData.Object(AiData.Get(raw, "content_block"), "invalid_response");
+                    blockType = AiData.Get(part, "type") as string;
+                    if (blockOpen || (blockType != "text" && blockType != "thinking" && blockType != "redacted_thinking") || Refused(AiData.Get(part, "refusal")) || HasTools(part)) throw new AiFault("invalid_response");
+                    blockOpen = true;
+                    if (blockType == "text") { if (!(AiData.Get(part, "text") is string)) throw new AiFault("invalid_response"); Append((string)part["text"]); }
+                    return;
+                }
+                if (!blockOpen) throw new AiFault("invalid_response");
+                if (type == "content_block_stop") { blockOpen = false; nextBlock++; return; }
+                if (type == "content_block_delta") {
+                    var change = AiData.Object(AiData.Get(raw, "delta"), "invalid_response"); string kind = AiData.Get(change, "type") as string;
+                    if (Refused(AiData.Get(change, "refusal")) || HasTools(change)) throw new AiFault("invalid_response");
+                    if (blockType == "text") {
+                        if (kind != "text_delta" || !(AiData.Get(change, "text") is string) || Refused(AiData.Get(change, "refusal"))) throw new AiFault("invalid_response");
+                        Append((string)change["text"]); return;
+                    }
+                    if (blockType == "thinking" && ((kind == "thinking_delta" && AiData.Get(change, "thinking") is string) || (kind == "signature_delta" && AiData.Get(change, "signature") is string))) return;
+                }
+                throw new AiFault("invalid_response");
             }
             private void Chat(Dictionary<string, object> raw)
             {

@@ -4,16 +4,17 @@ import {ChevronDown,Settings2} from 'lucide-vue-next'
 import {aiReasoningOptions} from '../ai/models'
 import type {AiProfile,AiReasoning} from '../ai/types'
 const props=defineProps<{profile:AiProfile|null;profiles:AiProfile[];canSelect:boolean;busy:boolean;apply:(selection:{profile_id:string;model:string;reasoning:AiReasoning})=>Promise<boolean>}>()
-const open=ref(false),profileId=ref(''),model=ref(''),reasoning=ref('default'),manual=ref(false),applying=ref(false)
+const open=ref(false),profileId=ref(''),model=ref(''),reasoning=ref('default'),manual=ref(false),applying=ref(false),search=ref('')
 const trigger=ref<HTMLButtonElement>(),panelHeight=ref(320)
 const selected=computed(()=>props.profiles.find(value=>value.id===profileId.value)??null)
 const options=computed(()=>selected.value?aiReasoningOptions({...selected.value,model:model.value}):[])
 const models=computed(()=>{const p=selected.value;return p?[...new Set([p.model,...(p.model_catalog??[]).map(value=>value.id)].filter(Boolean))]:[]})
+const filteredModels=computed(()=>models.value.filter(id=>{const name=selected.value?.model_catalog?.find(m=>m.id===id)?.name??'';return (id+' '+name).toLowerCase().includes(search.value.toLowerCase())}))
 function adopt(){profileId.value=props.profile?.id??props.profiles[0]?.id??'';model.value=selected.value?.model??'';const r=selected.value?.reasoning;reasoning.value=r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default';manual.value=false}
 function fitPanel(){const transcript=trigger.value?.closest('.ai-chat')?.querySelector('.ai-transcript');if(transcript)panelHeight.value=Math.max(44,Math.floor(transcript.getBoundingClientRect().height)-12)}
 function toggle(){if(!open.value){adopt();fitPanel()}open.value=!open.value}
 function close(){open.value=false;void nextTick(()=>trigger.value?.focus({preventScroll:true}))}
-function changeProfile(){model.value=selected.value?.model??'';const r=selected.value?.reasoning;reasoning.value=r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default';manual.value=false}
+function changeProfile(){search.value='';model.value=selected.value?.model??'';const r=selected.value?.reasoning;reasoning.value=r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default';manual.value=false}
 watch(options,value=>{if(!value.some(option=>option.value===reasoning.value))reasoning.value='default'})
 watch(()=>props.profile,()=>{if(!open.value)adopt()})
 function dismissPanel(event:Event){if(open.value){event.preventDefault();if(!applying.value)close()}}
@@ -33,7 +34,8 @@ async function apply(){
    <template v-if="canSelect||busy">
     <p>应用后用于下一次发送。已发出的请求保持原模型。</p>
     <label>AI 连接<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="changeProfile"><option v-for="value in profiles" :key="value.id" :value="value.id">{{value.name}}{{value.has_key?'':' · 尚未设置密钥'}}</option></select></label>
-    <label v-if="!manual">模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying"><option v-if="!models.length" value="">请选择或手填模型</option><option v-for="value in models" :key="value" :value="value">{{value}}</option></select></label>
+    <label v-if="!manual">搜索此连接的模型<input v-model="search" name="ai-chat-model-search" type="search" placeholder="模型名称或精确编号" :disabled="busy||applying"/></label>
+    <label v-if="!manual">模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying"><option v-if="!models.length" value="">请选择或手填模型</option><option v-if="model&&!filteredModels.includes(model)" :value="model">{{model}}（当前选择）</option><optgroup :label="selected?.name||'当前连接'"><option v-for="value in filteredModels" :key="value" :value="value">{{value}}</option></optgroup></select></label>
     <label v-else>模型编号<input v-model="model" name="ai-chat-model-manual" maxlength="200" autocomplete="off" :disabled="busy||applying"/></label>
     <button type="button" class="ai-model-manual" :disabled="busy||applying" @click="manual=!manual">{{manual?'返回已缓存模型':'手填其他模型编号'}}</button>
     <label>思考设置<select v-model="reasoning" name="ai-chat-reasoning" :disabled="busy||applying"><option v-for="option in options" :key="option.value" :value="option.value">{{option.label}}</option></select></label>
@@ -41,7 +43,7 @@ async function apply(){
     <footer><button type="button" class="button secondary" :disabled="applying" @click="close">取消</button><button type="button" class="button primary" :disabled="!canSelect||applying||!model.trim()" @click="apply">{{applying?'正在应用…':'应用选择'}}</button></footer>
    </template>
    <p v-else>当前暂不能切换模型。若有待核对的登记，请先核对结果；旧版 AI 组件可在连接设置中选择模型。</p>
-   <RouterLink class="ai-model-settings" to="/settings?section=data">连接设置</RouterLink>
+   <RouterLink class="ai-model-settings" to="/settings?section=ai">管理连接与配置指南 →</RouterLink>
   </section>
  </div>
 </template>

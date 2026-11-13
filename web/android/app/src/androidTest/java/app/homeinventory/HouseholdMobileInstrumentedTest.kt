@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
 import android.webkit.WebView
+import android.view.MotionEvent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -199,7 +200,10 @@ class HouseholdMobileInstrumentedTest {
             webView.loadUrl(localEntry + "?mobile-instrumented=stage9#/settings")
         }
         awaitJs("location.hash==='#/settings' && history.state && history.state.back===null && " +
-            "!!document.querySelector('.android-shell .mobile-back')")
+            "!!document.querySelector('.android-shell .mobile-back') && " +
+            "document.documentElement.classList.contains('android-app') && " +
+            "!!document.querySelector('.settings-content') && document.querySelector('.settings-content').getAttribute('aria-busy')==='false' && " +
+            "!!document.querySelector('.ai-connection-settings') && document.querySelector('.ai-connection-settings').getAttribute('aria-busy')==='false'")
         nativeBack()
         awaitJs("location.hash==='#/home' && !!document.querySelector('.mobile-home')")
         nativeBack()
@@ -216,7 +220,32 @@ class HouseholdMobileInstrumentedTest {
         val viewportHeight = "(window.visualViewport?window.visualViewport.height:innerHeight)"
         val height = js(viewportHeight).toDouble()
         js("(()=>{window.__mobileBackEvents=0;window.addEventListener('household-back',()=>window.__mobileBackEvents++);" +
-            "document.querySelector('#home-search').focus();return true})()")
+            "return true})()")
+        assertTrue("Search must have foreground window focus before requesting IME", until {
+            var focused = false
+            instrumentation.runOnMainSync { focused = activity.hasWindowFocus() }
+            focused
+        })
+        // WebView needs a trusted touch to establish the served input connection.
+        val search = JSONObject(js("(()=>{const r=document.querySelector('#home-search').getBoundingClientRect();" +
+            "return {x:r.left+r.width/2,y:r.top+r.height/2,width:innerWidth}})()"))
+        var tapX = 0f
+        var tapY = 0f
+        instrumentation.runOnMainSync {
+            val position = IntArray(2).also { webView.getLocationOnScreen(it) }
+            val scale = webView.width / search.getDouble("width")
+            tapX = (position[0] + search.getDouble("x") * scale).toFloat()
+            tapY = (position[1] + search.getDouble("y") * scale).toFloat()
+        }
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, tapX, tapY, 0)
+        val up = MotionEvent.obtain(downTime, downTime + 70, MotionEvent.ACTION_UP, tapX, tapY, 0)
+        try {
+            instrumentation.sendPointerSync(down)
+            SystemClock.sleep(70)
+            instrumentation.sendPointerSync(up)
+        } finally { down.recycle(); up.recycle() }
+        awaitJs("document.activeElement && document.activeElement.id==='home-search'")
         instrumentation.runOnMainSync {
             webView.requestFocus()
             WindowCompat.getInsetsController(activity.window, webView).show(WindowInsetsCompat.Type.ime())

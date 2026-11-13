@@ -51,6 +51,7 @@ try{
  mock().drafts.push({version:1,action:'setup_draft',reply:'',document:{format:'household-import',version:1,metadata:paths.map(value=>({kind:'location',value})),items:[]}})
  fill('ai-message','合成房间有一个65层储物柜');await sleep(30);b('发送').click();await wait(()=>d().querySelector('.ai-setup-preview')&&!d().querySelector('[name=ai-message]').disabled,'长收纳草稿未出现')
  check(!!d().querySelector('.ai-transcript .ai-setup-preview'),'长初始化预览位于消息滚动区，不挤占固定输入区')
+ const pathsDisclosure=d().querySelector('details.setup-path-section');check(pathsDisclosure&&!pathsDisclosure.open,'长收纳路径默认摘要，完整路径可展开核对');pathsDisclosure.open=true;
  for(const [width,height] of [[1440,900],[1280,600],[375,667],[320,568]]){
   frame.style.width=width+'px';frame.style.height=height+'px';await sleep(70)
   const input=d().querySelector('[name=ai-message]').getBoundingClientRect(),send=b('发送').getBoundingClientRect(),transcript=d().querySelector('.ai-transcript')

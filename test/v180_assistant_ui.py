@@ -50,7 +50,7 @@ const timer=setInterval(()=>{const d=f.contentDocument,w=f.contentWindow,input=d
                 raise AssertionError('Unified UI failed; see ' + str(evidence))
             assert client.call('/backup')['data'] == before
             print('PASS all 12 household backup tables unchanged')
-            output = ROOT / '.release/v180-stage4-visual'
+            output = Path(os.environ.get('HOME_INVENTORY_VISUAL_DIR', ROOT / '.release/v180-stage4-visual'))
             output.mkdir(exist_ok=True)
             for width, height in [(1440, 900), (1280, 600), (375, 667), (320, 568)]:
                 target = output / f'assistant-preview-{width}x{height}.png'

@@ -20,6 +20,7 @@ function refused(value:unknown):boolean{return value!=null&&(typeof value!=='str
 export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],context:AiOrganizerContext):AiHttpRequest{
  if(!text(profile.model))throw new AiError('invalid_configuration','请先选择或填写模型编号。')
  const organized=buildOrganizerMessages(messages,context)
+ if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:organized[0]!.content,messages:organized.slice(1),max_tokens:4096,stream:false}}
  if(profile.protocol==='responses'){
   const body:Record<string,unknown>={model:profile.model,instructions:organized[0]!.content,input:organized.slice(1),store:false,stream:false}
   Object.assign(body,aiReasoningParameters(profile))
@@ -40,6 +41,7 @@ export function buildAiAnswerRequest(profile:AiProfile,messages:AiMessage[],inst
  if(!text(profile.model)||typeof instructions!=='string'||!instructions.trim()||!Array.isArray(messages)||messages.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string'))throw new AiError('invalid_configuration')
  const params=aiReasoningParameters(profile),stream=!profile.compatibility_mode
  const conversation=messages.map(m=>({role:m.role,content:m.content}))
+ if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:instructions,messages:conversation,max_tokens:4096,stream}}
  if(profile.protocol==='responses')return {path:'/responses',body:{model:profile.model,instructions,input:conversation,store:false,stream,...params}}
  if(profile.protocol==='chat_completions')return {path:'/chat/completions',body:{model:profile.model,messages:[{role:'system',content:instructions},...conversation],stream,...params}}
  throw new AiError('invalid_configuration')
@@ -47,7 +49,7 @@ export function buildAiAnswerRequest(profile:AiProfile,messages:AiMessage[],inst
 
 export function parseAiAnswer(protocol:AiProtocol,response:unknown):string{
  try{
-  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):invalid()
+  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):protocol==='anthropic_messages'?anthropicText(response):invalid()
   if(!content.trim()||new TextEncoder().encode(content).byteLength>8*1024*1024)invalid()
   return content
  }catch{throw new AiError('invalid_response')}
@@ -120,10 +122,21 @@ function completionsText(raw:unknown):string{
  if(message.role!=='assistant'||typeof message.content!=='string'||refused(message.refusal)||(message.tool_calls!=null&&(!Array.isArray(message.tool_calls)||message.tool_calls.length!==0))||message.function_call!=null)invalid()
  return message.content
 }
+function anthropicText(raw:unknown):string{
+ if(!object(raw)||raw.type!=='message'||raw.role!=='assistant'||raw.stop_reason!=='end_turn'||raw.error!=null||!Array.isArray(raw.content))invalid()
+ const chunks:string[]=[]
+ for(const part of raw.content){
+  if(!object(part))invalid()
+  if(part.type==='thinking'||part.type==='redacted_thinking')continue
+  if(part.type!=='text'||typeof part.text!=='string')invalid()
+  chunks.push(part.text)
+ }
+ return chunks.join('')
+}
 
 export function parseAiResponse(protocol:AiProtocol,response:unknown,mode:AiMode):AiDraft{
  try{
-  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):invalid()
+  const content=protocol==='responses'?responsesText(response):protocol==='chat_completions'?completionsText(response):protocol==='anthropic_messages'?anthropicText(response):invalid()
   if(!content.trim())invalid()
   return parseAiDraft(JSON.parse(content),mode)
  }catch{throw new AiError('invalid_response')}
