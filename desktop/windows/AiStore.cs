@@ -218,8 +218,10 @@ namespace HomeInventory.Desktop
                 body = AiData.Object(body); AiData.Keys(body, "document");
                 // Authenticate and validate the prior file before replacing it.
                 // A corrupt history needs an explicit clear, never an implicit reset.
-                LoadHistory();
-                object document = History(AiData.Object(AiData.Get(body, "document")));
+                var previous = AiData.Object(LoadHistory());
+                var incoming = AiData.Object(AiData.Get(body, "document"));
+                if ((int)previous["version"] == 3 && AiData.ConfigVersion(incoming) < 3) throw new AiFault("invalid_configuration");
+                object document = History(incoming);
                 byte[] plain = SyncJson.Utf8.GetBytes(SyncJson.Encode(document));
                 if (plain.Length > HistoryLimit) throw new AiFault("invalid_configuration");
                 try
@@ -374,7 +376,8 @@ namespace HomeInventory.Desktop
         private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
         private static Dictionary<string, object> EmptyHistory() { return SyncJson.Map("version", 2, "conversations", new object[0]); }
 
-        // v1/v2 history is deliberately a data-only subset, never an action receipt:
+        // All history remains data only, never an action receipt:
+        // v3 additionally admits organize/organize_draft and a full import document.
         // conversations: id/mode/messages + optional title/updated_at/draft;
         // messages: id/role + optional content/created_at/action_id/generation;
         // v2 additionally permits validated, informational execution metadata.
@@ -385,7 +388,6 @@ namespace HomeInventory.Desktop
         private static Dictionary<string, object> History(Dictionary<string, object> raw)
         {
             AiData.Keys(raw, "version", "conversations"); int version = AiData.ConfigVersion(raw);
-            if (version > 2) throw new AiFault("invalid_configuration");
             object[] input = AiData.Array(AiData.Get(raw, "conversations"));
             if (input.Length > 100) throw new AiFault("invalid_configuration");
             var conversations = new List<object>(); var conversationIds = new HashSet<string>(StringComparer.Ordinal);
@@ -394,7 +396,7 @@ namespace HomeInventory.Desktop
                 var item = AiData.Object(value);
                 AiData.Keys(item, "id", "mode", "messages", "title", "updated_at", "draft");
                 string mode = HText(AiData.Get(item, "mode"), true);
-                if (mode != "daily" && mode != "setup") throw new AiFault("invalid_configuration");
+                if (mode != "daily" && mode != "setup" && !(version == 3 && mode == "organize")) throw new AiFault("invalid_configuration");
                 var conversation = SyncJson.Map("id", HText(AiData.Get(item, "id"), true), "mode", mode);
                 if (!conversationIds.Add((string)conversation["id"])) throw new AiFault("invalid_configuration");
                 CopyText(item, conversation, "title", "updated_at");
@@ -416,7 +418,7 @@ namespace HomeInventory.Desktop
                 if (item.ContainsKey("draft")) conversation["draft"] = item["draft"] == null ? null : Draft(AiData.Object(item["draft"]), mode);
                 conversations.Add(conversation);
             }
-            var result = SyncJson.Map("version", 2, "conversations", conversations.ToArray());
+            var result = SyncJson.Map("version", version == 3 ? 3 : 2, "conversations", conversations.ToArray());
             if (SyncJson.Utf8.GetByteCount(SyncJson.Encode(result)) > HistoryLimit) throw new AiFault("invalid_configuration");
             return result;
         }
@@ -436,7 +438,9 @@ namespace HomeInventory.Desktop
 
         private static object Draft(Dictionary<string, object> raw, string mode)
         {
-            AiData.Keys(raw, "version", "action", "reply", "document"); AiData.Version(raw);
+            if (mode == "organize" && Object.Equals(AiData.Get(raw, "action"), "organize_draft")) AiData.Keys(raw, "version", "action", "reply", "document", "excluded");
+            else AiData.Keys(raw, "version", "action", "reply", "document");
+            AiData.Version(raw);
             string action = HText(AiData.Get(raw, "action"), true), reply = HText(AiData.Get(raw, "reply"), false);
             if (!raw.ContainsKey("document")) throw new AiFault("invalid_configuration");
             if (action == "ask")
@@ -444,21 +448,33 @@ namespace HomeInventory.Desktop
                 if (reply.Trim().Length == 0 || raw["document"] != null) throw new AiFault("invalid_configuration");
                 return SyncJson.Map("version", 1, "action", action, "reply", reply, "document", null);
             }
-            if (action != (mode == "daily" ? "add_items" : "setup_draft") || reply.Length != 0) throw new AiFault("invalid_configuration");
-            var document = ImportDocument(AiData.Object(raw["document"]));
+            if (action != (mode == "daily" ? "add_items" : mode == "organize" ? "organize_draft" : "setup_draft") || reply.Length != 0) throw new AiFault("invalid_configuration");
+            var document = ImportDocument(AiData.Object(raw["document"]), mode == "organize");
             if (mode == "daily" && AiData.Array(document["items"]).Length == 0) throw new AiFault("invalid_configuration");
-            return SyncJson.Map("version", 1, "action", action, "reply", reply, "document", document);
+            var result = SyncJson.Map("version", 1, "action", action, "reply", reply, "document", document);
+            if (raw.ContainsKey("excluded")) {
+                var excluded = new List<object>();
+                foreach (object value in AiData.Array(raw["excluded"])) {
+                    if (excluded.Count >= 20000) throw new AiFault("invalid_configuration");
+                    var entry = AiData.Object(value); AiData.Keys(entry, "name", "reason");
+                    excluded.Add(SyncJson.Map("name", HText(AiData.Get(entry, "name"), true), "reason", HText(AiData.Get(entry, "reason"), true)));
+                }
+                result["excluded"] = excluded.ToArray();
+            }
+            return result;
         }
 
-        private static Dictionary<string, object> ImportDocument(Dictionary<string, object> raw)
+        private static Dictionary<string, object> ImportDocument(Dictionary<string, object> raw, bool full)
         {
             AiData.Keys(raw, "format", "version", "metadata", "items", "reminders", "lists"); AiData.Version(raw);
             if (HText(AiData.Get(raw, "format"), true) != "household-import") throw new AiFault("invalid_configuration");
-            foreach (string section in new string[] { "reminders", "lists" })
-                if (raw.ContainsKey(section) && AiData.Array(raw[section]).Length != 0) throw new AiFault("invalid_configuration");
             object[] metadata = raw.ContainsKey("metadata") ? AiData.Array(raw["metadata"]) : new object[0];
             object[] items = raw.ContainsKey("items") ? AiData.Array(raw["items"]) : new object[0];
-            if (metadata.Length + items.Length == 0 || metadata.Length + items.Length > 20000) throw new AiFault("invalid_configuration");
+            object[] reminders = raw.ContainsKey("reminders") ? AiData.Array(raw["reminders"]) : new object[0];
+            object[] lists = raw.ContainsKey("lists") ? AiData.Array(raw["lists"]) : new object[0];
+            if (!full && (reminders.Length != 0 || lists.Length != 0)) throw new AiFault("invalid_configuration");
+            int count = metadata.Length + items.Length + reminders.Length + lists.Length;
+            if (count == 0 || count > 20000) throw new AiFault("invalid_configuration");
             var outputMetadata = new List<object>(); var outputItems = new List<object>();
             foreach (object entry in metadata)
             {
@@ -507,8 +523,43 @@ namespace HomeInventory.Desktop
                 }
                 outputItems.Add(output);
             }
-            return SyncJson.Map("format", "household-import", "version", 1, "metadata", outputMetadata.ToArray(), "items", outputItems.ToArray());
+            var result = SyncJson.Map("format", "household-import", "version", 1, "metadata", outputMetadata.ToArray(), "items", outputItems.ToArray());
+            if (full) {
+                var outputReminders = new List<object>();
+                foreach (object entry in reminders) {
+                    var reminder = AiData.Object(entry);
+                    AiData.Keys(reminder, "name", "due_date", "reminder_days", "reminder_time", "period_unit", "period_interval", "note");
+                    var output = SyncJson.Map("name", HText(AiData.Get(reminder, "name"), true), "due_date", HText(AiData.Get(reminder, "due_date"), true));
+                    CopyImportScalars(reminder, output, "reminder_time", "period_unit", "note", "reminder_days", "period_interval");
+                    outputReminders.Add(output);
+                }
+                var outputLists = new List<object>();
+                foreach (object entry in lists) {
+                    var list = AiData.Object(entry); AiData.Keys(list, "name", "note", "kind", "scene", "entries");
+                    var output = SyncJson.Map("name", HText(AiData.Get(list, "name"), true));
+                    CopyImportScalars(list, output, "note", "kind", "scene");
+                    var entries = new List<object>();
+                    foreach (object value in list.ContainsKey("entries") ? AiData.Array(list["entries"]) : new object[0]) {
+                        if (++count > 20000) throw new AiFault("invalid_configuration");
+                        var item = AiData.Object(value); AiData.Keys(item, "title", "quantity", "checked", "slot", "item_key");
+                        var itemOutput = SyncJson.Map("title", HText(AiData.Get(item, "title"), true));
+                        CopyImportScalars(item, itemOutput, "slot", "item_key", "quantity");
+                        if (item.ContainsKey("checked")) {
+                            if (item["checked"] is bool) itemOutput["checked"] = item["checked"];
+                            else CopyImportScalars(item, itemOutput, "checked");
+                        }
+                        entries.Add(itemOutput);
+                    }
+                    output["entries"] = entries.ToArray(); outputLists.Add(output);
+                }
+                result["reminders"] = outputReminders.ToArray(); result["lists"] = outputLists.ToArray();
+            }
+            return result;
         }
+        // Optional primitive errors belong to the household preview, where the
+        // user sees warnings. Nested structures and unlisted fields stay denied.
+        private static void CopyImportScalars(Dictionary<string, object> source, Dictionary<string, object> target, params string[] keys)
+        { foreach (string key in keys) if (source.ContainsKey(key)) { if (source[key] is string) HText(source[key], false); else if (source[key] != null) Number(source[key]); target[key] = source[key]; } }
         private static void SafeCustomKey(string key)
         {
             string normalized = Regex.Replace(key.ToLowerInvariant(), "[^a-z0-9]", "");

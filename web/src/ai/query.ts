@@ -101,9 +101,10 @@ export function queryMessageResult(message:Pick<DailyMessage,'id'|'role'|'conten
 }
 export function parseAssistantResponse(protocol:AiProtocol,response:unknown,mode:AiMode):AiAssistantIntent{
  try{
+  if(mode==='organize')invalid()
   const raw:unknown=JSON.parse(parseAiAnswer(protocol,response))
   if(!object(raw))invalid()
-  if(raw.version===1){const draft=parseAiDraft(raw,mode);return draft.action==='ask'?{version:2,action:'ask',reply:draft.reply,payload:null}:{version:2,action:draft.action,reply:'',payload:{document:draft.document!}}}
+  if(raw.version===1){const draft=parseAiDraft(raw,mode);if(draft.action==='organize_draft')invalid();return draft.action==='ask'?{version:2,action:'ask',reply:draft.reply,payload:null}:{version:2,action:draft.action,reply:'',payload:{document:draft.document!}}}
   keys(raw,['version','action','reply','payload']);if(raw.version!==2||typeof raw.reply!=='string')invalid()
   if(raw.action==='ask'){if(!raw.reply.trim()||raw.payload!==null)invalid();return {version:2,action:'ask',reply:raw.reply.trim(),payload:null}}
   if(raw.action==='query'){if(raw.reply!=='')invalid();return {version:2,action:'query',reply:'',payload:readInventoryQuery(raw.payload)}}

@@ -132,6 +132,7 @@ trait AiMutations
         return $raw===null?null:json_decode($raw,true,512,JSON_THROW_ON_ERROR);
     }
     public function cancelAiMutation(string $id,array $d):array{
+        if(($d['version']??null)===3)return $this->cancelAiOrganize($id,$d);
         $id=$this->aiId($id);$plan=$this->aiMutationInput($d,false);$requestHash=hash('sha256',HouseholdImport::canonical($plan));
         return $this->transaction(function()use($id,$d,$plan,$requestHash){
             $this->aiLock();$generation=$this->aiMutationExpected($d['generation']??null);

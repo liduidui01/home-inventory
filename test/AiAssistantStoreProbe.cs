@@ -131,7 +131,7 @@ internal static class AiAssistantStoreProbe
             var document = WithExecution(reasoning);
             Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", document)), "invalid historical reasoning shape or enum is rejected");
         }
-        var unknown = Legacy(); unknown["version"] = 3; Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", unknown)), "unknown history version cannot replace the file");
+        var unknown = Legacy(); unknown["version"] = 4; Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", unknown)), "unknown history version cannot replace the file");
         Check(Equal(before, File.ReadAllBytes(path)), "all invalid history inputs preserve existing ciphertext");
         using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             Fault("storage_error", () => store.SaveHistory(SyncJson.Map("document", Legacy())), "failed encrypted history replacement reports storage_error");
@@ -144,5 +144,71 @@ internal static class AiAssistantStoreProbe
         Check(Equal(invalidCipher, File.ReadAllBytes(path)), "invalid prior document keeps its original ciphertext until explicit clear"); File.WriteAllBytes(path, before);
         Check(Equal(configBefore, File.ReadAllBytes(configPath)) && File.ReadAllText(household) == "synthetic-authority-sentinel", "execution history never selects a model, changes credentials or grants household authority");
         Check((int)AiData.Object(store.ClearHistory())["version"] == 2 && !File.Exists(path), "explicit clear returns empty v2 and removes only history");
+        OrganizerHistory(store, path, configPath, configBefore, household);
     }
+    private static Dictionary<string, object> Organizer()
+    {
+        var document = SyncJson.Map("format", "household-import", "version", 1,
+            "items", new object[] { SyncJson.Map("key", "synthetic-cable", "name", "合成充电线", "quantity", 2) },
+            "reminders", new object[] { SyncJson.Map("name", "检查合成滤芯", "due_date", "2027-01-01", "reminder_days", 3, "reminder_time", "10:30", "period_unit", "month", "period_interval", 2, "note", "合成备注") },
+            "lists", new object[] { SyncJson.Map("name", "合成出门清单", "kind", "outing", "scene", "travel", "entries", new object[] { SyncJson.Map("title", "合成充电线", "quantity", 1, "checked", false, "item_key", "synthetic-cable") }),
+                SyncJson.Map("name", "合成穿搭", "kind", "outfit", "scene", null, "entries", new object[] { SyncJson.Map("title", "合成外套", "slot", "outerwear") }) });
+        return SyncJson.Map("version", 3, "conversations", new object[] { SyncJson.Map("id", "organizer", "mode", "organize", "messages", new object[] { SyncJson.Map("id", "progress-message", "role", "assistant", "content", "已整理，等待预览确认。") },
+            "draft", SyncJson.Map("version", 1, "action", "organize_draft", "reply", "", "document", document, "excluded", new object[] { SyncJson.Map("name", "无数量物品", "reason", "没有可靠数量") })) });
+    }
+    private static Dictionary<string, object> OrganizerDraft(Dictionary<string, object> history)
+    { return AiData.Object(AiData.Object(AiData.Array(history["conversations"])[0])["draft"]); }
+    private static Dictionary<string, object> OrganizerDocument(Dictionary<string, object> history)
+    { return AiData.Object(OrganizerDraft(history)["document"]); }
+    private static void OrganizerHistory(AiStore store, string path, string configPath, byte[] configBefore, string household)
+    {
+        var input = Organizer(); string original = SyncJson.Encode(input);
+        var saved = AiData.Object(store.SaveHistory(SyncJson.Map("document", input)));
+        Check((int)saved["version"] == 3 && AiData.Array(OrganizerDocument(saved)["metadata"]).Length == 0, "v3 organizer normalizes missing optional sections without mutating caller");
+        Check(SyncJson.Encode(input) == original && SyncJson.Encode(store.LoadHistory()) == SyncJson.Encode(saved), "full organizer draft and exclusion reasons round trip encrypted v3");
+        var optionalErrors = Organizer();
+        var optionalReminder = AiData.Object(AiData.Array(OrganizerDocument(optionalErrors)["reminders"])[0]); optionalReminder["reminder_days"] = "tomorrow"; optionalReminder["note"] = 5;
+        var optionalList = AiData.Object(AiData.Array(OrganizerDocument(optionalErrors)["lists"])[0]); optionalList["kind"] = 4;
+        AiData.Object(AiData.Array(optionalList["entries"])[0])["checked"] = "not-a-checkbox";
+        var preservedOptional = AiData.Object(store.SaveHistory(SyncJson.Map("document", optionalErrors)));
+        Check(SyncJson.Encode(OrganizerDocument(preservedOptional)).Contains("tomorrow") && SyncJson.Encode(OrganizerDocument(preservedOptional)).Contains("not-a-checkbox"), "organizer optional primitive errors survive for visible importer preview warnings");
+        var unresolved = Organizer(); var unresolvedList = AiData.Object(AiData.Array(OrganizerDocument(unresolved)["lists"])[0]);
+        AiData.Object(AiData.Array(unresolvedList["entries"])[0])["item_key"] = "missing";
+        Check(SyncJson.Encode(store.SaveHistory(SyncJson.Map("document", unresolved))).Contains("missing"), "local item-key references remain data for household preview validation");
+        store.SaveHistory(SyncJson.Map("document", saved));
+        byte[] before = File.ReadAllBytes(path);
+        foreach (int version in new int[] { 1, 2 }) {
+            var legacy = Legacy(); legacy["version"] = version;
+            Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", legacy)), "old writer cannot overwrite stored v3 history");
+        }
+        var invalid = Organizer(); invalid["version"] = 2;
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "organize mode requires v3 source");
+        foreach (string section in new string[] { "reminders", "lists" }) {
+            foreach (string denied in new string[] { "id", "api_key", "permissions", "photo" }) {
+                invalid = Organizer(); AiData.Object(AiData.Array(OrganizerDocument(invalid)[section])[0])[denied] = "forbidden";
+                var rejected = invalid; Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", rejected)), "organizer sections reject database IDs and privileged fields");
+            }
+        }
+        invalid = Organizer(); var list = AiData.Object(AiData.Array(OrganizerDocument(invalid)["lists"])[0]);
+        var entry = AiData.Object(AiData.Array(list["entries"])[0]); entry["item_id"] = 7;
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "list entry rejects database reference IDs");
+        invalid = Organizer(); list = AiData.Object(AiData.Array(OrganizerDocument(invalid)["lists"])[0]);
+        AiData.Object(AiData.Array(list["entries"])[0])["checked"] = SyncJson.Map("api_key", "forbidden");
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "optional preview values cannot hide nested credentials or objects");
+        invalid = Organizer(); AiData.Object(AiData.Array(OrganizerDraft(invalid)["excluded"])[0])["reason"] = " ";
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "excluded records require an explanation");
+        invalid = Organizer(); AiData.Object(AiData.Array(invalid["conversations"])[0])["progress"] = "not-a-conversation-field";
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "progress remains message content without conversation fields");
+        invalid = Organizer(); list = AiData.Object(AiData.Array(OrganizerDocument(invalid)["lists"])[0]);
+        var entries = new object[20000]; for (int i = 0; i < entries.Length; i++) entries[i] = SyncJson.Map("title", "合成条目"); list["entries"] = entries;
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", invalid)), "organizer twenty thousand record limit includes list entries");
+        Check(Equal(before, File.ReadAllBytes(path)), "all rejected organizer writes preserve existing encrypted bytes");
+        var daily = Organizer(); AiData.Object(AiData.Array(daily["conversations"])[0])["mode"] = "daily"; OrganizerDraft(daily)["action"] = "add_items"; OrganizerDraft(daily).Remove("excluded");
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", daily)), "v3 daily drafts retain metadata and items only");
+        var keepV3 = Legacy(); keepV3["version"] = 3;
+        Check((int)AiData.Object(store.SaveHistory(SyncJson.Map("document", keepV3)))["version"] == 3, "v3 source remains v3 when organizer conversation is removed");
+        Check(Equal(configBefore, File.ReadAllBytes(configPath)) && File.ReadAllText(household) == "synthetic-authority-sentinel", "organizer history never modifies config, credentials or household data");
+        store.ClearHistory();
+    }
+
 }

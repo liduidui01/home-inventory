@@ -165,8 +165,10 @@ internal class AiStore internal constructor(private val directory:File,private v
         }catch(e:Exception){throw AiFault("storage_error")}finally{plain?.fill(0)}
     }
     fun saveHistory(body:JSONObject):JSONObject=synchronized(gate){
-        AiData.keys(body,"document");loadHistory() // Never overwrite a damaged prior file without explicit clear.
-        val document=history(AiData.obj(body.opt("document")));val plain=document.toString().toByteArray(Charsets.UTF_8)
+        AiData.keys(body,"document");val previous=loadHistory() // Never overwrite a damaged prior file without explicit clear.
+        val document=history(AiData.obj(body.opt("document")))
+        if(previous.getInt("version")==3&&document.getInt("version")<3)throw AiFault("invalid_configuration")
+        val plain=document.toString().toByteArray(Charsets.UTF_8)
         if(plain.size>HISTORY_LIMIT)throw AiFault("invalid_configuration")
         try{files.write(historyFile,cipher.protect(plain,"history"));document}catch(e:Exception){throw AiFault("storage_error")}finally{plain.fill(0)}
     }
@@ -223,12 +225,12 @@ internal class AiStore internal constructor(private val directory:File,private v
     private fun objects(array:JSONArray)=List(array.length()){AiData.obj(array.opt(it))}
     private fun emptyHistory()=AiData.json("version" to 2,"conversations" to JSONArray())
     private fun history(raw:JSONObject):JSONObject {
-        AiData.keys(raw,"version","conversations");val version=AiData.configVersion(raw,2)
+        AiData.keys(raw,"version","conversations");val version=AiData.configVersion(raw,3)
         val input=AiData.array(raw.opt("conversations"));if(input.length()>100)throw AiFault("invalid_configuration")
         val output=JSONArray();val conversationIds=mutableSetOf<String>()
         objects(input).forEach { item ->
             AiData.keys(item,"id","mode","messages","title","updated_at","draft")
-            val mode=hText(item.opt("mode"),true);if(mode !in setOf("daily","setup"))throw AiFault("invalid_configuration")
+            val mode=hText(item.opt("mode"),true);if(mode !in (if(version==3)setOf("daily","setup","organize")else setOf("daily","setup")))throw AiFault("invalid_configuration")
             val id=hText(item.opt("id"),true);if(!conversationIds.add(id))throw AiFault("invalid_configuration")
             val conversation=AiData.json("id" to id,"mode" to mode);copyText(item,conversation,"title","updated_at")
             val messages=JSONArray();val messageIds=mutableSetOf<String>()
@@ -245,7 +247,7 @@ internal class AiStore internal constructor(private val directory:File,private v
             if(item.has("draft"))conversation.put("draft",AiData.value(item,"draft")?.let{draft(AiData.obj(it),mode)}?:JSONObject.NULL)
             output.put(conversation)
         }
-        return AiData.json("version" to 2,"conversations" to output).also{if(it.toString().toByteArray(Charsets.UTF_8).size>HISTORY_LIMIT)throw AiFault("invalid_configuration")}
+        return AiData.json("version" to maxOf(2,version),"conversations" to output).also{if(it.toString().toByteArray(Charsets.UTF_8).size>HISTORY_LIMIT)throw AiFault("invalid_configuration")}
     }
     private fun execution(raw:JSONObject):JSONObject {
         AiData.keys(raw,"profile_id","model","reasoning")
@@ -263,17 +265,22 @@ internal class AiStore internal constructor(private val directory:File,private v
         return AiData.json("profile_id" to id,"model" to model,"reasoning" to normalized)
     }
     private fun draft(raw:JSONObject,mode:String):JSONObject {
-        AiData.keys(raw,"version","action","reply","document");AiData.version(raw)
+        if(mode=="organize"&&raw.opt("action")=="organize_draft")AiData.keys(raw,"version","action","reply","document","excluded")else AiData.keys(raw,"version","action","reply","document");AiData.version(raw)
         val action=hText(raw.opt("action"),true);val reply=hText(raw.opt("reply"),false)
         if(!raw.has("document"))throw AiFault("invalid_configuration")
         if(action=="ask"){
             if(reply.trim().isEmpty()||AiData.value(raw,"document")!=null)throw AiFault("invalid_configuration")
             return AiData.json("version" to 1,"action" to action,"reply" to reply,"document" to null)
         }
-        if(action!=(if(mode=="daily")"add_items" else "setup_draft")||reply.isNotEmpty())throw AiFault("invalid_configuration")
-        val document=importDocument(AiData.obj(raw.opt("document")))
+        if(action!=(when(mode){"daily"->"add_items";"organize"->"organize_draft";else->"setup_draft"})||reply.isNotEmpty())throw AiFault("invalid_configuration")
+        val document=if(mode=="organize")try{HouseholdAiOrganizer.document(AiData.obj(raw.opt("document")))}catch(_:Exception){throw AiFault("invalid_configuration")}else importDocument(AiData.obj(raw.opt("document")))
         if(mode=="daily"&&document.getJSONArray("items").length()==0)throw AiFault("invalid_configuration")
-        return AiData.json("version" to 1,"action" to action,"reply" to reply,"document" to document)
+        val result=AiData.json("version" to 1,"action" to action,"reply" to reply,"document" to document)
+        if(raw.has("excluded")){
+            val excluded=AiData.array(raw.opt("excluded"));if(excluded.length()>20000)throw AiFault("invalid_configuration")
+            result.put("excluded",JSONArray(objects(excluded).map{row->AiData.keys(row,"name","reason");AiData.json("name" to hText(row.opt("name"),true),"reason" to hText(row.opt("reason"),true))}))
+        }
+        return result
     }
     private fun importDocument(raw:JSONObject):JSONObject {
         AiData.keys(raw,"format","version","metadata","items","reminders","lists");AiData.version(raw)

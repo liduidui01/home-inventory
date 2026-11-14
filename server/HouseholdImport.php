@@ -132,10 +132,15 @@ class HouseholdImport
                 $record['custom_values']=(array)$record['custom_values'];$result=$this->store->saveItem($record);
                 $ids[]=(int)$result['id'];if(isset($record['key']))$items[$record['key']]=$result['id'];
             }
-            foreach($records['reminders'] as $record)$this->store->saveReminder($record);
-            foreach($records['lists'] as $record){foreach($record['entries'] as &$entry)$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;unset($entry);$this->store->saveList($record);}
+            $reminders=[];$lists=[];$entries=[];
+            foreach($records['reminders'] as $record)$reminders[]=(int)$this->store->saveReminder($record)['id'];
+            foreach($records['lists'] as $record){
+                foreach($record['entries'] as &$entry)$entry['item_id']=isset($entry['item_key'])?($items[$entry['item_key']]??null):null;unset($entry);
+                $list=(int)$this->store->saveList($record)['id'];$lists[]=$list;
+                foreach($this->store->all('SELECT id FROM list_entries WHERE list_id=? ORDER BY id',[$list]) as $entry)$entries[]=(int)$entry['id'];
+            }
             $metadata=[];foreach($this->store->all('SELECT id FROM metadata ORDER BY id') as $row)if(!isset($before[$row['id']]))$metadata[]=(int)$row['id'];
-            return ['item_ids'=>$ids,'metadata_ids'=>$metadata];
+            return ['item_ids'=>$ids,'metadata_ids'=>$metadata,'reminder_ids'=>$reminders,'list_ids'=>$lists,'list_entry_ids'=>$entries];
         });
     }
 }

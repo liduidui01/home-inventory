@@ -8,7 +8,7 @@ import Modal from './components/Modal.vue'
 import GlobalSearch from './components/GlobalSearch.vue'
 import ConfirmationHost from './components/ConfirmationHost.vue'
 import appIcon from './assets/home-inventory.svg'
-import { state, currentMember, loading, ready, refreshing, loadError, load, refreshState } from './store'
+import { state, loading, ready, refreshing, loadError, load, refreshState } from './store'
 const route = useRoute()
 const router=useRouter(),assistantPage=computed(()=>route.path==='/assistant')
 const searching=ref(false),adding=ref(false)
@@ -43,7 +43,7 @@ onBeforeUnmount(() => { disposeAndroidInteraction?.();window.removeEventListener
       <header v-if="!isAndroid||route.path!=='/home'" class="page-header" :class="{'ai-page-header':assistantPage}">
         <button v-if="isAndroid&&!mobileNav.some(n=>n.to===route.path)" class="icon-button mobile-back" aria-label="返回" @click="back"><ArrowLeft :size="22" aria-hidden="true"/></button><div class="page-heading"><h1>{{route.meta.title}}</h1><p>{{route.meta.description}}</p></div>
         <RouterLink class="global-search-trigger assistant-trigger" to="/assistant"><MessageSquareText :size="19" aria-hidden="true"/><span>AI 助手</span><kbd v-if="!isAndroid">Ctrl K</kbd></RouterLink>
-        <div class="page-tools"><button class="icon-button manual-search-trigger" aria-label="手动搜索家中物品" title="手动搜索家中物品（Ctrl / ⌘ + Shift + K）" :disabled="!ready" @click="searching=true"><Search :size="19" aria-hidden="true"/></button><span class="member-chip"><span aria-hidden="true">{{currentMember.slice(0,1)}}</span><span class="member-name">{{currentMember}}</span></span></div>
+        <div class="page-tools"><button class="icon-button manual-search-trigger" aria-label="手动搜索家中物品" title="手动搜索家中物品（Ctrl / ⌘ + Shift + K）" :disabled="!ready" @click="searching=true"><Search :size="19" aria-hidden="true"/></button></div>
       </header>
       <p v-if="state.demo" class="demo-note">当前使用独立试用数据库，修改仅保存在这里。</p>
       <div v-if="!ready && loading" class="page-state" role="status"><RefreshCw :size="24" class="spin" aria-hidden="true"/><p>正在读取家中物品…</p></div>

@@ -157,15 +157,17 @@ internal class HouseholdImport(private val store:HouseholdStore) {
     fun appendRecords(records:JSONObject):JSONObject=store.transaction {
         val before=store.query("SELECT id FROM metadata").objects().map{it.getLong("id")}.toSet()
         records.getJSONArray("metadata").objects().forEach{d->if(store.one("SELECT id FROM metadata WHERE kind=? AND value=?",d.getString("kind"),d.getString("value"))==null)store.saveMetadata(d,null)}
-        val ids=HashMap<String,Long>();val itemIds=JSONArray()
+        val ids=HashMap<String,Long>();val itemIds=JSONArray();val reminderIds=JSONArray();val listIds=JSONArray();val entryIds=JSONArray()
         records.getJSONArray("items").objects().forEach{d->val id=store.saveItem(d,null).getLong("id");itemIds.put(id);d.value("key")?.let{ids[it.toString()]=id}}
-        records.getJSONArray("reminders").objects().forEach{store.saveReminder(it,null)}
-        records.getJSONArray("lists").objects().forEach{d->
+        records.getJSONArray("reminders").objects().forEach{reminderIds.put(store.saveReminder(it,null).getLong("id"))}
+        records.getJSONArray("lists").objects().forEach{source->
+            val d=JSONObject(aiCanonical(source))
             d.getJSONArray("entries").objects().forEach{entry->entry.value("item_key")?.let{ids[it.toString()]?.let{id->entry.put("item_id",id)}}}
-            store.saveList(d,null)
+            val id=store.saveList(d,null).getLong("id");listIds.put(id)
+            store.query("SELECT id FROM list_entries WHERE list_id=? ORDER BY id",id).objects().forEach{entryIds.put(it.getLong("id"))}
         }
         val metadataIds=JSONArray(store.query("SELECT id FROM metadata ORDER BY id").objects().map{it.getLong("id")}.filter{it !in before})
-        HouseholdStore.json("item_ids" to itemIds,"metadata_ids" to metadataIds)
+        HouseholdStore.json("item_ids" to itemIds,"metadata_ids" to metadataIds,"reminder_ids" to reminderIds,"list_ids" to listIds,"list_entry_ids" to entryIds)
     }
     companion object {
         fun canonical(value:Any?):String=when(value){

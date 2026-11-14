@@ -61,7 +61,7 @@ internal class AiEngine(
         try{
             check(allowed)
             when(action){
-                "capabilities"->finish{AiData.keys(body);AiData.json("version" to 2,"actions" to JSONArray(ACTIONS),"features" to JSONArray(listOf("reasoning","model_catalog","streaming","timing","history_v2","chat_selection","relay_v3","anthropic_messages","auth_modes","codex_models")),"stream_events" to JSONArray(listOf("start","delta","complete","error","cancelled")))}
+                "capabilities"->finish{AiData.keys(body);AiData.json("version" to 2,"actions" to JSONArray(ACTIONS),"features" to JSONArray(listOf("reasoning","model_catalog","streaming","timing","history_v2","history_v3","organizer_full","chat_selection","relay_v3","anthropic_messages","auth_modes","codex_models")),"stream_events" to JSONArray(listOf("start","delta","complete","error","cancelled")))}
                 "chat.cancel"->finish{
                     AiData.keys(body,"request_id");val id=AiData.id(body.opt("request_id"))
                     val cancelled=synchronized(requestGate){active?.takeIf{it.id==id&&!it.terminal}?.let{it.cancel.cancel();true}?:false}

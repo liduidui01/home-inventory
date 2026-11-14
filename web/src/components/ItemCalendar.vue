@@ -9,13 +9,15 @@ import PageControls from './PageControls.vue'
 import Modal from './Modal.vue'
 const emit=defineEmits<{editReminder:[id:number]}>(),route=useRoute(),router=useRouter()
 const today=ref(localDateText()),selected=ref(validDate(route.query.date)?route.query.date:today.value),month=ref(selected.value.slice(0,7)),mode=ref<'due'|'purchase'>(route.query.mode==='purchase'?'purchase':'due')
-const page=ref(1),pageSize=30
+const initialPage=typeof route.query.calendar_page==='string'&&/^[1-9]\d*$/.test(route.query.calendar_page)?Math.min(10000,Number(route.query.calendar_page)):1
+const page=ref(initialPage),pageSize=30
 const pickingMonth=ref(false),draftYear=ref(''),draftMonth=ref(1),yearError=ref('')
 const events=computed(()=>calendarEvents(state.value.items,state.value.reminders,mode.value))
 const groups=computed(()=>{const map=new Map<string,CalendarEvent[]>();for(const event of events.value){const existing=map.get(event.date);if(existing)existing.push(event);else map.set(event.date,[event])}return map})
 const cells=computed(()=>monthCells(month.value)),daily=computed(()=>groups.value.get(selected.value)||[]),visible=computed(()=>daily.value.slice((page.value-1)*pageSize,page.value*pageSize))
 const count=computed(()=>events.value.filter(event=>event.date.startsWith(month.value)).length)
-watch([selected,mode],()=>{page.value=1;void router.replace({path:'/reminders',query:{...route.query,view:'calendar',date:selected.value,mode:mode.value}})})
+watch([selected,mode],()=>{page.value=1;void router.replace({path:'/reminders',query:{...route.query,view:'calendar',date:selected.value,mode:mode.value,calendar_page:undefined}})})
+watch(page,value=>{void router.replace({path:'/reminders',query:{...route.query,view:'calendar',date:selected.value,mode:mode.value,calendar_page:value>1?String(value):undefined}})})
 function move(delta:number){month.value=monthMove(month.value,delta);selected.value=month.value===today.value.slice(0,7)?today.value:month.value+'-01'}
 function goToday(){today.value=localDateText();month.value=today.value.slice(0,7);selected.value=today.value}
 function chooseMonth(){draftYear.value=String(Number(month.value.slice(0,4)));draftMonth.value=Number(month.value.slice(5));yearError.value='';pickingMonth.value=true}

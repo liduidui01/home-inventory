@@ -15,7 +15,12 @@ const emit=defineEmits<{busy:[value:boolean]}>()
 const busy=ref(false),support=ref<AiSupport>(),loaded=ref(false),profiles=ref<AiProfileDraft[]>([]),activeId=ref<string|null>(null),editingId=ref(''),saved=ref<AiConfig>(),error=ref(''),message=useSuccessMessage(),models=ref<AiModel[]>([]),modelNotice=ref('')
 let closed=false,savedSignature=''
 const route=useRoute(),mobileDetail=ref(false),keyVisible=ref(false),presetChoice=ref<Record<string,string>>({}),protocolConfirmed=ref<Record<string,boolean>>({}),modelSearch=ref(''),tested=ref<{id:string;signature:string}|null>(null)
-let testing:AbortController|undefined
+type ConnectionTest={state:'pending'|'pass'|'fail'|'cancelled';id:string;signature:string;startedAt:number;elapsedMs:number;detail:string}
+const connectionTest=ref<ConnectionTest|null>(null),testing=ref<AbortController>()
+let testTimer:number|undefined
+const testElapsed=computed(()=>((connectionTest.value?.elapsedMs??0)/1000).toFixed(1)+' 秒')
+const testLabel=computed(()=>connectionTest.value?{pending:'正在测试',pass:'测试通过',fail:'测试失败',cancelled:'测试已停止'}[connectionTest.value.state]:'')
+function clearTest(){tested.value=null;connectionTest.value=null;if(testTimer!==undefined)window.clearInterval(testTimer);testTimer=undefined}
 const supportsV3=computed(()=>support.value?.capabilities?.features?.includes('relay_v3')??false)
 const requestedUrl=computed(()=>{try{return selected.value?aiRequestUrl(selected.value):''}catch{return ''}})
 const suggestion=computed(()=>selected.value?suggestAiBaseUrl(selected.value.base_url,selected.value.protocol):null)
@@ -49,7 +54,7 @@ watch(()=>[selected.value?.model,selected.value?.protocol,selected.value?.provid
  try{normalizeAiReasoning(p.reasoning,p)}catch{p.reasoning={mode:'default'}}
 })
 function adopt(config:AiConfig){
- tested.value=null
+ clearTest()
  const previous=editingId.value
  for(const p of profiles.value)p.api_key=''
  saved.value=config;profiles.value=config.profiles.map(draftAiProfile);activeId.value=config.active_profile_id
@@ -59,7 +64,7 @@ function adopt(config:AiConfig){
  presetChoice.value=Object.fromEntries(config.profiles.map(p=>[p.id,AI_RELAY_PRESETS.find(r=>r.base_url===p.base_url&&r.protocol===p.protocol&&r.model_catalog_mode===(p.model_catalog_mode??'standard'))?.id??p.provider]))
  keyVisible.value=false
 }
-watch(()=>[signature(),...profiles.value.map(p=>p.api_key)],()=>{tested.value=null})
+watch(()=>[signature(),editingId.value,...profiles.value.map(p=>p.api_key)],()=>clearTest(),{flush:'sync'})
 async function refresh(){
  if(busy.value)return
  if(dirty.value&&!await confirmAction({title:'重新读取 AI 配置',message:'当前尚未保存的连接修改将被放弃。',confirmText:'重新读取'}))return
@@ -102,14 +107,17 @@ async function testConnection(){
  const p=selected.value;if(!p||busy.value||dirty.value||!p.has_key||!p.model)return
  busy.value=true;error.value='';message.value='';tested.value=null
  const fingerprint=JSON.stringify(p),bytes=crypto.getRandomValues(new Uint8Array(12)),request_id='test_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
- const controller=new AbortController();testing=controller
+ const controller=new AbortController();testing.value=controller
+ connectionTest.value={state:'pending',id:p.id,signature:fingerprint,startedAt:performance.now(),elapsedMs:0,detail:'只发送固定内容，未发送库存。'}
+ const resultState=connectionTest.value
+ testTimer=window.setInterval(()=>{if(connectionTest.value===resultState)resultState.elapsedMs=performance.now()-resultState.startedAt},100)
  try{
   const request=buildAiGenerationRequest(p,[{role:'user',content:'这是连接测试。只输出 {"version":1,"action":"ask","reply":"连接正常","document":null}，不做任何登记。'}],{mode:'daily',local_date:'2026-01-01',locations:[],units:[],categories:[]})
   const result=await aiCommand<AiRawResponse>('chat.generate',{profile_id:p.id,request_id,purpose:'intent',request},{signal:controller.signal})
   const reply=parseAiResponse(p.protocol,result.response,'daily')
   if(reply.action!=='ask'||reply.reply!=='连接正常')throw new AiError('invalid_response')
-  if(!closed&&selected.value?.id===p.id&&fingerprint===JSON.stringify(selected.value)){tested.value={id:p.id,signature:fingerprint};message.value='测试通过：此连接完成了一次固定内容请求。未发送库存，未写入物品或聊天。'}
- }catch(e){if(!closed)error.value=aiMessage(e)}finally{if(testing===controller)testing=undefined;busy.value=false}
+  if(!closed&&selected.value?.id===p.id&&fingerprint===JSON.stringify(selected.value)){tested.value={id:p.id,signature:fingerprint};resultState.state='pass';resultState.detail='此连接完成了一次固定内容请求。未发送库存，未写入物品或聊天。'}
+ }catch(e){if(!closed&&connectionTest.value===resultState){const cancelled=controller.signal.aborted||(e instanceof AiError&&e.code==='cancelled');resultState.state=cancelled?'cancelled':'fail';resultState.detail=cancelled?'已停止本次测试，可以继续编辑或重新测试。':aiMessage(e)}}finally{resultState.elapsedMs=performance.now()-resultState.startedAt;if(testTimer!==undefined)window.clearInterval(testTimer);testTimer=undefined;if(testing.value===controller)testing.value=undefined;busy.value=false}
 }
 function dismissDetail(event:Event){if(route.query.section==='ai'&&mobileDetail.value&&window.innerWidth<=760&&!document.querySelector('dialog[open]')){event.preventDefault();void backToConnections()}}
 onBeforeRouteLeave(async()=>!busy.value&&await discardEdits())
@@ -160,7 +168,7 @@ async function fetchModels(){
 function canRecommend(provider:string){return !!selected.value&&supportsV2.value&&effectiveAiVendor(selected.value)===provider&&(provider==='openai'||selected.value.protocol==='chat_completions')}
 function recommend(provider:string,id:string){if(!selected.value||!canRecommend(provider))return;selected.value.model=id;selected.value.reasoning={mode:'off'}}
 onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissDetail);void refresh()})
-onBeforeUnmount(()=>{closed=true;testing?.abort();window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
+onBeforeUnmount(()=>{closed=true;testing.value?.abort();if(testTimer!==undefined)window.clearInterval(testTimer);window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
 </script>
 <template>
  <section class="ai-connection-settings" aria-labelledby="ai-settings-title" :aria-busy="busy">
@@ -178,7 +186,7 @@ onBeforeUnmount(()=>{closed=true;testing?.abort();window.removeEventListener('ho
    </aside>
    <form v-if="selected" class="ai-config-form relay-detail" @submit.prevent="save">
     <button type="button" class="relay-back" :disabled="busy" @click="backToConnections"><ArrowLeft :size="18" aria-hidden="true"/>连接列表</button>
-    <div class="relay-detail-heading"><div><h3>{{selected.name||'新的 AI 连接'}}</h3><span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'有未保存修改':selected.has_key&&selected.model?'配置完整':selected.has_key?'已保存密钥 · 待选模型':'尚未设置密钥'}}</span></div></div>
+    <div class="relay-detail-heading"><div><h3>{{selected.name||'新的 AI 连接'}}</h3><span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'有未保存修改':selected.has_key&&selected.model?'已保存配置 · 尚未测试':selected.has_key?'已保存密钥 · 待选模型':'尚未设置密钥'}}</span></div></div>
     <ol class="relay-steps" aria-label="配置步骤"><li :class="{'is-done':protocolConfirmed[selected.id]}"><span>1</span>选接入方式</li><li :class="{'is-done':selected.has_key&&!dirty}"><span>2</span>保存密钥</li><li :class="{'is-done':!!selected.model&&!dirty}"><span>3</span>选择模型</li></ol>
     <fieldset class="plain-fieldset" :disabled="busy">
      <div class="relay-section">
@@ -214,9 +222,10 @@ onBeforeUnmount(()=>{closed=true;testing?.abort();window.removeEventListener('ho
       <button type="button" class="button danger-quiet" @click="removeProfile"><Trash2 :size="16" aria-hidden="true"/>移除此连接</button>
      </div></details>
      <label class="ai-check"><input :key="selected.id" v-model="activeId" :value="selected.id" name="ai-active" type="radio"/><span>设为当前使用的连接</span></label>
+     <p v-if="error" class="field-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
      <footer class="ai-save-actions"><button class="button primary" type="submit" :disabled="!dirty">保存 AI 配置</button><button type="button" class="button secondary" :disabled="dirty||!selected.has_key||!selected.model" @click="testConnection"><PlugZap :size="16" aria-hidden="true"/>测试连接</button><span v-if="dirty" class="muted small">有尚未保存的修改</span></footer>
     </fieldset>
-    <button v-if="testing" type="button" class="button secondary" @click="testing?.abort()">停止测试</button>
+    <div v-if="connectionTest" class="relay-test-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'" aria-live="polite"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" type="button" class="button secondary" @click="testing?.abort()">停止测试</button></div><p>{{connectionTest.detail}}</p></div>
     <p class="relay-test-note">测试可能产生少量用量，只发送固定内容，不携带库存，不写入物品或聊天。</p>
     <RouterLink v-if="selected.has_key&&selected.model&&!dirty" class="button secondary relay-return" to="/assistant">回到 AI 助手 →</RouterLink>
    </form>
@@ -225,6 +234,7 @@ onBeforeUnmount(()=>{closed=true;testing?.abort();window.removeEventListener('ho
  </section>
 </template>
 <style scoped>
+.relay-test-result{margin-top:16px;padding:14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface-muted);font-size:13px;line-height:1.8;overflow-wrap:anywhere}.relay-test-result>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.relay-test-result>div>span{color:var(--muted)}.relay-test-result button{margin-left:auto;min-height:44px}.relay-test-result p{margin:6px 0 0}.relay-test-result.is-pass strong{color:var(--green)}.relay-test-result.is-fail strong{color:var(--red)}
 .relay-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}.relay-eyebrow{font-size:12px;color:var(--green);letter-spacing:.06em}.relay-heading h2{display:flex;align-items:center;gap:9px;margin:5px 0;font-size:25px}.relay-heading p{margin:0;color:var(--muted);font-size:14px;line-height:1.8}.relay-heading-tools{display:flex;gap:8px;align-items:center}.relay-workspace{display:grid;grid-template-columns:240px minmax(0,1fr);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface)}.relay-connections{padding:16px 12px;background:var(--surface-muted);border-right:1px solid var(--line);min-width:0}.relay-list-heading{display:flex;align-items:center;justify-content:space-between;padding-left:8px;margin-bottom:12px;font-size:14px}.relay-list-heading small{color:var(--muted);font-weight:400;margin-left:5px}.relay-profile{display:flex;align-items:center;gap:10px;width:100%;padding:13px 10px;margin:5px 0;border:1px solid transparent;border-radius:10px;background:transparent;text-align:left;color:var(--ink)}.relay-profile:hover{background:var(--green-soft)}.relay-profile.is-selected{border-color:var(--line-strong);background:var(--surface)}.relay-avatar{display:grid;place-items:center;flex-shrink:0;width:34px;height:34px;border-radius:10px;background:var(--green-soft);color:var(--green)}.relay-profile>span:last-child{min-width:0}.relay-profile strong,.relay-profile small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.relay-profile strong{font-size:13px;font-weight:600}.relay-profile small{font-size:11px;color:var(--muted);margin-top:5px}.relay-add{width:100%;margin-top:14px}.relay-local-note{padding:0 8px;margin-top:20px;line-height:1.9;font-size:12px}.relay-detail{padding:28px 32px;min-width:0;max-width:none}.relay-detail-heading h3{font-size:20px;margin:0 0 8px;overflow-wrap:anywhere}.relay-state{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}.relay-state.is-tested{color:var(--green)}.relay-steps{display:flex;gap:18px;padding:0;margin:24px 0;list-style:none;color:var(--muted);font-size:12px}.relay-steps li{display:flex;gap:7px;align-items:center}.relay-steps li>span{display:grid;place-items:center;width:23px;height:23px;border:1px solid var(--line-strong);border-radius:50%;font-size:11px}.relay-steps li.is-done{color:var(--green)}.relay-steps li.is-done>span{background:var(--green-soft);border-color:var(--green)}.relay-section{display:grid;gap:18px;padding:22px 0;border-top:1px solid var(--line)}.relay-section:first-child{padding-top:0;border:0}.relay-section .standalone-field{margin:0}.relay-detail input:not([type=radio]):not([type=checkbox]),.relay-detail select{display:block;width:100%;min-width:0;min-height:46px;padding:11px 12px;border:1px solid var(--line-strong);border-radius:8px;color:var(--ink);background:var(--surface);font:inherit;font-size:14px}.relay-detail .standalone-field>span:first-child{font-size:13px;font-weight:600}.relay-detail small{line-height:1.8}.relay-section p{margin:0;line-height:1.8}.relay-hint{font-size:13px;padding:12px 14px;background:var(--green-soft);border-radius:8px;color:var(--green-dark)}.relay-hint a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}.relay-request-preview{display:grid;gap:6px;background:var(--surface-muted);padding:12px 14px;border-radius:8px;font-size:12px;color:var(--muted)}.relay-request-preview code,.relay-address-suggestion code{font-size:13px;color:var(--ink);overflow-wrap:anywhere}.relay-address-suggestion{display:grid;justify-items:start;gap:10px;border:1px solid var(--line-strong);padding:14px;border-radius:10px;font-size:13px}.relay-secret{display:flex;gap:6px;align-items:center}.relay-secret>input{flex:1}.relay-secret>.icon-button{flex-shrink:0}.relay-fetch{justify-self:start}.ai-model-tools{display:flex;align-items:flex-end;gap:10px}.ai-model-tools>.standalone-field{flex:1;min-width:0}.ai-check{display:flex;align-items:center;gap:10px;min-height:48px;font-size:14px}.ai-check input{width:19px;height:19px;flex-shrink:0;accent-color:var(--green)}.ai-check small{display:block;color:var(--muted);font-size:12px}.relay-advanced,.relay-recommendations{border-top:1px solid var(--line);margin-bottom:12px}.relay-advanced>summary,.relay-recommendations>summary{padding:16px 0;min-height:48px;cursor:pointer;font-size:13px;font-weight:600}.relay-advanced .relay-section{padding-top:4px;border:0}.relay-recommendations>div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}.relay-recommendations>div>span{flex:1;min-width:0}.relay-recommendations code{display:block;font-size:12px;overflow-wrap:anywhere;color:var(--muted);margin-top:4px}.relay-recommendations a{color:var(--green);min-height:44px;align-content:center}.ai-save-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:18px}.relay-test-note{font-size:12px;color:var(--muted);line-height:1.9;margin:14px 0 0}.relay-return{margin-top:16px}.relay-back{display:none}.relay-list-empty{padding:24px 10px 12px;color:var(--muted);font-size:13px;line-height:1.8}.relay-list-empty>svg{color:var(--green)}.relay-list-empty h3{color:var(--ink);font-size:16px}.relay-no-selection{padding:70px 32px;text-align:center;color:var(--muted);align-content:center}.relay-no-selection>svg{color:var(--green);margin:auto}.relay-no-selection h3{color:var(--ink);font-size:22px}.relay-no-selection p{font-size:14px;line-height:1.8}.ai-availability{padding:18px;background:var(--surface-muted);border-radius:10px;line-height:1.8}.relay-detail button:disabled{cursor:not-allowed;opacity:.55}
 @media(max-width:1100px){.relay-workspace{grid-template-columns:210px minmax(0,1fr)}.relay-detail{padding:24px}.relay-steps{gap:10px}}
 @media(max-width:760px){.relay-heading{gap:10px;margin-bottom:18px;align-items:flex-start}.relay-heading h2{font-size:22px}.relay-heading p{font-size:13px}.relay-heading-tools{gap:2px}.relay-heading-tools :deep(.button){font-size:12px;padding:8px}.relay-workspace{display:block;border-radius:12px}.relay-connections{border:0;padding:14px}.relay-workspace.has-detail>.relay-connections{display:none}.relay-workspace:not(.has-detail)>.relay-detail,.relay-no-selection{display:none}.relay-detail{padding:18px 16px}.relay-back{display:flex;align-items:center;gap:7px;min-height:44px;border:0;background:transparent;color:var(--green);padding:0;margin-bottom:12px;font-size:13px}.relay-profile{padding:15px 10px;min-height:72px;border-bottom-color:var(--line)}.relay-avatar{width:40px;height:40px}.relay-profile strong{font-size:15px}.relay-profile small{font-size:12px}.relay-steps{justify-content:space-between;gap:5px;font-size:11px}.relay-steps li{gap:5px}.relay-detail-heading h3{font-size:19px}.relay-section{gap:16px;padding:20px 0}.ai-save-actions>.button{flex:1;min-height:48px;font-size:13px}.relay-detail input:not([type=radio]):not([type=checkbox]),.relay-detail select{font-size:16px;min-height:48px}.ai-model-tools{align-items:stretch;flex-direction:column}.relay-fetch{width:100%}.relay-local-note{margin-bottom:4px}}

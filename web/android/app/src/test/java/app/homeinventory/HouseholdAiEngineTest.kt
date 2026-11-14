@@ -56,7 +56,7 @@ class HouseholdAiEngineTest {
         val capabilities=call("capabilities").getJSONObject("data")
         assertEquals(10,capabilities.getJSONArray("actions").length());assertTrue(capabilities.getJSONArray("actions").toString().contains("config.select"));assertTrue(capabilities.getJSONArray("features").toString().contains("history_v2"));assertTrue(capabilities.getJSONArray("features").toString().contains("chat_selection"))
         assertEquals(2,capabilities.getInt("version"))
-        for(feature in listOf("relay_v3","anthropic_messages","auth_modes","codex_models"))assertTrue(capabilities.getJSONArray("features").toString().contains("\"$feature\""))
+        for(feature in listOf("relay_v3","anthropic_messages","auth_modes","codex_models","history_v3","organizer_full"))assertTrue(capabilities.getJSONArray("features").toString().contains("\"$feature\""))
         error("unauthorized",async("config.save",config()){false}.get())
         error("unauthorized",async("config.select",obj("profile_id" to "main","model" to "gpt-5.5","reasoning" to obj("mode" to "default"))){false}.get())
         error("unauthorized",async("config.get"){throw IllegalStateException("synthetic-engine-key")}.get())

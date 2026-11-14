@@ -19,6 +19,16 @@ function validateAiMutationTypes(mixed $typed):void{
         }
     }elseif(($typed->operation??null)==='archive_items'&&(!isset($typed->ids)||!is_array($typed->ids)))throw new InvalidArgumentException('AI 归档目标应为数组');
 }
+function validateAiDocumentTypes(mixed $typed):void{
+    if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('AI 整理文档应为对象');
+    foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
+    foreach($typed->document->items??[] as $item)if(is_object($item)&&property_exists($item,'custom_values')&&$item->custom_values!==null&&!is_object($item->custom_values))throw new InvalidArgumentException('AI 自定义字段应为对象');
+    if(($typed->version??null)===3){
+        foreach($typed->document->metadata??[] as $row)if(is_object($row))foreach(['fields','custom_fields'] as $field)if(property_exists($row,$field)&&$row->$field!==null&&!is_array($row->$field))throw new InvalidArgumentException('AI 分类字段应为数组');
+        foreach($typed->document->items??[] as $row)if(is_object($row)&&property_exists($row,'tags')&&$row->tags!==null&&!is_array($row->tags))throw new InvalidArgumentException('AI 标签应为数组');
+        foreach($typed->document->lists??[] as $row)if(is_object($row)&&property_exists($row,'entries')&&!is_array($row->entries))throw new InvalidArgumentException('AI 清单项目应为数组');
+    }
+}
 try{
     if(!str_starts_with($path,'/api/v1/'))respond(['error'=>'接口不存在'],404);
     if(!in_array($method,['GET','HEAD'],true)){
@@ -78,9 +88,7 @@ try{
             validateAiMutationTypes($typed);
             respond($path==='/api/v1/ai/actions/preview'?$store->previewAiAction($body):$store->commitAiAction($body));
         }
-        if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('AI 整理文档应为对象');
-        foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
-        foreach($typed->document->items??[] as $item)if(is_object($item)&&property_exists($item,'custom_values')&&$item->custom_values!==null&&!is_object($item->custom_values))throw new InvalidArgumentException('AI 自定义字段应为对象');
+        validateAiDocumentTypes($typed);
         respond($path==='/api/v1/ai/actions/preview'?$store->previewAiAction($body):$store->commitAiAction($body));
     }
     if(preg_match('#^/api/v1/ai/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$#',$path,$m)){
@@ -88,7 +96,7 @@ try{
             if(isset($_GET['generation'])&&!is_string($_GET['generation']))throw new InvalidArgumentException('AI 数据代次不正确');
             respond($store->aiAction($m[1],$_GET['generation']??null));
         }
-        if($method==='POST'&&($m[2]??null)==='/cancel'){validateAiMutationTypes(json_decode($raw));respond($store->cancelAiMutation($m[1],$body));}
+        if($method==='POST'&&($m[2]??null)==='/cancel'){$typed=json_decode($raw);if(($typed->version??null)===3)validateAiDocumentTypes($typed);else validateAiMutationTypes($typed);respond($store->cancelAiMutation($m[1],$body));}
         if($method==='POST'&&($m[2]??null)==='/undo')respond($store->undoAiAction($m[1],$body));
     }
     if($method==='GET'&&$path==='/api/v1/state'){

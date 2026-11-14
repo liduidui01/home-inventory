@@ -10,11 +10,17 @@ const metadataFields=new Set(['kind','value','fields','custom_fields'])
 const customFieldFields=new Set(['key','label','type'])
 const documentFields=new Set(['format','version','metadata','items','reminders','lists'])
 const draftFields=new Set(['version','action','reply','document'])
+const reminderFields=new Set('name due_date reminder_days reminder_time period_unit period_interval note'.split(' '))
+const listFields=new Set('name kind scene note entries'.split(' '))
+const entryFields=new Set('title quantity checked slot item_key'.split(' '))
 function invalid():never{throw new AiError('invalid_response')}
 function object(value:unknown):value is Record<string,unknown>{return value!==null&&typeof value==='object'&&!Array.isArray(value)}
 function keys(value:Record<string,unknown>,allowed:Set<string>):void{if(Object.keys(value).some(key=>!allowed.has(key)))invalid()}
 function text(value:unknown):value is string{return typeof value==='string'&&value.trim().length>0}
 function refused(value:unknown):boolean{return value!=null&&(typeof value!=='string'||value.trim()!=='')}
+function primitive(value:unknown):boolean{return value==null||typeof value==='string'||typeof value==='number'&&Number.isFinite(value)}
+const sensitive=(key:string)=>/api.?key|secret|password|token|credential|auth|permission|admin|owner|photo|image/iu.test(key)
+function organizerRow(row:Record<string,unknown>,nested:string[]=[]){for(const [key,value] of Object.entries(row))if(!nested.includes(key)&&!primitive(value))invalid()}
 
 /** Build transport-neutral JSON. Credentials and headers belong to the native bridge. */
 export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],context:AiOrganizerContext):AiHttpRequest{
@@ -55,14 +61,17 @@ export function parseAiAnswer(protocol:AiProtocol,response:unknown):string{
  }catch{throw new AiError('invalid_response')}
 }
 
-function parseDocument(raw:unknown):AiImportDocument{
+function parseDocument(raw:unknown,mode:AiMode):AiImportDocument{
  if(!object(raw))invalid()
  keys(raw,documentFields)
  if(raw.format!=='household-import'||raw.version!==1)invalid()
- for(const section of ['reminders','lists'])if(section in raw&&(!Array.isArray(raw[section])||raw[section].length!==0))invalid()
+ for(const section of ['reminders','lists'])if(section in raw&&(!Array.isArray(raw[section])||(mode!=='organize'&&raw[section].length!==0)))invalid()
  const metadata=raw.metadata===undefined?[]:raw.metadata
  const items=raw.items===undefined?[]:raw.items
- if(!Array.isArray(metadata)||!Array.isArray(items)||metadata.length+items.length===0||metadata.length+items.length>MAX_RECORDS)invalid()
+ const reminders=raw.reminders??[],lists=raw.lists??[]
+ if(!Array.isArray(metadata)||!Array.isArray(items)||!Array.isArray(reminders)||!Array.isArray(lists))invalid()
+ let count=metadata.length+items.length+reminders.length+lists.length
+ if(count===0||count>MAX_RECORDS)invalid()
  // Check UTF-8 bytes, matching the existing import limit rather than JS string length.
  if(new TextEncoder().encode(JSON.stringify(raw)).byteLength>MAX_DOCUMENT_BYTES)invalid()
  for(const entry of metadata){
@@ -71,32 +80,67 @@ function parseDocument(raw:unknown):AiImportDocument{
   if(!['location','category','state','tag','brand'].includes(entry.kind as string)||!text(entry.value))invalid()
   // Optional value errors remain for the existing preview, but never accept extra write fields.
   if(Array.isArray(entry.custom_fields))for(const field of entry.custom_fields)if(object(field))keys(field,customFieldFields)
+  if(mode==='organize'){
+   organizerRow(entry,['fields','custom_fields'])
+   if(entry.fields!=null&&(!Array.isArray(entry.fields)||entry.fields.some(value=>typeof value!=='string')))invalid()
+   if(entry.custom_fields!=null){
+    if(!Array.isArray(entry.custom_fields))invalid()
+    for(const field of entry.custom_fields){if(!object(field))invalid();keys(field,customFieldFields);organizerRow(field);if(field.key!=null&&sensitive(String(field.key)))invalid()}
+   }
+  }
  }
  for(const item of items){
   if(!object(item))invalid()
   keys(item,itemFields)
   if(!text(item.name)||typeof item.quantity!=='number'||!Number.isFinite(item.quantity)||item.quantity<0)invalid()
+  if(mode==='organize'){
+   organizerRow(item,['tags','custom_values'])
+   if(item.tags!=null&&(!Array.isArray(item.tags)||item.tags.some(value=>typeof value!=='string')))invalid()
+   if(item.custom_values!=null){if(!object(item.custom_values))invalid();for(const [key,value] of Object.entries(item.custom_values))if(sensitive(key)||!primitive(value))invalid()}
+  }
  }
- return {format:'household-import',version:1,metadata,items} as AiImportDocument
+ for(const reminder of reminders){
+  if(!object(reminder))invalid();keys(reminder,reminderFields)
+  if(!text(reminder.name)||!text(reminder.due_date))invalid()
+  organizerRow(reminder)
+ }
+ for(const list of lists){
+  if(!object(list))invalid();keys(list,listFields)
+  if(!text(list.name))invalid()
+  organizerRow(list,['entries'])
+  if('entries' in list&&!Array.isArray(list.entries))invalid()
+  for(const entry of (list.entries??[]) as unknown[]){
+   if(!object(entry))invalid();keys(entry,entryFields);if(!text(entry.title))invalid()
+   organizerRow(entry,['checked'])
+   if('checked' in entry&&typeof entry.checked!=='boolean'&&!primitive(entry.checked))invalid()
+   count++;if(count>MAX_RECORDS)invalid()
+  }
+ }
+ const document={format:'household-import',version:1,metadata,items,...(mode==='organize'?{reminders,lists:lists.map(row=>({...row,entries:row.entries??[]}))}:{})} as AiImportDocument
+ if(new TextEncoder().encode(JSON.stringify(document)).byteLength>MAX_DOCUMENT_BYTES)invalid()
+ return document
 }
 
 /** Validate model data, without performing a preview, database write, or success claim. */
 export function parseAiDraft(raw:unknown,mode:AiMode):AiDraft{
  try{
-  if(mode!=='daily'&&mode!=='setup')invalid()
+  if(!['daily','setup','organize'].includes(mode))invalid()
   if(!object(raw))invalid()
-  keys(raw,draftFields)
+  keys(raw,mode==='organize'&&raw.action==='organize_draft'?new Set([...draftFields,'excluded']):draftFields)
   if(raw.version!==1||typeof raw.reply!=='string')invalid()
+  if(mode==='organize'&&new TextEncoder().encode(JSON.stringify(raw)).byteLength>MAX_DOCUMENT_BYTES)invalid()
   if(raw.action==='ask'){
    if(!text(raw.reply)||raw.document!==null)invalid()
    return {version:1,action:'ask',reply:raw.reply.trim(),document:null}
   }
-  const action=mode==='daily'?'add_items':'setup_draft'
+  const action=mode==='daily'?'add_items':mode==='setup'?'setup_draft':'organize_draft'
   if(raw.action!==action)invalid()
-  const document=parseDocument(raw.document)
+  const document=parseDocument(raw.document,mode)
+  const excluded=raw.excluded??[]
+  if(mode==='organize'&&(!Array.isArray(excluded)||excluded.length>MAX_RECORDS||excluded.some(row=>!object(row)||Object.keys(row).some(key=>!['name','reason'].includes(key))||!text(row.name)||!text(row.reason))))invalid()
   if(mode==='daily'&&document.items.length===0)invalid()
   // Detach input objects so callers cannot mutate the validated draft through an alias.
-  return {version:1,action,reply:'',document:JSON.parse(JSON.stringify(document)) as AiImportDocument}
+  return {version:1,action,reply:'',document:JSON.parse(JSON.stringify(document)) as AiImportDocument,...(mode==='organize'?{excluded:JSON.parse(JSON.stringify(excluded))}:{})}
  }catch{throw new AiError('invalid_response')}
 }
 

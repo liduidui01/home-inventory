@@ -323,7 +323,7 @@ class HouseholdAiStoreTest {
         assertEquals(2,store.saveHistory(obj("document" to separate)).getJSONArray("conversations").length())
     }
     @Test fun corruptedExistingHistoryRequiresExplicitClearBeforeNewSave(){
-        directory.mkdirs();val invalidVersion=history().put("version",3)
+        directory.mkdirs();val invalidVersion=history().put("version",4)
         for(bytes in listOf(byteArrayOf(3,4,5),cipher.protect(invalidVersion.toString().toByteArray(),"history"))){
             historyFile.writeBytes(bytes);fault("storage_error"){store.loadHistory()};fault("storage_error"){store.saveHistory(obj("document" to history()))};assertArrayEquals(bytes,historyFile.readBytes())
         }
@@ -374,6 +374,52 @@ class HouseholdAiStoreTest {
             release.countDown();edit.get(3,TimeUnit.SECONDS)
             val actual=selected.get(3,TimeUnit.SECONDS);assertEquals("并发修改的连接",actual.getJSONArray("profiles").getJSONObject(1).getString("name"));assertEquals("new-model",actual.getJSONArray("profiles").getJSONObject(0).getString("model"))
         }finally{release.countDown();files.beforeWrite=null;worker.shutdownNow()}
+    }
+    @Test fun historyV3PreservesOrganizerDraftMessagesExclusionsAndBlocksOlderWrites(){
+        val document=organizerHistory();val conversation=document.getJSONArray("conversations").getJSONObject(0)
+        val execution=obj("profile_id" to "removed_profile","model" to "historical-organizer","reasoning" to obj("mode" to "effort","effort" to "high"))
+        conversation.getJSONArray("messages").getJSONObject(0).put("execution",execution)
+        conversation.getJSONObject("draft").put("excluded",JSONArray().put(obj("name" to "待确认事项","reason" to "没有日期")))
+        val saved=store.saveHistory(obj("document" to document));assertEquals(3,saved.getInt("version"))
+        val original=historyFile.readBytes();val reloaded=AiStore(directory,cipher,files).loadHistory();assertEquals(saved.toString(),reloaded.toString());assertArrayEquals(original,historyFile.readBytes())
+        val actual=reloaded.getJSONArray("conversations").getJSONObject(0);assertEquals("organize",actual.getString("mode"));assertEquals(conversation.getString("title"),actual.getString("title"));assertEquals(conversation.getString("updated_at"),actual.getString("updated_at"));assertEquals(conversation.getJSONArray("messages").toString(),actual.getJSONArray("messages").toString())
+        assertEquals("organize_draft",actual.getJSONObject("draft").getString("action"));assertEquals("没有日期",actual.getJSONObject("draft").getJSONArray("excluded").getJSONObject(0).getString("reason"))
+        for(section in listOf("metadata","items","reminders","lists"))assertEquals(1,actual.getJSONObject("draft").getJSONObject("document").getJSONArray(section).length())
+        assertFalse(historyFile.readBytes().toString(Charsets.UTF_8).contains("整理事项"))
+        for(version in listOf(1,2)){fault("invalid_configuration"){store.saveHistory(obj("document" to history().put("version",version)))};assertArrayEquals(original,historyFile.readBytes())}
+        val ask=organizerHistory();ask.getJSONArray("conversations").getJSONObject(0).put("draft",obj("version" to 1,"action" to "ask","reply" to "请补充日期","document" to null));assertEquals("ask",store.saveHistory(obj("document" to ask)).getJSONArray("conversations").getJSONObject(0).getJSONObject("draft").getString("action"))
+    }
+    @Test fun historyV3KeepsOldModesStrictAndRejectsUnsafeOrganizerRecordsAtomically(){
+        store.saveHistory(obj("document" to organizerHistory()));val original=historyFile.readBytes()
+        for(mode in listOf("daily","setup")){
+            val document=organizerHistory();val conversation=document.getJSONArray("conversations").getJSONObject(0).put("mode",mode)
+            conversation.getJSONObject("draft").put("action",if(mode=="daily")"add_items" else "setup_draft")
+            fault("invalid_configuration"){store.saveHistory(obj("document" to document))}
+        }
+        for(section in listOf("metadata","items","reminders","lists")){
+            val document=organizerHistory();document.getJSONArray("conversations").getJSONObject(0).getJSONObject("draft").getJSONObject("document").getJSONArray(section).getJSONObject(0).put("owner",true)
+            fault("invalid_configuration"){store.saveHistory(obj("document" to document))}
+        }
+        for(excluded in listOf<Any>(JSONObject.NULL,obj("name" to "x"),JSONArray().put(obj("name" to "x","reason" to "")),JSONArray().put(obj("name" to "x","reason" to "y","secret" to "synthetic")))){
+            val document=organizerHistory();document.getJSONArray("conversations").getJSONObject(0).getJSONObject("draft").put("excluded",excluded);fault("invalid_configuration"){store.saveHistory(obj("document" to document))}
+        }
+        val ask=organizerHistory();ask.getJSONArray("conversations").getJSONObject(0).put("draft",obj("version" to 1,"action" to "ask","reply" to "补充","document" to null,"excluded" to JSONArray()));fault("invalid_configuration"){store.saveHistory(obj("document" to ask))}
+        val legacy=organizerHistory().put("version",2);fault("invalid_configuration"){store.saveHistory(obj("document" to legacy))};assertArrayEquals(original,historyFile.readBytes())
+    }
+    @Test fun historyV3NormalizesMissingOptionalArraysAndSupportsReadOnlyMigration(){
+        val legacy=history();directory.mkdirs();historyFile.writeBytes(cipher.protect(legacy.toString().toByteArray(),"history"));val original=historyFile.readBytes();assertEquals(2,store.loadHistory().getInt("version"));assertArrayEquals(original,historyFile.readBytes())
+        val document=organizerHistory();val draft=document.getJSONArray("conversations").getJSONObject(0).getJSONObject("draft");val onlyLists=obj("format" to "household-import","version" to 1,"lists" to JSONArray().put(obj("name" to "空清单")));draft.put("document",onlyLists)
+        val saved=store.saveHistory(obj("document" to document));val normalized=saved.getJSONArray("conversations").getJSONObject(0).getJSONObject("draft").getJSONObject("document")
+        for(section in listOf("metadata","items","reminders"))assertEquals(0,normalized.getJSONArray(section).length())
+        assertEquals(0,normalized.getJSONArray("lists").getJSONObject(0).getJSONArray("entries").length());assertEquals(3,store.loadHistory().getInt("version"))
+        assertEquals(2,store.clearHistory().getInt("version"));assertEquals(2,store.saveHistory(obj("document" to history())).getInt("version"))
+    }
+    private fun organizerHistory():JSONObject {
+        val document=history().put("version",3);val conversation=document.getJSONArray("conversations").getJSONObject(0).put("mode","organize")
+        val draft=conversation.getJSONObject("draft").put("action","organize_draft");val source=draft.getJSONObject("document")
+        source.put("reminders",JSONArray().put(obj("name" to "整理事项","due_date" to "2027-01-01","period_unit" to "year","period_interval" to 1)))
+        source.put("lists",JSONArray().put(obj("name" to "整理穿搭","kind" to "outfit","entries" to JSONArray().put(obj("title" to "外套","slot" to "upper","quantity" to 1,"checked" to false)))))
+        return document
     }
     private fun qwenCopy(value:JSONObject)=JSONObject(value.toString())
     private fun history():JSONObject {

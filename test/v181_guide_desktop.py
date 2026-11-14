@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 
@@ -50,7 +51,7 @@ JAVASCRIPT = r'''
 
 def main():
     package = ROOT/'.release/windows/家中物品'
-    output = ROOT/'.release/v181-final-windows-guide'
+    output = Path(os.environ.get('HOME_INVENTORY_GUIDE_OUTPUT', ROOT/'.release/v181-final-windows-guide')).resolve()
     output.mkdir(parents=True, exist_ok=True)
     assert (package/'.package-build').is_file() and not list((package/'data').iterdir())
     hashes = {}
@@ -120,7 +121,7 @@ Write-Output ($script:count.ToString()+' focused Windows guide checks passed usi
     summary=output/'summary.json'
     if summary.is_file():
         saved=json.loads(summary.read_text(encoding='utf-8-sig'));saved['reviewed_guide_sha256']=hashes
-        (ROOT/'.release/v181-final-windows-guide.json').write_text(json.dumps(saved,ensure_ascii=False,indent=2)+'\n')
+        output.with_suffix('.json').write_text(json.dumps(saved,ensure_ascii=False,indent=2)+'\n')
     if result.returncode:
         if (output/'report.json').is_file():print((output/'report.json').read_text(encoding='utf-8-sig'))
         raise SystemExit(result.returncode)

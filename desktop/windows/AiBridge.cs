@@ -52,7 +52,7 @@ namespace HomeInventory.Desktop
                         case "capabilities":
                             AiData.Keys(body);
                             result = SyncJson.Map("version", 2, "actions", new string[] { "capabilities", "config.get", "config.save", "config.select", "models.list", "chat.generate", "chat.cancel", "history.load", "history.save", "history.clear" },
-                                "features", new string[] { "reasoning", "model_catalog", "streaming", "timing", "history_v2", "chat_selection", "relay_v3", "anthropic_messages", "auth_modes", "codex_models" },
+                                "features", new string[] { "reasoning", "model_catalog", "streaming", "timing", "history_v2", "history_v3", "organizer_full", "chat_selection", "relay_v3", "anthropic_messages", "auth_modes", "codex_models" },
                                 "stream_events", new string[] { "start", "delta", "complete", "error", "cancelled" }); break;
                         case "config.get":
                             AiData.Keys(body); Check(allowed); result = Store().ReadConfig(); break;

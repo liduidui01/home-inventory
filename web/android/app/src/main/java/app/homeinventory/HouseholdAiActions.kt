@@ -34,6 +34,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
     }
     private fun sensitive(key:String)=Regex("api.?key|secret|password|token|credential|auth|permission|admin|owner|photo|image",RegexOption.IGNORE_CASE).containsMatchIn(key)
     private fun document(value:Any?,mode:String):JSONObject {
+        if(mode=="organize")return HouseholdAiOrganizer.document(value)
         require(value is JSONObject){"AI 整理文档应为对象"}
         keys(value,"format","version","metadata","items","reminders","lists")
         val version=value.value("version")
@@ -81,9 +82,12 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         return value
     }
     private fun input(body:JSONObject,commit:Boolean):Pair<String,JSONObject> {
-        if(commit)keys(body,"generation","mode","document","request_id","preview_hash")else keys(body,"generation","mode","document")
+        val organize=body.value("mode")=="organize"
+        val allowed=listOf("generation","mode","document")+if(organize)listOf("version")else emptyList()
+        keys(body,*(allowed+if(commit)listOf("request_id","preview_hash")else emptyList()).toTypedArray())
         val mode=body.value("mode")
-        require(mode=="daily"||mode=="setup"){"AI 整理模式不正确"}
+        if(organize){val version=body.value("version");require((version is Int||version is Long)&&(version as Number).toLong()==3L){"AI 整理操作版本不正确"}}
+        else require(mode=="daily"||mode=="setup"){"AI 整理模式不正确"}
         val parsedMode=mode as String
         return parsedMode to document(body.value("document"),parsedMode)
     }
@@ -93,13 +97,15 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         val result=HouseholdImport(store).preview(obj("document" to document))
         result.put("source_hash",hash(document))
         result.put("duplicate",false).put("can_commit",result.getJSONArray("errors").length()==0)
-        result.put("hash",hash(obj("generation" to generation,"mode" to mode,"document" to document,"records" to result.getJSONObject("records"))))
+        val fingerprint=obj("generation" to generation,"mode" to mode,"document" to document,"records" to result.getJSONObject("records"))
+        if(mode=="organize"){fingerprint.put("version",3);result.put("version",3)}
+        result.put("hash",hash(fingerprint))
         return result.put("generation",generation).put("mode",mode)
     }
-    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration(),"intent_version" to 2,"supported_operations" to JSONArray(listOf("ask","query","add_items","setup_draft","update_items","archive_items")))}
+    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration(),"intent_version" to 2,"features" to JSONArray(listOf("organizer_full")),"supported_operations" to JSONArray(listOf("ask","query","add_items","setup_draft","update_items","archive_items")))}
     fun resetGeneration(){transaction{lock();store.putLocal("ai:generation",HouseholdStore.randomId());store.exec("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')")}}
     fun preview(body:JSONObject):JSONObject {
-        if(body.has("version"))return HouseholdAiMutations(store).preview(body)
+        if(body.has("version")&&body.value("mode")!="organize")return HouseholdAiMutations(store).preview(body)
         val (mode,document)=input(body,false)
         return transaction{lock();member();previewFor(expected(body.value("generation")),mode,document)}
     }
@@ -112,10 +118,34 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         }
         return result
     }
+    private fun requestHash(mode:String,document:JSONObject):String {
+        val request=obj("mode" to mode,"document" to document)
+        if(mode=="organize")request.put("version",3)
+        return hash(request)
+    }
+    private fun reminderSeries(reminders:JSONArray):JSONArray {
+        val series=reminders.objects().map{it.getString("series_id")}.distinct()
+        return JSONArray(series.chunked(400).flatMap{chunk->store.query("SELECT * FROM reminders WHERE series_id IN (${chunk.joinToString(","){"?"}}) ORDER BY id",*chunk.toTypedArray()).objects()}.sortedBy{it.getLong("id")})
+    }
+    fun cancel(id:String,body:JSONObject):JSONObject {
+        if(body.value("mode")!="organize")return HouseholdAiMutations(store).cancel(id,body)
+        val (mode,document)=input(body,false);val checkedId=validateId(id);val requestHash=requestHash(mode,document)
+        return transaction{
+            lock();member();val generation=expected(body.value("generation"));val old=stored(checkedId)
+            if(old!=null){
+                if(old.getJSONObject("receipt").getString("generation")!=generation||old.getString("request_hash")!=requestHash)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已经用于其他操作")
+                return@transaction obj("version" to 3,"cancelled" to false,"request_id" to checkedId,"generation" to generation,"mode" to mode,"receipt" to renderReceipt(old.getJSONObject("receipt")))
+            }
+            val cancelled=HouseholdAiMutations(store).cancelled(checkedId)
+            if(cancelled!=null){if(cancelled.optString("generation")!=generation||cancelled.optString("request_hash")!=requestHash)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已经用于其他操作")}
+            else store.putLocal("ai:cancelled:$checkedId",HouseholdImport.aiCanonical(obj("generation" to generation,"request_hash" to requestHash)))
+            obj("version" to 3,"cancelled" to true,"request_id" to checkedId,"generation" to generation,"mode" to mode)
+        }
+    }
     fun commit(body:JSONObject):JSONObject {
-        if(body.has("version"))return HouseholdAiMutations(store).commit(body)
+        if(body.has("version")&&body.value("mode")!="organize")return HouseholdAiMutations(store).commit(body)
         val (mode,document)=input(body,true);val id=validateId(body.value("request_id"))
-        val requestHash=hash(obj("mode" to mode,"document" to document))
+        val requestHash=requestHash(mode,document)
         return transaction{
             lock();member();val generation=expected(body.value("generation"))
             val old=stored(id)
@@ -124,14 +154,19 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
                 if(old.getString("request_hash")!=requestHash)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已用于其他内容，请重新登记")
                 return@transaction renderReceipt(old.getJSONObject("receipt"))
             }
-            if(HouseholdAiMutations(store).cancelled(id)!=null)throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已用于已取消的物品操作")
+            HouseholdAiMutations(store).cancelled(id)?.let{cancelled->
+                if(mode=="organize"&&cancelled.optString("generation")==generation&&cancelled.optString("request_hash")==requestHash)throw AiActionException("AI_REQUEST_CANCELLED","此操作请求已被放弃，迟到的提交不会再执行")
+                throw AiActionException("AI_REQUEST_CONFLICT","此请求编号已用于已取消的操作")
+            }
             val preview=previewFor(generation,mode,document);val previewHash=body.value("preview_hash")
             require(previewHash is String&&Regex("^[a-f0-9]{64}$").matches(previewHash)){"请先核对 AI 预览再登记"}
             if(preview.getString("hash")!=previewHash)throw AiActionException("AI_PREVIEW_CHANGED","AI 预览已变化，请重新核对")
             require(preview.getBoolean("can_commit")){"AI 必填信息有误或没有新增记录，请修正后重新预览"}
             val records=preview.getJSONObject("records");val created=HouseholdImport(store).appendRecords(records)
             val itemIds=created.getJSONArray("item_ids");val metadataIds=created.getJSONArray("metadata_ids")
+            val reminderIds=created.getJSONArray("reminder_ids");val listIds=created.getJSONArray("list_ids")
             val items=rows("items","id",itemIds);val metadata=rows("metadata","id",metadataIds)
+            val reminders=rows("reminders","id",reminderIds);val lists=rows("lists","id",listIds);val entries=rows("list_entries","list_id",listIds)
             val summary=preview.getJSONObject("summary").put("items",items.length()).put("metadata",metadata.length()).put("total_quantity",items.objects().sumOf{it.getDouble("quantity")})
             val publicItems=JSONArray(items.objects().map{source->JSONObject(HouseholdImport.aiCanonical(source)).apply{
                 put("tags",JSONArray(getString("tags_json")));put("custom_values",JSONObject(getString("custom_json")))
@@ -139,11 +174,17 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
             }})
             val publicMetadata=JSONArray(metadata.objects().map{row->obj("id" to row.getLong("id"),"kind" to row.getString("kind"),"value" to row.getString("value"),"fields" to JSONArray(row.getString("fields_json")),"custom_fields" to JSONArray(row.getString("custom_fields_json")))})
             val result=obj("id" to id,"request_id" to id,"generation" to generation,"mode" to mode,"document_hash" to hash(records),"status" to "committed","created_at" to timestamp(),"undone_at" to null,"item_ids" to itemIds,"metadata_ids" to metadataIds,"items" to publicItems,"metadata" to publicMetadata,"summary" to summary,"warnings" to preview.getJSONArray("warnings"))
+            if(mode=="organize"){
+                val byList=entries.objects().groupBy{it.getLong("list_id")}
+                result.put("version",3).put("reminder_ids",reminderIds).put("list_ids",listIds).put("reminders",reminders).put("lists",JSONArray(lists.objects().map{list->JSONObject(HouseholdImport.aiCanonical(list)).put("entries",JSONArray(byList[list.getLong("id")].orEmpty()))}))
+            }
             store.putLocal("ai:receipt:$id",HouseholdImport.aiCanonical(obj("request_hash" to requestHash,"receipt" to result)))
             // JSONObject.toString turns some large SQL REAL values into integer
             // tokens. Preserve their canonical representation across reopening
             // so a fresh batch cannot falsely appear modified before undo.
-            store.putLocal("ai:undo",HouseholdImport.aiCanonical(obj("request_id" to id,"generation" to generation,"items" to items,"metadata" to metadata,"item_history" to rows("item_history","item_id",itemIds))))
+            val point=obj("request_id" to id,"generation" to generation,"items" to items,"metadata" to metadata,"item_history" to rows("item_history","item_id",itemIds))
+            if(mode=="organize")point.put("version",3).put("reminders",reminders).put("lists",lists).put("list_entries",entries).put("reminder_logs",rows("reminder_logs","reminder_id",reminderIds)).put("reminder_series",reminderSeries(reminders))
+            store.putLocal("ai:undo",HouseholdImport.aiCanonical(point))
             store.putLocal("ai:latest",id)
             renderReceipt(result).also{store.markAiBusinessChanged()}
         }
@@ -153,8 +194,17 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         val ids=JSONArray(items.objects().map{it.getLong("id")})
         if(HouseholdImport.aiCanonical(items)!=HouseholdImport.aiCanonical(rows("items","id",ids)))return "本批物品已被修改或删除，不能整批撤销"
         if(HouseholdImport.aiCanonical(point.getJSONArray("item_history"))!=HouseholdImport.aiCanonical(rows("item_history","item_id",ids)))return "本批物品已有后续操作记录，不能整批撤销"
+        val ownLists=point.optJSONArray("lists")?.objects()?.map{it.getLong("id")}?.toSet().orEmpty()
         for(table in listOf("item_photos","list_entries","import_sources"))for(chunk in ids.values().chunked(400)){
-            if(store.one("SELECT item_id FROM $table WHERE item_id IN (${chunk.joinToString(","){"?"}}) LIMIT 1",*chunk.toTypedArray())!=null)return "本批物品已有图片、清单或订单关联，不能整批撤销"
+            val references=store.query("SELECT * FROM $table WHERE item_id IN (${chunk.joinToString(","){"?"}})",*chunk.toTypedArray()).objects()
+            if(references.any{table!="list_entries"||it.getLong("list_id") !in ownLists})return "本批物品已有图片、清单或订单关联，不能整批撤销"
+        }
+        if(point.optInt("version",1)==3){
+            val reminders=point.getJSONArray("reminders");val reminderIds=JSONArray(reminders.objects().map{it.getLong("id")})
+            if(HouseholdImport.aiCanonical(reminders)!=HouseholdImport.aiCanonical(rows("reminders","id",reminderIds)))return "本批事项已被修改、完成或删除，不能整批撤销"
+            if(HouseholdImport.aiCanonical(point.getJSONArray("reminder_logs"))!=HouseholdImport.aiCanonical(rows("reminder_logs","reminder_id",reminderIds))||HouseholdImport.aiCanonical(point.getJSONArray("reminder_series"))!=HouseholdImport.aiCanonical(reminderSeries(reminders)))return "本批事项已有完成或续期记录，不能整批撤销"
+            val lists=point.getJSONArray("lists");val listIds=JSONArray(lists.objects().map{it.getLong("id")})
+            if(HouseholdImport.aiCanonical(lists)!=HouseholdImport.aiCanonical(rows("lists","id",listIds))||HouseholdImport.aiCanonical(point.getJSONArray("list_entries"))!=HouseholdImport.aiCanonical(rows("list_entries","list_id",listIds)))return "本批清单或项目已被修改或删除，不能整批撤销"
         }
         val metadataIds=JSONArray(metadata.objects().map{it.getLong("id")})
         if(HouseholdImport.aiCanonical(metadata)!=HouseholdImport.aiCanonical(rows("metadata","id",metadataIds)))return "本批新增资料已被修改或删除，不能整批撤销"
@@ -207,6 +257,10 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
             if(point==null||point.optString("request_id")!=checkedId||point.optString("generation")!=generation)throw AiActionException("AI_UNDO_CONFLICT","本批撤销点已失效")
             if(point.optInt("version",1)==2)return@transaction HouseholdAiMutations(store).undo(stored,point)
             undoConflict(point)?.let{throw AiActionException("AI_UNDO_CONFLICT",it)}
+            if(point.optInt("version",1)==3){
+                receipt.getJSONArray("list_ids").values().forEach{store.exec("DELETE FROM list_entries WHERE list_id=?",it);store.exec("DELETE FROM lists WHERE id=?",it)}
+                receipt.getJSONArray("reminder_ids").values().forEach{store.exec("DELETE FROM reminders WHERE id=?",it)}
+            }
             receipt.getJSONArray("item_ids").values().forEach{store.exec("DELETE FROM items WHERE id=?",it)}
             receipt.getJSONArray("metadata_ids").values().forEach{store.exec("DELETE FROM metadata WHERE id=?",it)}
             receipt.put("status","undone").put("undone_at",timestamp())

@@ -55,9 +55,9 @@ async function downloadSkill(){
 </script>
 <template>
  <section id="household-import" class="panel household-import">
-  <div class="section-heading"><div><h2><MessageCircle :size="20" aria-hidden="true"/> AI 整理与导入</h2><p class="muted small">按房间口述，让 AI 帮你整理，再核对后导入。不需要在应用里配置 AI 账号。</p></div></div>
+  <div class="section-heading"><div><h2><MessageCircle :size="20" aria-hidden="true"/> AI 整理与导入</h2><p class="muted small">可以直接在本机助手中逐步问答；也可以下载技能包，交给外部 AI 整理后导入。</p></div></div>
   <ol class="ai-import-steps"><li>下载技能包，解压后交给你使用的 AI。</li><li>按提示描述物品和数量，不清楚的选填信息可以跳过。</li><li>核对 AI 汇总，保存它生成的家庭整理 JSON，再到这里预览。</li></ol>
-  <div class="ai-import-actions"><button class="button secondary" :disabled="busy" @click="downloadSkill"><Download :size="17" aria-hidden="true"/>下载 AI 整理技能包</button><label class="button primary file-button" :class="{'is-disabled':busy}"><Upload :size="17" aria-hidden="true"/>选择家庭整理文件<input name="household-import-file" type="file" accept=".json,application/json" :disabled="busy" @change="chooseFile"/></label></div>
+  <div class="ai-import-actions"><RouterLink class="button primary" to="/assistant?task=organize&amp;start=1">开始家庭整理</RouterLink><button class="button secondary" :disabled="busy" @click="downloadSkill"><Download :size="17" aria-hidden="true"/>下载 AI 整理技能包</button><label class="button primary file-button" :class="{'is-disabled':busy}"><Upload :size="17" aria-hidden="true"/>选择家庭整理文件<input name="household-import-file" type="file" accept=".json,application/json" :disabled="busy" @change="chooseFile"/></label></div>
   <p v-if="filename" class="muted small">所选文件：{{filename}}</p>
   <details class="ai-import-paste"><summary>也可以粘贴 JSON 文件内容</summary><label class="standalone-field"><span>家庭整理 JSON</span><textarea v-model="content" name="household-import-content" rows="6" :disabled="busy" placeholder='{"format":"household-import","version":1,"items":[…]}'/></label><button class="button secondary" :disabled="busy||!content.trim()" @click="inspect">预览导入内容</button></details>
   <p v-if="busy" role="status" class="muted small">正在处理，请稍候…</p>

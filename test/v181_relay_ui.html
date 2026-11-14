@@ -55,7 +55,7 @@ try{
  fill('ai-name','未保存导航草稿');await sleep(25);d().querySelector('[data-section=data]').click();await confirm('取消');check(w().location.search==='?section=ai'&&field('ai-name').value==='未保存导航草稿','取消离开确认保留连接草稿和当前分组')
  d().querySelector('[data-section=data]').click();await confirm('放弃修改');await wait(()=>w().location.search==='?section=data','放弃后没有切换分组');d().querySelector('[data-section=ai]').click();await wait(()=>panel()&&idle(),'返回AI连接未就绪');check(field('ai-name').value!=='未保存导航草稿','确认离开后恢复已保存配置，不保留已放弃草稿')
  mock().mode='hold';b('测试连接').click();await wait(()=>mock().release&&b('停止测试'),'测试挂起未就绪');check([...d().querySelectorAll('[data-section]')].every(el=>el.disabled),'测试期间禁用设置分组切换')
- const release=mock().release;b('停止测试').click();release();mock().mode='normal';await wait(()=>idle(),'测试取消没有结束');check(!panel().querySelector('.relay-state.is-tested')&&panel().querySelector('[role=alert]'),'停止测试不会伪报通过，取消后可继续编辑')
+ const release=mock().release;b('停止测试').click();release();mock().mode='normal';await wait(()=>idle(),'测试取消没有结束');check(!panel().querySelector('.relay-state.is-tested')&&panel().querySelector('.relay-test-result.is-cancelled'),'停止测试不会伪报通过，取消后可继续编辑')
  const local=Object.keys(w().localStorage).map(key=>w().localStorage.getItem(key)).join(' ')
  check(!local.includes('synthetic-new-key')&&!local.includes('synthetic-custom-key')&&!local.includes('synthetic-stored-secret'),'密钥未写入localStorage')
  check(mock().foreignFetches===0&&mock().writes.length===0&&!mock().calls.some(c=>c.action.startsWith('history.')),'五个预设、自定义和取消流程均无外部请求、家庭写入或历史写入')

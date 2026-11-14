@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import type { Component, Ref } from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import {rememberInventoryView,recalledInventoryView,forgetInventoryView} from '../lib/inventory-view'
+import {reminderReturnPath,forgetReminderView} from '../lib/reminder-view'
 import {confirmAction as askConfirm} from '../lib/confirm'
 import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, Search, Trash2, MessageSquareText, SlidersHorizontal } from 'lucide-vue-next'
 import { isAndroid } from '../platform'
@@ -156,7 +157,7 @@ function openForm(item?:Item){
   initial=JSON.stringify(form);showForm.value=true
   if(item?.photo_hash)readPhoto(item.id,item.photo_hash).then(url=>{if(request===photoRequest)photoPreview.value=url}).catch(()=>{if(request===photoRequest)photoError.value='原图片未能读取，保存其他信息不会删除原图。'})
 }
-async function clearItemRoute(){if(route.query.item!==undefined||route.query.add!==undefined){const next={...route.query};delete next.item;delete next.add;await router.replace({path:'/items',query:next})}}
+async function clearItemRoute(){const returnPath=reminderReturnPath(route.query.item,route.query.source);if(returnPath){await router.replace(returnPath);return}if(route.query.item!==undefined||route.query.add!==undefined){const next={...route.query};delete next.item;delete next.add;await router.replace({path:'/items',query:next})}}
 async function closeForm(){if(busy.value||photoBusy.value)return;if((JSON.stringify(form)!==initial||photoDraft.value!==undefined)&&!await askConfirm({title:'放弃这次修改？',message:'尚未保存的物品信息和图片将不保留。',confirmText:'放弃修改',danger:true}))return;if(busy.value||photoBusy.value)return;photoRequest++;showForm.value=false;await clearItemRoute()}
 const outfitTags=['上身','下身','鞋子','配饰']
 function toggleOutfitTag(value:string){const tags=form.tagsText.split(/[、,，|]/).map(t=>t.trim()).filter(Boolean);form.tagsText=(tags.includes(value)?tags.filter(t=>t!==value):[...tags,value]).join('、')}
@@ -169,8 +170,9 @@ async function canLeaveForm(){
   return !busy.value&&!photoBusy.value
 }
 onBeforeRouteUpdate(async()=>{if(!showForm.value)return true;if(!await canLeaveForm())return false;photoRequest++;showForm.value=false;return true})
-onBeforeRouteLeave(async(_to,from)=>{
+onBeforeRouteLeave(async(to,from)=>{
   if(!await canLeaveForm())return false
+  if(to.path!=='/reminders'&&route.query.source==='reminders')forgetReminderView()
   rememberInventoryView(from.fullPath,{query:query.value,location:location.value,category:category.value,tag:tag.value,brand:brand.value,itemState:itemState.value,filter:filter.value,page:page.value,emptyFields:[...emptyFields.value]})
 })
 watch([()=>route.query,()=>state.value.items,ready],async()=>{
@@ -199,11 +201,12 @@ watch([()=>route.query,()=>state.value.items,ready],async()=>{
 },{immediate:true})
 async function save(){
   if(busy.value||photoBusy.value)return
-  busy.value=true;formError.value=''
+  busy.value=true;formError.value='';let didSave=false
   try{
     await api('/items'+(editing.value?'/'+editing.value.id:''),editing.value?'PUT':'POST',{...form,tags:form.tagsText.split(/[、,，|]/).map(t=>t.trim()).filter(Boolean),...(photoDraft.value!==undefined?{photo:photoDraft.value}:{})})
-    photoRequest++;showForm.value=false;message.value='物品已保存';await clearItemRoute();await load()
+    photoRequest++;showForm.value=false;message.value='物品已保存';if(!reminderReturnPath(route.query.item,route.query.source))await clearItemRoute();await load();didSave=true
   }catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+  if(didSave)await clearItemRoute()
 }
 const actionTarget=ref<{item:Item;operation:'archive'|'delete'}>()
 function requestAction(item:Item,operation:'archive'|'delete'){error.value='';actionTarget.value={item,operation}}

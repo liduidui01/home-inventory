@@ -9,7 +9,7 @@ import {useAiAnswer} from './answer'
 import {recordAiMetric} from './metrics'
 import {buildAssistantRequest,parseAssistantResponse,buildQueryAnswerInput,queryInventory,queryMessageResult,makeQueryMessageContent} from './query'
 import {operationMessageDraft,operationPendingDraft,readOperationPlan,previewOperation,commitOperation,cancelPendingOperation} from './operations'
-import {businessMessage,commitDaily,errorCode,errorStatus,previewDaily,queryDaily,readAiContext,undoDaily} from './business'
+import {businessMessage,commitDaily,errorCode,errorStatus,previewDaily,queryDaily,readAiContext,undoDaily,cancelOrganizer} from './business'
 import {newAiId,pendingDraft,readDailyHistory,dailyHistoryForHost,isSetupDraftMessage,setupMessageDraft} from './history'
 import type {AiReceipt,AiReceiptState,AiPreview} from './business'
 import type {DailyConversation,DailyHistory,DailyMessage,DailyExecution} from './history'
@@ -37,6 +37,8 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  const receipts=ref<Record<string,AiReceiptState>>({}),error=ref(''),notice=ref(''),phase=ref<DailyPhase>('idle'),generation=ref('')
  const networkStatus=ref<'preparing'|'waiting'|'validating'>('preparing'),lastTiming=ref<AiRequestTiming|null>(null)
  const queryEnabled=ref(false),queryPageBusy=ref(''),answerMessageId=ref(''),answer=useAiAnswer()
+ const businessOrganizer=ref(false)
+ const organizerAvailable=computed(()=>businessOrganizer.value&&support.value?.capabilities?.features?.includes('organizer_full')===true&&support.value.capabilities.features.includes('history_v3'))
  const supportedOperations=ref<string[]>([]),operationPreview=ref<AiOperationPreview|null>(null),operationCandidates=ref<AiQueryItem[]>([])
  const operationReview=ref<{id:string;generation:string;hash:string;plan:string;user_id:string;request_id?:string}|null>(null)
  const operationEnabled=computed(()=>supportedOperations.value.includes('update_items')||supportedOperations.value.includes('archive_items'))
@@ -54,13 +56,17 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   }
   return null
  })
- const setupPreview=ref<AiPreview|null>(null),setupReview=ref<{id:string;generation:string;hash:string}|null>(null)
+ const setupPreview=ref<AiPreview|null>(null),setupReview=ref<{id:string;generation:string;hash:string;request_id?:string}|null>(null)
  const setupDraft=computed(()=>{
-  if(taskMode.value!=='setup'||!current.value)return null
+  if(taskMode.value==='daily'||!current.value)return null
   for(let index=current.value.messages.length-1;index>=0;index--){
    const message=current.value.messages[index]!
-   if(message.action_id||message.id.startsWith('boundary_'))break
-   if(isSetupDraftMessage(message)&&message.content){const draft=setupMessageDraft(message)!;return {id:message.id,message_id:message.id,generation:message.generation!,document:draft.document!,stale:message.generation!==generation.value,needs_revision:current.value.messages.slice(index+1).some(value=>value.role==='user'&&value.generation===message.generation)}}
+   if(message.action_id){
+    if(taskMode.value==='organize'&&message.content&&setupReview.value?.request_id===message.action_id){const draft=pendingDraft(message,'organize')!;return {id:message.id,message_id:message.id,generation:message.generation!,document:draft.document!,excluded:draft.excluded??[],stale:message.generation!==generation.value,needs_revision:false}}
+    break
+   }
+   if(message.id.startsWith('boundary_'))break
+   if(isSetupDraftMessage(message)&&message.content){const draft=setupMessageDraft(message)!;return {id:message.id,message_id:message.id,generation:message.generation!,document:draft.document!,excluded:draft.excluded??[],stale:message.generation!==generation.value,needs_revision:current.value.messages.slice(index+1).some(value=>value.role==='user'&&value.generation===message.generation)}}
   }
   return null
  })
@@ -83,8 +89,8 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   }
   return null
  })
- const canSend=computed(()=>!busy.value&&historyReady.value&&support.value?.available===true&&!!profile.value?.has_key&&!!profile.value.model&&!!generation.value&&!pending.value)
- const canConfirmSetup=computed(()=>taskMode.value==='setup'&&!busy.value&&!pending.value&&!!setupDraft.value&&!setupDraft.value.stale&&!setupDraft.value.needs_revision&&!!setupPreview.value?.can_commit&&setupReview.value?.id===setupDraft.value.id&&setupReview.value.generation===generation.value&&setupReview.value.hash===setupPreview.value.hash)
+ const canSend=computed(()=>!busy.value&&historyReady.value&&support.value?.available===true&&!!profile.value?.has_key&&!!profile.value.model&&!!generation.value&&!pending.value&&(taskMode.value!=='organize'||organizerAvailable.value))
+ const canConfirmSetup=computed(()=>taskMode.value!=='daily'&&(taskMode.value!=='organize'||organizerAvailable.value)&&!busy.value&&(!pending.value||taskMode.value==='organize'&&pending.value.id===setupReview.value?.request_id)&&!!setupDraft.value&&!setupDraft.value.stale&&!setupDraft.value.needs_revision&&!!setupPreview.value?.can_commit&&setupReview.value?.id===setupDraft.value.id&&setupReview.value.generation===generation.value&&setupReview.value.hash===setupPreview.value.hash)
  const canSelectModel=computed(()=>!busy.value&&!pending.value&&support.value?.available===true&&support.value.capabilities?.actions.includes('config.select')===true&&support.value.capabilities.features?.includes('chat_selection')===true)
  const canCancelOperation=computed(()=>!busy.value&&!!operationDraft.value&&(!pending.value||!!pending.value.operation&&supportedOperations.value.includes(pending.value.operation)&&pending.value.conversation_id===currentId.value))
  const canConfirmOperation=computed(()=>{
@@ -97,7 +103,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  function persist():Promise<void>{
   // Capture before enqueueing; later operations cannot mutate an in-flight save.
   let document:DailyHistory
-  try{document=dailyHistoryForHost(JSON.parse(JSON.stringify(history.value)),support.value?.capabilities?.features?.includes('history_v2')?2:1)}catch(error){return Promise.reject(error)}
+  try{document=dailyHistoryForHost(JSON.parse(JSON.stringify(history.value)),support.value?.capabilities?.features?.includes('history_v3')?3:support.value?.capabilities?.features?.includes('history_v2')?2:1)}catch(error){return Promise.reject(error)}
   const saved=historyCommand('history.save',{document})
   saveTail=saved
   return saved.then(()=>{})
@@ -112,7 +118,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   if(disposed||!canStop.value)return
   epoch++;cancelNetwork();answer.stop()
   const message=activeOperation?'已停止操作预览，家庭数据没有变化。':activeQuery?'已停止本次回答，本机查询结果仍保留，家庭数据没有变化。':'已停止本次请求，未开始登记。'
-  if(!activeQuery&&activeConversation&&!(taskMode.value==='setup'&&setupDraft.value)){boundary(activeConversation,message);remember()}
+  if(!activeQuery&&activeConversation&&!(taskMode.value!=='daily'&&setupDraft.value)){boundary(activeConversation,message);remember()}
   phase.value='idle';notice.value=message;error.value=''
  }
  function invalidated(next:string){
@@ -126,7 +132,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  async function refreshContext(){
   if(disposed)return
   if(contextRead)return contextRead
-  contextRead=(async()=>{const previous=generation.value,next=await readAiContext();if(disposed)return;supportedOperations.value=next.supported_operations;queryEnabled.value=next.intent_version===2&&next.supported_operations.includes('query');invalidated(next.generation);if(previous&&previous!==next.generation)await load()})()
+  contextRead=(async()=>{const previous=generation.value,next=await readAiContext();if(disposed)return;supportedOperations.value=next.supported_operations;businessOrganizer.value=next.features.includes('organizer_full');queryEnabled.value=next.intent_version===2&&next.supported_operations.includes('query');invalidated(next.generation);if(previous&&previous!==next.generation)await load()})()
   try{await contextRead}finally{contextRead=undefined}
  }
  async function refreshConfig(){
@@ -162,12 +168,17 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
     for(const value of conversation.messages.slice(0,index))if(value.id.startsWith('operationdraft_'))value.content=''
     if(conversation.id===currentId.value){operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]}
    }
-   if(index>=0&&receipt.mode==='setup'){for(const value of conversation.messages.slice(0,index))if(isSetupDraftMessage(value))value.content='';if(conversation.id===currentId.value&&!setupDraft.value){setupPreview.value=null;setupReview.value=null}}
+   if(index>=0&&receipt.mode!=='daily'){for(const value of conversation.messages.slice(0,index))if(isSetupDraftMessage(value))value.content='';if(conversation.id===currentId.value&&!setupDraft.value){setupPreview.value=null;setupReview.value=null}}
   }
  }
  function cancelledOperation(id:string):boolean{
   for(const conversation of history.value.conversations){
    const index=conversation.messages.findIndex(message=>message.action_id===id),marker=conversation.messages[index]
+   if(marker&&conversation.mode==='organize'){
+    marker.content='';for(const value of conversation.messages.slice(0,index))if(isSetupDraftMessage(value))value.content=''
+    if(currentId.value===conversation.id){setupPreview.value=null;setupReview.value=null}
+    result(id,{state:'cancelled',message:'已核对取消，这批整理未保存。'});touch(conversation);remember();return true
+   }
    if(!marker||marker.content&&!operationPendingDraft(marker))continue
    if(!marker.content){result(id,{state:'cancelled',message:'已核对取消，这批物品操作未执行。'});return true}
    marker.content=''
@@ -216,11 +227,14 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   if(history.value.conversations.length>=100){error.value='本机最多保留 100 个对话。请先清空不再需要的聊天记录。';return null}
   const conversation:DailyConversation={id:newAiId(chosen),mode:chosen,title:'新对话',updated_at:new Date().toISOString(),messages:[]}
   taskMode.value=chosen
+  if(chosen==='organize')history.value.version=3
   history.value.conversations.push(conversation);currentId.value=conversation.id;setupPreview.value=null;setupReview.value=null
   return current.value
  }
  function newConversation(chosen:AiMode=taskMode.value){
-  if(disposed||busy.value||!['daily','setup'].includes(chosen))return
+  if(disposed||busy.value||!['daily','setup','organize'].includes(chosen))return
+  if(chosen==='organize'&&!organizerAvailable.value){error.value='此安装组件暂不支持完整家庭整理，请更新应用或使用技能包文件导入。';return}
+  if(chosen==='organize')history.value.version=3
   if(!historyReady.value){error.value='聊天记录未能读取，请先重试或清空聊天记录。';return}
   if(pending.value){notice.value='请先核对上一批登记结果，再开始新对话。';return}
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
@@ -237,7 +251,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   const target=conversations.value.find(value=>value.id===id);if(!target)return
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
   answerMessageId.value='';queryTiming.value=null
-  taskMode.value=target.mode;currentId.value=id;error.value='';notice.value='';setupPreview.value=null;setupReview.value=null;await refreshReceipts();if(taskMode.value==='setup')await inspectDraft();if(operationDraft.value&&!pending.value)await inspectOperation()
+  taskMode.value=target.mode;currentId.value=id;error.value='';notice.value='';setupPreview.value=null;setupReview.value=null;await refreshReceipts();if(taskMode.value!=='daily')await inspectDraft();if(operationDraft.value&&!pending.value)await inspectOperation()
  }
  async function clearHistory(){
   if(disposed||busy.value)return false
@@ -262,11 +276,11 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   conversation.messages.forEach((value,index)=>{if(value.action_id||value.id.startsWith('boundary_'))start=index+1})
   const relevant=conversation.messages.slice(start).filter(value=>value.generation===gen&&!!value.content)
   const lastDraft=[...relevant].reverse().find(isSetupDraftMessage)
-  return relevant.filter(value=>(!isSetupDraftMessage(value)||value===lastDraft)&&!value.id.startsWith('operationdraft_')&&!value.id.startsWith('queryresult_')&&!value.id.startsWith('queryanswer_')).slice(-12).map(value=>({role:value.role,content:value.content!}))
+  return relevant.filter(value=>(!isSetupDraftMessage(value)||value===lastDraft)&&!value.id.startsWith('operationdraft_')&&!value.id.startsWith('queryresult_')&&!value.id.startsWith('queryanswer_')).slice(conversation.mode==='organize'?0:-12).map(value=>({role:value.role,content:value.content!}))
  }
  async function completed(receipt:AiReceipt){
   accept(receipt);remember()
-  if(receipt.generation===generation.value)notice.value=receipt.operation?(receipt.status==='undone'?`这批${receipt.operation==='archive_items'?'归档':'修改'}已撤销。`:`已${receipt.operation==='archive_items'?'归档':'修改'} ${receipt.summary.items} 条物品记录。`):receipt.status==='undone'?'这批登记已撤销。':receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料、${receipt.summary.items} 条物品记录。`:`已登记 ${receipt.summary.items} 条物品记录。`
+  if(receipt.generation===generation.value)notice.value=receipt.operation?(receipt.status==='undone'?`这批${receipt.operation==='archive_items'?'归档':'修改'}已撤销。`:`已${receipt.operation==='archive_items'?'归档':'修改'} ${receipt.summary.items} 条物品记录。`):receipt.status==='undone'?'这批登记已撤销。':receipt.mode==='organize'?`已保存 ${receipt.summary.items} 条物品、${receipt.summary.reminders} 条事项和 ${receipt.summary.lists} 张清单。`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料、${receipt.summary.items} 条物品记录。`:`已登记 ${receipt.summary.items} 条物品记录。`
   try{await load();await refreshContext();await refreshReceipts()}
   catch{if(!disposed)error.value='登记回执已确认，但页面数据刷新未完成。请刷新数据后查看。'}
  }
@@ -484,7 +498,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   const input=text.trim()
   if(!input)return false
   if(input.length>12000){error.value='一次请填写不超过 12000 字，可分几次整理。';return false}
-  const owned=++work,token=++epoch,roundStarted=performance.now();phase.value='loading';error.value='';notice.value='';activeQuery=false;activeOperation=false;answerMessageId.value='';queryTiming.value=null;operationReview.value=null;operationPreview.value=null;if(taskMode.value==='setup')setupReview.value=null
+  const owned=++work,token=++epoch,roundStarted=performance.now();phase.value='loading';error.value='';notice.value='';activeQuery=false;activeOperation=false;answerMessageId.value='';queryTiming.value=null;operationReview.value=null;operationPreview.value=null;if(taskMode.value!=='daily')setupReview.value=null
   let accepted=false,conversation:DailyConversation|null=null
   try{
    await refreshConfig();await refreshContext()
@@ -502,7 +516,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
    if(!alive(token))return accepted
    const id=newAiId('generate');requestId=id;phase.value='thinking'
    networkStatus.value='preparing';lastTiming.value=null
-   const usesQueries=queryEnabled.value,intentStarted=performance.now()
+   const usesQueries=queryEnabled.value&&taskMode.value==='daily',intentStarted=performance.now()
    const request=usesQueries?buildAssistantRequest(selected,conversationInput(conversation,gen),context(),previousQuery(conversation,gen),{supported_operations:supportedOperations.value,known_targets:knownTargets}):buildAiGenerationRequest(selected,conversationInput(conversation,gen),context())
    const response=await aiCommand<AiGenerateResponse>('chat.generate',{profile_id:selected.id,request_id:id,request},{onEvent:event=>{
     if(!alive(token)||event.request_id!==id)return
@@ -525,21 +539,21 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
    if(draft.action==='ask'){
     conversation.messages.push({id:newAiId('ask'),role:'assistant',content:draft.reply,created_at:new Date().toISOString(),generation:gen,...provenance});touch(conversation);await persist();return accepted
    }
-   if(taskMode.value==='setup'){
+   if(taskMode.value!=='daily'){
     // The business preview rejects forbidden/nested fields before any draft is
     // journaled. A failed correction keeps the last valid draft as reference.
     phase.value='previewing'
-    const preview=await previewDaily(gen,draft.document!,'setup')
+    const preview=await previewDaily(gen,draft.document!,taskMode.value)
     if(!alive(token))return accepted
-    const noNewRecords=preview.summary?.metadata===0&&preview.summary.items===0&&preview.errors.every(issue=>issue.section==='document'&&issue.row===0)
+    const noNewRecords=preview.summary?.metadata===0&&preview.summary.items===0&&!(preview.summary.reminders||preview.summary.lists)&&preview.errors.every(issue=>issue.section==='document'&&issue.row===0)
     if(preview.errors.length&&!noNewRecords)throw new Error(preview.errors.map(issue=>issue.message).join('；'))
     phase.value='saving'
-    const marker:DailyMessage={id:newAiId('setupdraft'),role:'assistant',content:JSON.stringify(draft),generation:gen,created_at:new Date().toISOString(),...provenance}
+    const marker:DailyMessage={id:newAiId(taskMode.value==='organize'?'organizedraft':'setupdraft'),role:'assistant',content:JSON.stringify(draft),generation:gen,created_at:new Date().toISOString(),...provenance}
     conversation.messages.push(marker);touch(conversation)
     try{await persist()}catch(failure){const index=conversation.messages.findIndex(value=>value.id===marker.id);if(index>=0)conversation.messages.splice(index,1);throw failure}
     if(!alive(token))return accepted
     setupPreview.value=preview;setupReview.value={id:marker.id,generation:gen,hash:preview.hash}
-    notice.value='草稿尚未写入。请核对收纳路径，需要更正时继续描述，确认后再新增。'
+    notice.value=taskMode.value==='organize'?'整理草稿已生成，尚未保存。请核对物品、事项和清单，确认后整批新增。':'草稿尚未写入。请核对收纳路径，需要更正时继续描述，确认后再新增。'
     return accepted
    }
    const document=draft.document!;phase.value='previewing'
@@ -559,7 +573,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
     cancelNetwork()
     if(errorCode(failure)==='AI_STALE_GENERATION')await refreshContext().catch(()=>{})
     error.value=failure instanceof AiError?aiMessage(failure):businessMessage(failure)
-    if(conversation&&!activeQuery&&!activeOperation&&!(taskMode.value==='setup'&&setupDraft.value)&&!conversation.messages.some(value=>value.action_id&&value.content)){boundary(conversation,'本次未开始登记，可重新描述物品。');remember()}
+    if(conversation&&!activeQuery&&!activeOperation&&!(taskMode.value!=='daily'&&setupDraft.value)&&!conversation.messages.some(value=>value.action_id&&value.content)){boundary(conversation,'本次未开始登记，可重新描述物品。');remember()}
    }
   }finally{
    if(!disposed&&owned===work){phase.value='idle';activeConversation=null;requestId='';activeQuery=false;activeOperation=false}
@@ -594,6 +608,12 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
    const preview=await previewDaily(target.generation,document,conversation!.mode)
    if(!alive(token))return
    if(!preview.can_commit){error.value=preview.errors.map(issue=>issue.message).join('；')||'原草稿未通过检查，请核对后重试。';return}
+   if(conversation!.mode==='organize'){
+    taskMode.value='organize';currentId.value=conversation!.id
+    setupPreview.value=preview;setupReview.value={id:marker!.id,generation:target.generation,hash:preview.hash,request_id:target.id}
+    notice.value='尚未找到成功回执，已重新生成整理预览。请核对后再次确认，将继续使用原请求编号。'
+    return
+   }
    phase.value='saving';await persist();if(!alive(token))return
    await commit(target.id,target.generation,document,preview.hash,token,conversation!.mode)
   }catch(failure){if(alive(token))error.value=businessMessage(failure)}
@@ -617,13 +637,13 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  /** Preview is read-only and tied to one visible draft revision and generation. */
  async function readSetupPreview(token?:number){
   const target=setupDraft.value
-  if(taskMode.value!=='setup'||!target||target.stale)return
-  const preview=await previewDaily(target.generation,target.document,'setup')
+  if(taskMode.value==='daily'||!target||target.stale)return
+  const preview=await previewDaily(target.generation,target.document,taskMode.value)
   if(disposed||(token!==undefined&&!alive(token))||setupDraft.value?.id!==target.id||setupDraft.value.stale)return
   setupPreview.value=preview;setupReview.value=target.needs_revision?null:{id:target.id,generation:target.generation,hash:preview.hash}
  }
  async function inspectDraft(){
-  if(disposed||taskMode.value!=='setup'||busy.value||pending.value||!setupDraft.value)return
+  if(disposed||taskMode.value==='daily'||busy.value||pending.value||!setupDraft.value)return
   const owned=++work,token=++epoch;phase.value='previewing';error.value='';setupReview.value=null
   try{
    await refreshContext();if(!alive(token))return
@@ -639,31 +659,39 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   const owned=++work,token=++epoch;phase.value='previewing';error.value='';notice.value=''
   try{
    await refreshContext();if(!alive(token)||setupDraft.value?.id!==target.id||setupDraft.value.stale)return false
-   const preview=await previewDaily(target.generation,target.document,'setup')
+   if(review.request_id){const receipt=await query(review.request_id,target.generation);if(!alive(token))return false;if(receipt){await completed(receipt);return true}if(receipts.value[review.request_id]?.state!=='missing')return false}
+   const preview=await previewDaily(target.generation,target.document,taskMode.value)
    if(!alive(token)||setupDraft.value?.id!==target.id||setupDraft.value.stale)return false
-   setupPreview.value=preview;setupReview.value={id:target.id,generation:target.generation,hash:preview.hash}
+   setupPreview.value=preview;setupReview.value={id:target.id,generation:target.generation,hash:preview.hash,...(review.request_id?{request_id:review.request_id}:{})}
    if(preview.hash!==review.hash){notice.value='收纳资料在核对期间有变化，已更新预览。请重新核对后再次确认新增。';return false}
    if(!preview.can_commit){error.value=preview.errors.map(issue=>issue.message).join('；')||'没有可新增的收纳资料。';return false}
    const conversation=current.value
    if(!conversation)return false
-   const draft:AiDraft={version:1,action:'setup_draft',reply:'',document:target.document}
-   const id=newAiId('action');phase.value='saving'
+   const draft:AiDraft={version:1,action:taskMode.value==='organize'?'organize_draft':'setup_draft',reply:'',document:target.document}
+   const id=review.request_id||newAiId('action');phase.value='saving'
    const original=conversation.messages.find(message=>message.id===target.id)
-   conversation.messages.push({id:newAiId('result'),role:'assistant',content:JSON.stringify(draft),action_id:id,generation:target.generation,created_at:new Date().toISOString(),...(original?.execution?{execution:original.execution}:{})});touch(conversation)
+   if(!review.request_id)conversation.messages.push({id:newAiId('result'),role:'assistant',content:JSON.stringify(draft),action_id:id,generation:target.generation,created_at:new Date().toISOString(),...(original?.execution?{execution:original.execution}:{})});touch(conversation)
    await persist();if(!alive(token))return false
-   await commit(id,target.generation,target.document,preview.hash,token,'setup')
+   await commit(id,target.generation,target.document,preview.hash,token,taskMode.value)
    return receipts.value[id]?.state==='ready'
   }catch(failure){if(alive(token)){if(errorCode(failure)==='AI_STALE_GENERATION')await refreshContext().catch(()=>{});error.value=failure instanceof AiError?aiMessage(failure):businessMessage(failure)}return false}
   finally{if(!disposed&&owned===work)phase.value='idle'}
  }
  async function cancelDraft():Promise<boolean>{
   const conversation=current.value
-  if(disposed||taskMode.value!=='setup'||busy.value||pending.value||!setupDraft.value||!conversation)return false
+  if(disposed||taskMode.value==='daily'||busy.value||pending.value&&(taskMode.value!=='organize'||pending.value.id!==setupReview.value?.request_id)||!setupDraft.value||!conversation)return false
   const owned=++work;phase.value='saving';error.value=''
   const previous=JSON.parse(JSON.stringify(conversation.messages)) as DailyMessage[],oldPreview=setupPreview.value,oldReview=setupReview.value
   try{
+   if(pending.value&&taskMode.value==='organize'){
+    const target=pending.value,document=setupDraft.value!.document
+    const cancelled=await cancelOrganizer(target.id,target.generation,document)
+    if(disposed)return false
+    if(!cancelled.cancelled){await completed(cancelled.receipt);return false}
+    cancelledOperation(target.id)
+   }
    for(const message of conversation.messages)if(isSetupDraftMessage(message))message.content=''
-   boundary(conversation,'这份初始化草稿已取消，未新增家庭数据。')
+   boundary(conversation,'这份整理草稿已取消，未新增家庭数据。')
    await persist();if(disposed)return false
    setupPreview.value=null;setupReview.value=null;notice.value='已取消草稿，家庭数据没有变化。';return true
   }catch(failure){if(!disposed){conversation.messages=previous;setupPreview.value=oldPreview;setupReview.value=oldReview;error.value=aiMessage(failure)}return false}
@@ -680,11 +708,11 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
    const document=readDailyHistory(await historyCommand('history.load'))
    if(disposed)return
    history.value=document;historyReady.value=true
-   const candidates=options.unified&&initialMode==='setup'?document.conversations.filter(value=>value.mode==='setup'):conversations.value
+   const candidates=options.unified&&initialMode!=='daily'?document.conversations.filter(value=>value.mode===initialMode):conversations.value
    const latest=candidates[candidates.length-1]
    taskMode.value=latest?.mode??initialMode;currentId.value=latest?.id||''
    await refreshConfig()
-   await refreshContext();await refreshReceipts();if(taskMode.value==='setup')await readSetupPreview()
+   await refreshContext();await refreshReceipts();if(taskMode.value!=='daily')await readSetupPreview()
   }catch(failure){if(!disposed)error.value=failure instanceof AiError?aiMessage(failure):businessMessage(failure)}
   finally{if(!disposed)loading.value=false}
   if(!disposed&&operationDraft.value&&!pending.value)await inspectOperation()
@@ -713,5 +741,5 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   window.removeEventListener('focus',scheduledRefresh);document.removeEventListener('visibilitychange',hidden)
   window.removeEventListener('household-ai-paused',stop);window.removeEventListener('pagehide',stop)
  }
- return {loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
+ return {loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),organizerAvailable,operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
 }

@@ -7,6 +7,7 @@ database, browser profile, execution policy, or remote debug port is used.
 """
 import argparse
 import base64
+import os
 from pathlib import Path
 import subprocess
 
@@ -252,7 +253,7 @@ def main():
     options = parser.parse_args()
     if not (options.package/'CefSharp.WinForms.dll').is_file():
         raise SystemExit('Build the standalone desktop package first')
-    output = ROOT/'.release/desktop-test'
+    output = Path(os.environ.get('HOME_INVENTORY_DESKTOP_OUTPUT', ROOT/'.release/desktop-test')).resolve()
     output.mkdir(parents=True, exist_ok=True)
     script = SCRIPT.replace('__PACKAGE__', win(options.package))
     replacements = {

@@ -208,7 +208,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
                     return HouseholdAiActions(this).action(match.groupValues[1],uri.getQueryParameter("generation"))
                 }
                 if(method=="POST"&&match.groupValues[2]=="/undo")return HouseholdAiActions(this).undo(match.groupValues[1],d)
-                if(method=="POST"&&match.groupValues[2]=="/cancel")return HouseholdAiMutations(this).cancel(match.groupValues[1],d)
+                if(method=="POST"&&match.groupValues[2]=="/cancel")return HouseholdAiActions(this).cancel(match.groupValues[1],d)
             }
             throw NoRoute("接口不存在")
         }
