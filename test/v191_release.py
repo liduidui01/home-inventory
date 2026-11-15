@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
+RELEASE_TAG='v1.9.1+release.1'
 
 def sha(path):
     with path.open('rb') as stream:return hashlib.file_digest(stream,'sha256').hexdigest()
@@ -79,10 +80,11 @@ def main():
                 historical_aliases.append({'list':file.name,'original_name':name,'archived_target':target.name})
             check(sha(target)==digest,'Versioned delivery checksum valid: '+file.name+' / '+target.name)
     check(subprocess.check_output(['git','rev-parse','v1.9.0^{}'],cwd=ROOT,text=True).strip()=='37634be1c4c61657bb8b950cb7089d25a405fd1b','Existing v1.9.0 release tag is unchanged')
+    check(subprocess.check_output(['git','rev-parse','v1.9.1^{}'],cwd=ROOT,text=True).strip()=='b6336433465dbd72826ee057ecaff81e3dda448c','Initial v1.9.1 code tag is preserved')
     if args.with_source:
         head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-        check(subprocess.check_output(['git','cat-file','-t','v1.9.1'],cwd=ROOT,text=True).strip()=='tag','v1.9.1 is an annotated tag')
-        check(subprocess.check_output(['git','rev-parse','v1.9.1^{}'],cwd=ROOT,text=True).strip()==head,'Version tag points to final code/documentation commit')
+        check(subprocess.check_output(['git','cat-file','-t',RELEASE_TAG],cwd=ROOT,text=True).strip()=='tag','Final archive revision is an annotated tag')
+        check(subprocess.check_output(['git','rev-parse',RELEASE_TAG+'^{}'],cwd=ROOT,text=True).strip()==head,'Version tag points to final code/documentation commit')
         source=ROOT/'dist/家中物品-源码-v1.9.1.zip'
         # Use literal Unicode paths when comparing Git's tree to the archive.
         raw=subprocess.check_output(['git','ls-tree','-rz','--full-tree','HEAD'],cwd=ROOT)
@@ -92,7 +94,7 @@ def main():
             check(names==set(tree),'Source archive contains exactly the release commit tree')
             check(archive.comment.decode()==head,'Source archive records full release commit')
             check(all(hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()==tree[name] for name in names for data in [archive.read(name)]),'Every archived source file matches its Git blob')
-            check(not any(n.split('/')[0] in ['data','.private','.release','dist','备忘.log'] for n in names),'Source archive excludes user data memo secrets and release caches')
+            check(not any(n.split('/')[0] in ['data','.private','.release','dist','备忘.log'] and n!='data/.gitkeep' for n in names) and archive.read('data/.gitkeep')==b'','Source archive excludes user data; only the original empty directory marker is allowed')
         check(not subprocess.check_output(['git','diff','HEAD','--name-only'],cwd=ROOT,text=True).strip(),'Tracked working tree matches tagged release')
     result={'passed':True,'checks':checks,'msi_sha256':sha(msi),'apk_sha256':sha(apk),'with_source':args.with_source,'historical_archive_aliases':historical_aliases}
     (ROOT/'.release/v191-release-result.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
