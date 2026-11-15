@@ -8,8 +8,8 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PHP_ZIP = ROOT.parent / 'grocy-desktop/embedded_dependencies/php.zip'
-VC_ZIP = ROOT.parent / 'grocy-desktop/embedded_dependencies/vcredist.zip'
+PHP_ZIP = ROOT / '.private/windows-build-inputs/php.zip'
+VC_ZIP = ROOT / '.private/windows-build-inputs/vcredist.zip'
 
 
 def win(path):

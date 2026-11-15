@@ -140,7 +140,7 @@ python3 test/windows_native.py
 
 Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本地临时目录复制一份空包，仅使用合成物品和订单数据；结束时清理该临时目录，不修改系统执行策略或权限。
 
-本工作区的 PHP 与 VC 输入文件位于相邻旧仓库的 `grocy-desktop/embedded_dependencies/php.zip` 和 `vcredist.zip`；CefSharp 151.3.240 与 CEF 151.3.24 来自已有 Windows NuGet 缓存。它们只用作构建材料，生成的包完全独立。脚本裁剪运行时和语言包、编译桌面窗口并生成文件清单与 SHA-256，不下载组件或修改系统配置。已有输出目录只要出现数据文件便拒绝覆盖。
+本工作区的 PHP 与 VC 输入文件保存在项目本机忽略目录 `.private/windows-build-inputs/php.zip` 和 `.private/windows-build-inputs/vcredist.zip`，构建时分别传给 `--php-zip` 与 `--vc-zip`，不再依赖旧 Grocy 目录；CefSharp 151.3.240 与 CEF 151.3.24 来自已有 Windows NuGet 缓存。它们只用作构建材料，生成的包完全独立。脚本裁剪运行时和语言包、编译桌面窗口并生成文件清单与 SHA-256，不下载组件或修改系统配置。已有输出目录只要出现数据文件便拒绝覆盖。
 
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
