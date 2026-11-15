@@ -179,7 +179,7 @@ trait AiMutations
             $receipt=['version'=>2,'operation'=>$plan['operation'],'id'=>$id,'request_id'=>$id,'generation'=>$generation,'mode'=>'daily','document_hash'=>$requestHash,'status'=>'committed','created_at'=>date(DATE_ATOM),'undone_at'=>null,'item_ids'=>$ids,'metadata_ids'=>array_column($newMetadata,'id'),'items'=>array_map(fn($row)=>$this->aiMutationPublic($row),$after),'metadata'=>array_map(fn($row)=>['id'=>$row['id'],'kind'=>$row['kind'],'value'=>$row['value'],'fields'=>json_decode($row['fields_json'],true,512,JSON_THROW_ON_ERROR),'custom_fields'=>json_decode($row['custom_fields_json'],true,512,JSON_THROW_ON_ERROR)],$newMetadata),'summary'=>['items'=>count($ids),'metadata'=>count($newMetadata),'total_quantity'=>array_sum(array_column($after,'quantity'))],'warnings'=>[]];
             $this->putLocal('ai:receipt:'.$id,json_encode(['request_hash'=>$requestHash,'receipt'=>$receipt],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
             $point=['version'=>2,'operation'=>$plan['operation'],'request_id'=>$id,'generation'=>$generation,'before'=>$before,'metadata'=>$newMetadata,'related_rows'=>$related,'after'=>$this->aiMutationBundle($ids,$related)];
-            $this->putLocal('ai:undo',json_encode($point,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->putLocal('ai:latest',$id);
+            $this->putLocal('ai:undo',json_encode($point,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->putLocal('ai:latest',$id);$this->run("DELETE FROM local_state WHERE key='ai:household-latest'");
             return $this->aiReceipt($receipt);
         });
     }

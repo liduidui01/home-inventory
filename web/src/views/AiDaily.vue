@@ -4,6 +4,9 @@ import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
 import {MessageSquareText,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
+import AiHouseholdTools from '../components/AiHouseholdTools.vue'
+import type {HouseholdReceipt} from '../ai/household'
+import AiInsights from '../components/AiInsights.vue'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
 import AiModelPicker from '../components/AiModelPicker.vue'
 import AiGuide from '../components/AiGuide.vue'
@@ -21,6 +24,8 @@ const route=useRoute(),router=useRouter()
 const ai=useDailyAi(props.mode,{unified:true})
 const {loading,support,profile,config,taskMode,canSelectModel,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup,queryEnabled,generation,queryPageBusy,answerMessageId,queryTiming,organizerAvailable}=ai
 const {text:answerText,status:answerStatus,error:answerError}=ai.answer
+const {householdPending,householdReceipts}=ai
+function householdReceiptOf(content?:string):HouseholdReceipt|undefined{try{const r=JSON.parse(content||'null');return r?.version===4?householdReceipts.value[r.request_id]:undefined}catch{return undefined}}
 const {operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,operationEnabled}=ai
 const queryMessages=computed(()=>new Map(messages.value.map(message=>[message.id,queryMessageResult(message)] as const).filter(([,value])=>value!==null)))
 const isSetup=computed(()=>taskMode.value!=='daily'),isOrganize=computed(()=>taskMode.value==='organize'),historyOpen=ref(false),startOpen=ref(false)
@@ -72,7 +77,7 @@ async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!rec
 const receiptState=(id:string)=>receipts.value[id]
 const issueText=(issue:unknown)=>typeof issue==='string'?issue:issue&&typeof issue==='object'&&'message' in issue?String(issue.message):'有选填信息未采用，请查看物品详情。'
 function dismissHistory(event:Event){if(historyOpen.value){event.preventDefault();closeHistory()}}
-onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
+onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(typeof route.query.prompt==='string')text.value=route.query.prompt;if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
 onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
 onBeforeUnmount(()=>{window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
 watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
@@ -101,11 +106,14 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
    </aside>
    <div class="ai-chat">
     <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel"/><div class="ai-toolbar-actions"><button type="button" class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="16" aria-hidden="true"/><span>登记物品</span></button><button type="button" class="button secondary ai-legacy-setup" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="16" aria-hidden="true"/><span>整理房间</span></button><button type="button" class="button primary organizer-start-button" aria-label="开始家庭整理" title="开始家庭整理" :disabled="busy||!!pending" @click="openOrganizer"><MessageSquareText :size="16" aria-hidden="true"/><span>家庭整理</span></button><RouterLink class="icon-button" to="/settings?section=ai" aria-label="连接设置" title="连接设置"><Settings2 :size="18" aria-hidden="true"/></RouterLink></div></div><div class="ai-conversation-caption"><h2>{{current?.title||'家庭物品助手'}}</h2><span>{{isOrganize?'家庭整理 · 问答后生成草稿':isSetup?'整理房间 · 先核对草稿':'查询库存 · 记录生活'}}</span></div>
+    <AiInsights v-if="!isSetup" @question="inventoryExample"/>
     <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
-     <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isOrganize?'从一个房间开始，整理成自己的家庭框架':isSetup?'先说说，你家有哪些房间':queryEnabled?'找找家里有什么，也能记一笔新购买':'新添的东西，随口记下来'}}</h3><p>{{isOrganize?'用问答整理房间、物品，再按需补充事项和清单。回答完成后自动生成草稿。':isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><div v-if="queryEnabled&&!isSetup" class="ai-query-shortcuts" aria-label="库存查询示例"><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有什么吃的？')">有什么吃的</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有哪些电子产品？')">电子产品</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('哪些物品库存不足，需要补货？')">需要补货</button></div><p class="ai-empty-note">{{isOrganize?'只记录你明确描述的实际情况；生成草稿后还需要核对确认。':isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'不知道的日期、价格可以不填。每次购买各记一笔，不改原库存。'}}</p></div>
+     <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isOrganize?'从一个房间开始，整理成自己的家庭框架':isSetup?'先说说，你家有哪些房间':queryEnabled?'找找家里有什么，也能记一笔新购买':'新添的东西，随口记下来'}}</h3><p>{{isOrganize?'用问答整理房间、物品，再按需补充事项和清单。回答完成后自动生成草稿。':isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><div v-if="queryEnabled&&!isSetup" class="ai-query-shortcuts" aria-label="库存查询示例"><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有什么吃的？')">有什么吃的</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有哪些电子产品？')">电子产品</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('哪些物品库存不足，需要补货？')">需要补货</button></div><p class="ai-empty-note">{{isOrganize?'只记录你明确描述的实际情况；生成草稿后还需要核对确认。':isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'分类自动判断，购买日期默认今天；有效期和价格可按实际补充。每次购买各记一笔。'}}</p></div>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
-      <p class="ai-speaker">{{message.role==='user'?'我':message.id.startsWith('queryresult_')?'本机库存':message.id.startsWith('queryanswer_')?'AI 查询总结':message.action_id?(receiptState(message.action_id)?.receipt?.operation||pending?.id===message.action_id&&pending.operation?'操作结果':'登记结果'):isSetup?'AI 追问 · 尚未新增':'AI 追问 · 尚未登记'}}<span v-if="message.execution" class="ai-message-model">{{message.execution.model}}</span></p>
-      <AiQueryResults v-if="queryMessages.get(message.id)" :result="queryMessages.get(message.id)!.result" :current-generation="generation" :busy="busy||queryPageBusy===message.id" @page="ai.queryPage(message.id,$event)"/>
+      <p class="ai-speaker">{{message.role==='user'?'我':message.id.startsWith('householdresult_')?'家庭操作结果':message.id.startsWith('householdanswer_')?'AI 核对结果':message.id.startsWith('answer_')||message.id.startsWith('info_')?'AI 助手':message.id.startsWith('queryresult_')?'本机库存':message.id.startsWith('queryanswer_')?'AI 查询总结':message.action_id?(receiptState(message.action_id)?.receipt?.operation||pending?.id===message.action_id&&pending.operation?'操作结果':'登记结果'):isSetup?'AI 追问 · 尚未新增':'AI 追问 · 尚未登记'}}<span v-if="message.execution" class="ai-message-model">{{message.execution.model}}</span></p>
+      <AiHouseholdTools v-if="message.id.startsWith('householdresult_')&&householdReceiptOf(message.content)" :receipt="householdReceiptOf(message.content)" :busy="busy" @undo="ai.undoHouseholdResult"/>
+      <p v-else-if="message.id.startsWith('householdresult_')" class="muted small" role="status">正在核对数据库操作回执；若未显示结果，请刷新后重试。</p>
+      <AiQueryResults v-else-if="queryMessages.get(message.id)" :result="queryMessages.get(message.id)!.result" :current-generation="generation" :busy="busy||queryPageBusy===message.id" @page="ai.queryPage(message.id,$event)"/>
       <p v-else-if="message.id.startsWith('queryresult_')" class="ai-query-old-record">这条旧查询结果格式不完整，请重新描述要查找的物品。</p>
       <p v-else-if="message.id.startsWith('operationdraft_')" class="ai-query-old-record">这份操作草稿仅作本机记录，执行前须核对当前物品。</p>
       <p v-else-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
@@ -137,6 +145,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
     <p v-if="queryTiming&&!busy" class="muted small ai-request-duration">本机检索 {{(queryTiming.local_ms/1000).toFixed(2)}} 秒 · 本轮总计 {{(queryTiming.total_ms/1000).toFixed(1)}} 秒<span v-if="queryTiming.first_visible_ms!==null"> · 首段可见 {{(queryTiming.first_visible_ms/1000).toFixed(1)}} 秒</span></p>
     <p v-else-if="lastTiming&&!busy" class="muted small ai-request-duration">本次 AI 服务请求用时 {{(lastTiming.total_ms/1000).toFixed(1)}} 秒</p>
+         <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
      <div ref="end" class="ai-transcript-end"/>
     </div>
     <form class="ai-composer" @submit.prevent="send">

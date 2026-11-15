@@ -11,7 +11,7 @@ async function save(format:'html'|'md'){
  busy.value=true;message.value='';error.value=''
  try{
   const response=await fetch(url(format));if(!response.ok)throw new Error('指南读取失败')
-  const content=await response.text(),name='家中物品-AI连接配置指南-v1.8.2.'+format,type=format==='html'?'text/html;charset=utf-8':'text/markdown;charset=utf-8'
+  const content=await response.text(),name='家中物品-AI连接配置指南-v1.9.0.'+format,type=format==='html'?'text/html;charset=utf-8':'text/markdown;charset=utf-8'
   if(isAndroid){const result=await saveNativeFile(content,name,type);if(!result.saved)return}
   else await download(content,name,type)
   message.value='指南已交给文件保存窗口。HTML 保存后双击即可离线阅读。'

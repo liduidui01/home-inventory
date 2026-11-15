@@ -184,7 +184,7 @@ internal class HouseholdAiMutations(private val store:HouseholdStore) {
             val receipt=obj("version" to 2,"operation" to plan.getString("operation"),"id" to id,"request_id" to id,"generation" to generation,"mode" to "daily","document_hash" to requestHash,"status" to "committed","created_at" to timestamp(),"undone_at" to null,"item_ids" to JSONArray(ids),"metadata_ids" to JSONArray(newMetadata.map{it.getLong("id")}),"items" to JSONArray(after.map(::publicItem)),"metadata" to JSONArray(newMetadata.map(::publicMetadata)),"summary" to obj("items" to ids.size,"metadata" to newMetadata.size,"total_quantity" to after.sumOf{it.getDouble("quantity")}),"warnings" to JSONArray())
             store.putLocal("ai:receipt:$id",canonical(obj("request_hash" to requestHash,"receipt" to receipt)))
             store.putLocal("ai:undo",canonical(obj("version" to 2,"operation" to plan.getString("operation"),"request_id" to id,"generation" to generation,"before" to JSONArray(before),"metadata" to JSONArray(newMetadata),"related_rows" to JSONArray(related),"after" to bundle(ids,related))))
-            store.putLocal("ai:latest",id);val result=HouseholdAiActions(store).renderReceipt(receipt);store.markAiBusinessChanged();result
+            store.putLocal("ai:latest",id);store.exec("DELETE FROM local_state WHERE key='ai:household-latest'");val result=HouseholdAiActions(store).renderReceipt(receipt);store.markAiBusinessChanged();result
         }
     }
     private fun registerMetadata(kind:String,value:String){if(value.isNotEmpty())store.exec("INSERT OR IGNORE INTO metadata(kind,value) VALUES(?,?)",kind,value)}

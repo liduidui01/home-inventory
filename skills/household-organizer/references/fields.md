@@ -23,7 +23,7 @@
 | due_date | 到期日期；未知留空，不猜测 |
 | reminder_days | 提前提醒天数，非负整数；省略使用应用默认 |
 | reminder_time | 每天提醒时刻；默认09:00 |
-| purchased_date | 购买日期，未知留空 |
+| purchased_date | 购买日期，未提供时默认当前当地日期（应用内为local_date），明确日期优先 |
 | shelf_life_days | 包装标明的保质期天数，非负整数；不擅自按购买日推算有效期 |
 | price | 本条物品购买总价，大于等于0，不是单价 |
 | season / state / brand | 使用季节、状态、品牌，文字 |

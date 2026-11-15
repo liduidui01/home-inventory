@@ -10,7 +10,7 @@ internal static class AiAssistantStoreProbe
 {
     private static int count;
     internal static int Run(string root)
-    { count = 0; Selection(root); History(root); return count; }
+    { count = 0; Selection(root); History(root); State(root); return count; }
     private static void Check(bool value, string label)
     { if (!value) throw new Exception("FAILED ASSISTANT " + label); count++; Console.WriteLine("PASS ASSISTANT " + label); }
     private static void Fault(string code, Action action, string label)
@@ -24,6 +24,19 @@ internal static class AiAssistantStoreProbe
     private static Dictionary<string, object> Select(string id, string model = "gpt-6-luna", string mode = "off")
     { return SyncJson.Map("profile_id", id, "model", model, "reasoning", SyncJson.Map("mode", mode)); }
     private static bool Equal(byte[] a, byte[] b) { return Convert.ToBase64String(a) == Convert.ToBase64String(b); }
+    private static void State(string root)
+    {
+        string data = Path.Combine(root, "assistant-state-" + Guid.NewGuid().ToString("N")); var store = new AiStore(data);
+        var journal = SyncJson.Map("version", 4, "conversations", new object[0]);
+        Check((int)AiData.Object(store.SaveHistory(SyncJson.Map("document", journal)))["version"] == 4, "history v4 saves");
+        Check((int)AiData.Object(store.LoadHistory())["version"] == 4, "history v4 reloads");
+        Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", SyncJson.Map("version", 3, "conversations", new object[0]))), "v4 cannot downgrade");
+        var state = SyncJson.Map("version", 1, "enabled", true, "summary", "PRIVATE_HOUSEHOLD_SUMMARY");
+        store.AssistantState(SyncJson.Map("document", state));
+        Check(SyncJson.Encode(store.AssistantState(null)) == SyncJson.Encode(state), "assistant state roundtrips independently");
+        Check(!new System.Text.UTF8Encoding(false, false).GetString(File.ReadAllBytes(Path.Combine(data, "ai", "assistant.bin"))).Contains("PRIVATE_HOUSEHOLD_SUMMARY"), "assistant state is protected by DPAPI");
+        Check((int)AiData.Object(store.LoadHistory())["version"] == 4, "assistant state preserves history");
+    }
     private static void Selection(string root)
     {
         string data = Path.Combine(root, "assistant-selection-" + Guid.NewGuid().ToString("N")); var store = new AiStore(data);
@@ -131,7 +144,7 @@ internal static class AiAssistantStoreProbe
             var document = WithExecution(reasoning);
             Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", document)), "invalid historical reasoning shape or enum is rejected");
         }
-        var unknown = Legacy(); unknown["version"] = 4; Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", unknown)), "unknown history version cannot replace the file");
+        var unknown = Legacy(); unknown["version"] = 5; Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", unknown)), "unknown history version cannot replace the file");
         Check(Equal(before, File.ReadAllBytes(path)), "all invalid history inputs preserve existing ciphertext");
         using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
             Fault("storage_error", () => store.SaveHistory(SyncJson.Map("document", Legacy())), "failed encrypted history replacement reports storage_error");

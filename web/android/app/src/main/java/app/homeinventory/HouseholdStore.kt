@@ -184,7 +184,15 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     @Synchronized fun request(path:String,method:String,body:JSONObject):JSONObject {
         val beforeEffects=aiBusinessMutationSerial
         return try {
-            val result=if(method=="GET") dispatch(path,method,body) else transaction { dispatch(path,method,body) }
+            val result=if(method=="GET") dispatch(path,method,body) else transaction {
+                val resource=path.split('/').getOrNull(1)?.replace("list-entries","list_entries")
+                val audited=resource in setOf("items","metadata","reminders","lists","list_entries")
+                val target=path.split('/').getOrNull(2)?.toLongOrNull()
+                val before=if(audited&&target!=null)one("SELECT * FROM $resource WHERE id=?",target)else null
+                val value=dispatch(path,method,body)
+                if(audited){val next=target?:((value as? JSONObject)?.value("id") as? Number)?.toLong();val after=if(next!=null)one("SELECT * FROM $resource WHERE id=?",next)else null;listOfNotNull(before,after).forEach{it.remove("updated_by");it.remove("created_by")};HouseholdAiHousehold(this).journal(method+" "+path,json("resource" to resource,"id" to next,"before" to before,"after" to after))}
+                value
+            }
             val content=result.toString()
             json("status" to if(method=="POST"&&(path in setOf("/items","/metadata","/reminders","/lists")||Regex("^/lists/[1-9][0-9]*/entries$").matches(path)))201 else 200,"content" to content).also {
                 if(path.startsWith("/ai/"))it.put("business_changed",aiBusinessMutationSerial!=beforeEffects)
@@ -195,9 +203,18 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         catch(e:Forbidden){json("status" to 403,"content" to json("error" to e.message).toString())}
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
-    private fun dispatch(path:String,method:String,d:JSONObject):Any {
+    internal fun dispatch(path:String,method:String,d:JSONObject):Any {
         if(path.startsWith("/ai/")){
             val uri=android.net.Uri.parse(path);val route=path.substringBefore('?')
+            if(route=="/ai/household/query"&&method=="POST")return HouseholdAiHousehold(this).query(d)
+            if(route=="/ai/household/preview"&&method=="POST")return HouseholdAiHousehold(this).preview(d)
+            if(route=="/ai/household/commit"&&method=="POST")return HouseholdAiHousehold(this).commit(d)
+            Regex("^/ai/household/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$").matchEntire(route)?.let{m->
+                val tools=HouseholdAiHousehold(this)
+                if(method=="GET"&&m.groupValues[2].isEmpty())return tools.receipt(m.groupValues[1],uri.getQueryParameter("generation")?:"")
+                if(method=="POST"&&m.groupValues[2]=="/undo")return tools.undo(m.groupValues[1],d)
+                if(method=="POST"&&m.groupValues[2]=="/cancel")return tools.cancel(m.groupValues[1],d)
+            }
             if(route=="/ai/context"&&method=="GET")return HouseholdAiActions(this).context()
             if(route=="/ai/query"&&method=="POST")return HouseholdAiQuery(this).query(d)
             if(route=="/ai/actions/preview"&&method=="POST")return HouseholdAiActions(this).preview(d)
@@ -392,7 +409,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         if(kind=="outing"){require(value==null||value==""){"出门清单不使用穿搭部位"};return null}
         require(value is String&&value in setOf("upper","lower","shoes","accessory")){"请选择有效的穿搭部位"};return value
     }
-    private fun listEntryValues(kind:String,d:JSONObject):List<Any?> {
+    internal fun listEntryValues(kind:String,d:JSONObject):List<Any?> {
         val raw=d.value("item_id");val id=if(raw==null||raw==""||raw==0||raw==0L||raw=="0")null else integer(raw,1,"关联物品标识",Long.MAX_VALUE)
         val item=if(id!=null)one("SELECT * FROM items WHERE id=?",id)?:bad("关联物品不存在") else null
         val title=optional(d.value("title"),"清单项目").ifEmpty{item?.getString("name")?:""};require(title.isNotEmpty()){"请选择物品或填写清单项目"}
@@ -539,7 +556,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     @Synchronized override fun close(){db.close()}
     companion object {
-        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/household-import/preview"))
+        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/ai/household/query","/ai/household/preview","/household-import/preview"))
         fun json(vararg pairs:Pair<String,Any?>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second?:JSONObject.NULL)}}
         fun sha(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
         fun randomId():String=UUID.randomUUID().toString().replace("-","")

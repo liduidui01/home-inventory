@@ -6,7 +6,7 @@ import type {AiDraft,AiMode,AiReasoning} from './types'
 export interface DailyExecution {profile_id:string;model:string;reasoning:AiReasoning}
 export interface DailyMessage {id:string;role:'user'|'assistant';content?:string;created_at?:string;action_id?:string;generation?:string;execution?:DailyExecution}
 export interface DailyConversation {id:string;mode:AiMode;messages:DailyMessage[];title?:string;updated_at?:string;draft?:AiDraft|null}
-export interface DailyHistory {version:1|2|3;conversations:DailyConversation[]}
+export interface DailyHistory {version:1|2|3|4;conversations:DailyConversation[]}
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value)
 function invalid():never{throw new AiError('storage_error')}
 function keys(value:Record<string,unknown>,allowed:string[]){if(Object.keys(value).some(key=>!allowed.includes(key)))invalid()}
@@ -44,12 +44,12 @@ export function setupMessageDraft(message:DailyMessage):AiDraft|null{
 
 /** Encrypted history is data, never proof that a write happened or permission to run it. */
 export function readDailyHistory(value:unknown):DailyHistory{
- if(!object(value)||![1,2,3].includes(value.version as number)||!Array.isArray(value.conversations)||value.conversations.length>100)invalid()
+ if(!object(value)||![1,2,3,4].includes(value.version as number)||!Array.isArray(value.conversations)||value.conversations.length>100)invalid()
  keys(value,['version','conversations'])
  if(new TextEncoder().encode(JSON.stringify(value)).byteLength>5*1024*1024)invalid()
  const ids=new Set<string>()
  const conversations=value.conversations.map((raw):DailyConversation=>{
-  if(!object(raw)||!['daily','setup',...(value.version===3?['organize']:[])].includes(String(raw.mode))||!Array.isArray(raw.messages))invalid()
+  if(!object(raw)||!['daily','setup',...(Number(value.version)>=3?['organize']:[])].includes(String(raw.mode))||!Array.isArray(raw.messages))invalid()
   keys(raw,['id','mode','messages','title','updated_at','draft'])
   const mode=raw.mode as AiMode
   const id=string(raw.id,true);if(ids.has(id))invalid();ids.add(id)
@@ -76,15 +76,16 @@ export function readDailyHistory(value:unknown):DailyHistory{
   if('draft' in raw){try{result.draft=raw.draft===null?null:parseAiDraft(raw.draft,mode)}catch{invalid()}}
   return result
  })
- return {version:value.version===3?3:2,conversations}
+ return {version:Number(value.version)>=3?value.version as 3|4:2,conversations}
 }
 
 /** Older hosts may save v1 only when doing so cannot discard v2-only metadata. */
-export function dailyHistoryForHost(value:unknown,version:1|2|3):DailyHistory{
+export function dailyHistoryForHost(value:unknown,version:1|2|3|4):DailyHistory{
  const history=readDailyHistory(value)
+ if(version<4&&history.version===4)throw new AiError('unsupported','此聊天包含新版家庭操作，请更新本机 AI 组件。')
  if(version<3&&history.version===3)throw new AiError('unsupported','此聊天包含家庭整理记录，请更新本机 AI 组件后保存。')
  if(version===1&&history.conversations.some(c=>c.messages.some(m=>m.execution)))throw new AiError('unsupported','此聊天包含新版模型记录，请更新本机 AI 组件后保存。')
- return {...history,version:version===3?history.version:version}
+ return {...history,version:version>=3?history.version:version}
 }
 
 export function newAiId(prefix:string):string{

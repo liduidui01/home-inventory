@@ -141,7 +141,7 @@ internal static class AiBridgeProbe
         {
             var capabilities = Data(await Call(bridge, "capabilities").ConfigureAwait(false));
             var actions = (object[])capabilities["actions"];
-            Check((int)capabilities["version"] == 2 && actions.Length == 10 && Array.IndexOf(actions, "chat.cancel") >= 0 && Array.IndexOf(actions, "config.select") >= 0 &&
+            Check((int)capabilities["version"] == 2 && actions.Length == 12 && Array.IndexOf(actions, "chat.cancel") >= 0 && Array.IndexOf(actions, "config.select") >= 0 &&
                 Array.IndexOf((object[])capabilities["features"], "reasoning") >= 0 && Array.IndexOf((object[])capabilities["features"], "history_v2") >= 0 &&
                 Array.IndexOf((object[])capabilities["features"], "chat_selection") >= 0 && ((object[])capabilities["stream_events"]).Length == 5,
                 "capabilities reports the versioned AI action contract");

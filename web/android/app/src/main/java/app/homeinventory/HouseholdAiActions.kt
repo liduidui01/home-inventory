@@ -102,7 +102,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
         result.put("hash",hash(fingerprint))
         return result.put("generation",generation).put("mode",mode)
     }
-    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration(),"intent_version" to 2,"features" to JSONArray(listOf("organizer_full")),"supported_operations" to JSONArray(listOf("ask","query","add_items","setup_draft","update_items","archive_items")))}
+    fun context():JSONObject=transaction{lock();member();obj("generation" to currentGeneration(),"intent_version" to 2,"features" to JSONArray(listOf("organizer_full","household_tools_v4")),"supported_operations" to JSONArray(listOf("ask","query","add_items","setup_draft","update_items","archive_items")))}
     fun resetGeneration(){transaction{lock();store.putLocal("ai:generation",HouseholdStore.randomId());store.exec("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')")}}
     fun preview(body:JSONObject):JSONObject {
         if(body.has("version")&&body.value("mode")!="organize")return HouseholdAiMutations(store).preview(body)
@@ -185,7 +185,7 @@ internal class HouseholdAiActions(private val store:HouseholdStore) {
             val point=obj("request_id" to id,"generation" to generation,"items" to items,"metadata" to metadata,"item_history" to rows("item_history","item_id",itemIds))
             if(mode=="organize")point.put("version",3).put("reminders",reminders).put("lists",lists).put("list_entries",entries).put("reminder_logs",rows("reminder_logs","reminder_id",reminderIds)).put("reminder_series",reminderSeries(reminders))
             store.putLocal("ai:undo",HouseholdImport.aiCanonical(point))
-            store.putLocal("ai:latest",id)
+            store.putLocal("ai:latest",id);store.exec("DELETE FROM local_state WHERE key='ai:household-latest'")
             renderReceipt(result).also{store.markAiBusinessChanged()}
         }
     }

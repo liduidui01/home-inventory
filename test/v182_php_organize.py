@@ -59,7 +59,7 @@ class OrganizeFixture(Fixture):
 def full_save_replay_undo():
     with OrganizeFixture() as f:
         context = f.call('context')
-        check(context['intent_version'] == 2 and context['supported_operations'] == ['ask', 'query', 'add_items', 'setup_draft', 'update_items', 'archive_items'] and context['features'] == ['organizer_full'], 'context advertises organizer through an optional feature without changing old operations')
+        check(context['intent_version'] == 2 and context['supported_operations'] == ['ask', 'query', 'add_items', 'setup_draft', 'update_items', 'archive_items'] and 'organizer_full' in context['features'], 'context advertises organizer through an optional feature without changing old operations')
         original = f.call('saveItem', body=dict(name='原有物品', quantity=4, category='食品', note='原有备忘保留'))['id']
         original_data = f.call('backup')['data']
         stable = f.dump(); preview = f.call('preview', body=f.plan())

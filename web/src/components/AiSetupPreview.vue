@@ -49,6 +49,7 @@ function details(item:Record<string,unknown>){
 </script>
 <template>
  <section class="ai-setup-preview" aria-labelledby="setup-preview-title" :data-revision="draft.id">
+  <p class="muted small">新增物品未提供购买日期时按草稿生成当天补齐；分类自动判断，可在确认前更正。</p>
   <header class="setup-preview-heading"><span><FolderTree :size="22" aria-hidden="true"/></span><div><h2 id="setup-preview-title" tabindex="-1">{{full?'核对家庭整理草稿':'核对收纳草稿'}}</h2><p>还没有写入家庭。可以继续说哪里需要更正，确认后整批新增。</p></div></header>
   <p v-if="draft.stale" class="setup-stale" role="status">家庭数据已被替换，这份旧草稿已失效。请重新描述收纳空间。</p>
   <p v-else-if="draft.needs_revision" class="setup-stale" role="status">更正尚未完成，请继续回答。当前显示的是上一份草稿，暂不能确认新增。</p>

@@ -3,7 +3,7 @@ import {isAndroid} from '../platform'
 import {AiError,aiNativeError} from './errors'
 import {AiEventReader} from './events'
 import type {AiAction,AiCapabilities,AiSupport,AiStreamEvent} from './types'
-const actions:AiAction[]=['capabilities','config.get','config.save','config.select','models.list','chat.generate','chat.cancel','history.load','history.save','history.clear']
+const actions:AiAction[]=['capabilities','config.get','config.save','config.select','models.list','chat.generate','chat.cancel','history.load','history.save','history.clear','state.load','state.save']
 interface AiNative {invoke(options:{action:AiAction;body?:unknown}):Promise<{content:string}>}
 const native=registerPlugin<AiNative>('HouseholdAi')
 type AndroidAiChannel={postMessage:(message:string)=>void;addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void}

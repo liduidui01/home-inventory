@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {startInsights} from './ai/insights'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Boxes, BellRing, ListChecks, Settings, RefreshCw, AlertCircle,Search,MessageSquareText,Home,Plus,LayoutGrid,UserRound,ArrowLeft,Pencil } from 'lucide-vue-next'
@@ -18,11 +19,12 @@ function back(){if(window.history.state?.back)router.back();else void router.rep
 function searchShortcut(event:KeyboardEvent){if(event.isComposing||event.key.toLowerCase()!=='k'||(!event.ctrlKey&&!event.metaKey))return;event.preventDefault();if(!ready.value||document.querySelector('dialog[open]'))return;if(event.shiftKey)searching.value=true;else if(!assistantPage.value)void router.push('/assistant');else document.querySelector<HTMLTextAreaElement>('#ai-message')?.focus({preventScroll:true})}
 const nav = [{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'提醒',icon:BellRing},{to:'/lists',label:'清单',icon:ListChecks},{to:'/settings',label:'设置',icon:Settings}]
 watch(() => route.path, () => { adding.value=false;document.title = `${String(route.meta.title || '家中物品')} · 家中物品` }, { immediate:true })
+let stopInsights:(()=>void)|undefined
 let refreshTimer:number | undefined
 let disposeAndroidInteraction:(()=>void)|undefined
 const refresh = () => { if (!document.hidden && !document.querySelector('dialog[open]')) void refreshState() }
-onMounted(() => { disposeAndroidInteraction=installAndroidInteraction(router);void load(); window.addEventListener('focus', refresh);document.addEventListener('visibilitychange',refresh);window.addEventListener('keydown',searchShortcut); refreshTimer = window.setInterval(refresh, 30000) })
-onBeforeUnmount(() => { disposeAndroidInteraction?.();window.removeEventListener('focus', refresh);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('keydown',searchShortcut); window.clearInterval(refreshTimer) })
+onMounted(() => { disposeAndroidInteraction=installAndroidInteraction(router);stopInsights=startInsights();void load(); window.addEventListener('focus', refresh);document.addEventListener('visibilitychange',refresh);window.addEventListener('keydown',searchShortcut); refreshTimer = window.setInterval(refresh, 30000) })
+onBeforeUnmount(() => { disposeAndroidInteraction?.();stopInsights?.();window.removeEventListener('focus', refresh);document.removeEventListener('visibilitychange',refresh);window.removeEventListener('keydown',searchShortcut); window.clearInterval(refreshTimer) })
 </script>
 <template>
   <div class="app-shell" :class="{'assistant-shell':assistantPage,'android-shell':isAndroid,'android-home-shell':isAndroid&&route.path==='/home'}">

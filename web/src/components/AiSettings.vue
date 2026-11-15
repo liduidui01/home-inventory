@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {Bot,Plus,Trash2,RefreshCw,ArrowLeft,Check,Eye,EyeOff,PlugZap} from 'lucide-vue-next'
-import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute} from 'vue-router'
+import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
+import AiInsights from './AiInsights.vue'
+import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,foregroundAiBusy} from '../ai/insights'
 import AiGuide from './AiGuide.vue'
 import {buildAiGenerationRequest,parseAiResponse} from '../ai/protocol'
 import {aiCommand,getAiSupport} from '../ai/native'
@@ -13,7 +15,9 @@ import {confirmAction} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
 const emit=defineEmits<{busy:[value:boolean]}>()
 const busy=ref(false),support=ref<AiSupport>(),loaded=ref(false),profiles=ref<AiProfileDraft[]>([]),activeId=ref<string|null>(null),editingId=ref(''),saved=ref<AiConfig>(),error=ref(''),message=useSuccessMessage(),models=ref<AiModel[]>([]),modelNotice=ref('')
+watch(busy,value=>{foregroundAiBusy.value=value},{flush:'sync'})
 let closed=false,savedSignature=''
+const insightsRouter=useRouter()
 const route=useRoute(),mobileDetail=ref(false),keyVisible=ref(false),presetChoice=ref<Record<string,string>>({}),protocolConfirmed=ref<Record<string,boolean>>({}),modelSearch=ref(''),tested=ref<{id:string;signature:string}|null>(null)
 type ConnectionTest={state:'pending'|'pass'|'fail'|'cancelled';id:string;signature:string;startedAt:number;elapsedMs:number;detail:string}
 const connectionTest=ref<ConnectionTest|null>(null),testing=ref<AbortController>()
@@ -105,6 +109,7 @@ async function backToConnections(){if(busy.value||!await discardEdits())return;m
 async function saveAndFetch(){if(await save())await fetchModels()}
 async function testConnection(){
  const p=selected.value;if(!p||busy.value||dirty.value||!p.has_key||!p.model)return
+ await pauseInsights()
  busy.value=true;error.value='';message.value='';tested.value=null
  const fingerprint=JSON.stringify(p),bytes=crypto.getRandomValues(new Uint8Array(12)),request_id='test_'+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
  const controller=new AbortController();testing.value=controller
@@ -116,7 +121,7 @@ async function testConnection(){
   const result=await aiCommand<AiRawResponse>('chat.generate',{profile_id:p.id,request_id,purpose:'intent',request},{signal:controller.signal})
   const reply=parseAiResponse(p.protocol,result.response,'daily')
   if(reply.action!=='ask'||reply.reply!=='连接正常')throw new AiError('invalid_response')
-  if(!closed&&selected.value?.id===p.id&&fingerprint===JSON.stringify(selected.value)){tested.value={id:p.id,signature:fingerprint};resultState.state='pass';resultState.detail='此连接完成了一次固定内容请求。未发送库存，未写入物品或聊天。'}
+  if(!closed&&selected.value?.id===p.id&&fingerprint===JSON.stringify(selected.value)){tested.value={id:p.id,signature:fingerprint};resultState.state='pass';void markInsightConnectionTested(saved.value!.profiles.find(value=>value.id===p.id)!).catch(()=>{});resultState.detail='此连接完成了一次固定内容请求。未发送库存，未写入物品或聊天。'}
  }catch(e){if(!closed&&connectionTest.value===resultState){const cancelled=controller.signal.aborted||(e instanceof AiError&&e.code==='cancelled');resultState.state=cancelled?'cancelled':'fail';resultState.detail=cancelled?'已停止本次测试，可以继续编辑或重新测试。':aiMessage(e)}}finally{resultState.elapsedMs=performance.now()-resultState.startedAt;if(testTimer!==undefined)window.clearInterval(testTimer);testTimer=undefined;if(testing.value===controller)testing.value=undefined;busy.value=false}
 }
 function dismissDetail(event:Event){if(route.query.section==='ai'&&mobileDetail.value&&window.innerWidth<=760&&!document.querySelector('dialog[open]')){event.preventDefault();void backToConnections()}}
@@ -140,6 +145,7 @@ async function save(){
  }catch(e){error.value=aiMessage(e);return false}
  busy.value=true
  try{
+  await invalidateInsightTests()
   const config=normalizeAiConfig(await aiCommand('config.save',body));if(closed)return
   if(config.active_profile_id!==body.active_profile_id||config.profiles.length!==body.profiles.length||body.profiles.some(p=>{const reply=config.profiles.find(x=>x.id===p.id);return !reply||reply.name!==p.name||reply.base_url!==p.base_url||reply.provider!==p.provider||reply.protocol!==p.protocol||reply.model!==p.model||reply.compatibility_mode!==p.compatibility_mode||(p.key_action==='replace'&&!reply.has_key)||(p.key_action==='clear'&&reply.has_key)||(p.key_action==='keep'&&reply.has_key!==(saved.value?.profiles.find(x=>x.id===p.id)?.has_key??false))}))throw new AiError('invalid_native_response')
   if(body.version>=2&&(config.version!==body.version||body.profiles.some(p=>{const reply=config.profiles.find(x=>x.id===p.id)!;return JSON.stringify(p.reasoning)!==JSON.stringify(reply.reasoning)||p.capability_provider!==reply.capability_provider||JSON.stringify(p.model_catalog)!==JSON.stringify(reply.model_catalog)||p.models_fetched_at!==reply.models_fetched_at})))throw new AiError('invalid_native_response')
@@ -168,7 +174,7 @@ async function fetchModels(){
 function canRecommend(provider:string){return !!selected.value&&supportsV2.value&&effectiveAiVendor(selected.value)===provider&&(provider==='openai'||selected.value.protocol==='chat_completions')}
 function recommend(provider:string,id:string){if(!selected.value||!canRecommend(provider))return;selected.value.model=id;selected.value.reasoning={mode:'off'}}
 onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissDetail);void refresh()})
-onBeforeUnmount(()=>{closed=true;testing.value?.abort();if(testTimer!==undefined)window.clearInterval(testTimer);window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
+onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abort();if(testTimer!==undefined)window.clearInterval(testTimer);window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
 </script>
 <template>
  <section class="ai-connection-settings" aria-labelledby="ai-settings-title" :aria-busy="busy">
@@ -231,6 +237,7 @@ onBeforeUnmount(()=>{closed=true;testing.value?.abort();if(testTimer!==undefined
    </form>
    <div v-else class="relay-no-selection"><PlugZap :size="38" aria-hidden="true"/><h3>从一个连接开始</h3><p>添加你使用的服务，按照三个步骤完成配置。</p><AiGuide/></div>
   </div>
+ <AiInsights @question="insightsRouter.push({path:'/assistant',query:{prompt:$event}})"/>
  </section>
 </template>
 <style scoped>

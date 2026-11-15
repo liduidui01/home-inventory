@@ -18,6 +18,7 @@ def main():
             'export const today=()=>"2026-11-06";export const load=async()=>{state.value={...state.value,metadata:globalThis.__setupVisibleMetadata||state.value.metadata}};\n'
             'export const api=(...args:any[])=>globalThis.__setupBusiness(...args);\n'
         )
+        store.write_text(store.read_text()+'\nexport const ready=ref(true),pendingWrites=ref(0);\n')
         native = temp / 'synthetic-native.ts'
         native.write_text(
             'export const aiCommand=(...args:any[])=>globalThis.__setupNative(...args);\n'

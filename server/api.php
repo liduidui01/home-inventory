@@ -73,6 +73,14 @@ try{
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
     $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
+    if($method==='POST'&&$path==='/api/v1/ai/household/query')respond($store->householdQuery($body));
+    if($method==='POST'&&$path==='/api/v1/ai/household/preview')respond($store->householdPreview($body));
+    if($method==='POST'&&$path==='/api/v1/ai/household/commit')respond($store->householdCommit($body));
+    if(preg_match('#^/api/v1/ai/household/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$#',$path,$m)){
+        if($method==='GET'&&empty($m[2]))respond($store->householdReceipt($m[1],(string)($_GET['generation']??'')));
+        if($method==='POST'&&($m[2]??'')==='/undo')respond($store->householdUndo($m[1],$body));
+        if($method==='POST'&&($m[2]??'')==='/cancel')respond($store->householdCancel($m[1],$body));
+    }
     if($method==='GET'&&$path==='/api/v1/ai/context')respond($store->aiContext());
     if($method==='POST'&&$path==='/api/v1/ai/query'){
         try{
@@ -117,26 +125,26 @@ try{
     if(preg_match('#^/api/v1/items/([1-9][0-9]*)/photo$#',$path,$m)){
         $id=(int)$m[1];if($method==='GET'){$photo=$store->photo($id);respond($photo??['error'=>'此物品没有主图'],$photo?200:404);}if($method==='PUT')respond($store->savePhoto($id,$body));if($method==='DELETE')respond($store->savePhoto($id,null));
     }
-    if($method==='POST'&&$path==='/api/v1/items')respond($store->saveItem($body),201);
+    if($method==='POST'&&$path==='/api/v1/items')respond($store->householdAudit('items','save',null,fn()=>$store->saveItem($body)),201);
     if(preg_match('#^/api/v1/items/([1-9][0-9]*)(?:/(consume|archive|restore|history))?$#',$path,$m)){
         $id=(int)$m[1];$action=$m[2]??'';
-        if($method==='PUT'&&$action==='')respond($store->saveItem($body,$id));
-        if($method==='DELETE'&&$action==='')respond($store->deleteItem($id));
+        if($method==='PUT'&&$action==='')respond($store->householdAudit('items','save',$id,fn()=>$store->saveItem($body,$id)));
+        if($method==='DELETE'&&$action==='')respond($store->householdAudit('items','delete',$id,fn()=>$store->deleteItem($id)));
         if($method==='GET'&&$action==='history')respond($store->itemHistory($id));
-        if($method==='POST'&&$action==='consume')respond($store->consume($id,$body));
-        if($method==='POST'&&in_array($action,['archive','restore'],true))respond($store->archive($id,$action==='archive'));
+        if($method==='POST'&&$action==='consume')respond($store->householdAudit('items','consume',$id,fn()=>$store->consume($id,$body)));
+        if($method==='POST'&&in_array($action,['archive','restore'],true))respond($store->householdAudit('items','archive_or_restore',$id,fn()=>$store->archive($id,$action==='archive')));
     }
-    if($method==='POST'&&$path==='/api/v1/metadata')respond($store->saveMetadata($body),201);
-    if(preg_match('#^/api/v1/metadata/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->saveMetadata($body,(int)$m[1]));if($method==='DELETE')respond($store->deleteMetadata((int)$m[1]));}
+    if($method==='POST'&&$path==='/api/v1/metadata')respond($store->householdAudit('metadata','save',null,fn()=>$store->saveMetadata($body)),201);
+    if(preg_match('#^/api/v1/metadata/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->householdAudit('metadata','save',(int)$m[1],fn()=>$store->saveMetadata($body,(int)$m[1])));if($method==='DELETE')respond($store->householdAudit('metadata','delete',(int)$m[1],fn()=>$store->deleteMetadata((int)$m[1])));}
     if($method==='PUT'&&$path==='/api/v1/settings')respond($store->saveSettings($body));
-    if($method==='POST'&&$path==='/api/v1/reminders')respond($store->saveReminder($body),201);
-    if(preg_match('#^/api/v1/reminders/([1-9][0-9]*)(?:/(complete))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->saveReminder($body,(int)$m[1]));if($method==='DELETE'&&empty($m[2]))respond($store->deleteReminder((int)$m[1]));if($method==='POST'&&isset($m[2]))respond($store->completeReminder((int)$m[1],$body));}
+    if($method==='POST'&&$path==='/api/v1/reminders')respond($store->householdAudit('reminders','save',null,fn()=>$store->saveReminder($body)),201);
+    if(preg_match('#^/api/v1/reminders/([1-9][0-9]*)(?:/(complete))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->householdAudit('reminders','save',(int)$m[1],fn()=>$store->saveReminder($body,(int)$m[1])));if($method==='DELETE'&&empty($m[2]))respond($store->householdAudit('reminders','delete',(int)$m[1],fn()=>$store->deleteReminder((int)$m[1])));if($method==='POST'&&isset($m[2]))respond($store->householdAudit('reminders','complete_or_renew',(int)$m[1],fn()=>$store->completeReminder((int)$m[1],$body)));}
     if(in_array($method,['POST','PUT'],true)&&preg_match('#^/api/v1/lists(?:/[1-9][0-9]*)?$#',$path)&&array_key_exists('entries',$body)){
         $typed=json_decode($raw);if(!is_array($typed->entries))throw new InvalidArgumentException('清单项目应为数组');
     }
-    if($method==='POST'&&$path==='/api/v1/lists')respond($store->saveList($body),201);
-    if(preg_match('#^/api/v1/lists/([1-9][0-9]*)(?:/(entries|reset))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->saveList($body,(int)$m[1]));if($method==='DELETE'&&empty($m[2]))respond($store->deleteList((int)$m[1]));if($method==='POST'&&($m[2]??'')==='entries')respond($store->saveListEntry((int)$m[1],$body),201);if($method==='POST'&&($m[2]??'')==='reset')respond($store->resetList((int)$m[1]));}
-    if(preg_match('#^/api/v1/list-entries/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->toggleEntry((int)$m[1],$body));if($method==='DELETE')respond($store->deleteEntry((int)$m[1]));}
+    if($method==='POST'&&$path==='/api/v1/lists')respond($store->householdAudit('lists','save',null,fn()=>$store->saveList($body)),201);
+    if(preg_match('#^/api/v1/lists/([1-9][0-9]*)(?:/(entries|reset))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->householdAudit('lists','save',(int)$m[1],fn()=>$store->saveList($body,(int)$m[1])));if($method==='DELETE'&&empty($m[2]))respond($store->householdAudit('lists','delete',(int)$m[1],fn()=>$store->deleteList((int)$m[1])));if($method==='POST'&&($m[2]??'')==='entries')respond($store->householdAudit('list_entries','create',null,fn()=>$store->saveListEntry((int)$m[1],$body)),201);if($method==='POST'&&($m[2]??'')==='reset')respond($store->householdAudit('lists','reset',(int)$m[1],fn()=>$store->resetList((int)$m[1])));}
+    if(preg_match('#^/api/v1/list-entries/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->householdAudit('list_entries','check',(int)$m[1],fn()=>$store->toggleEntry((int)$m[1],$body)));if($method==='DELETE')respond($store->householdAudit('list_entries','delete',(int)$m[1],fn()=>$store->deleteEntry((int)$m[1])));}
     if($method==='POST'&&$path==='/api/v1/family/invite'){$requireOwner();respond($store->invite($body),201);}
     if($method==='DELETE'&&preg_match('#^/api/v1/family/members/([1-9][0-9]*)$#',$path,$m)){$requireOwner();respond($store->removeMember((int)$m[1]));}
     if($method==='POST'&&$path==='/api/v1/family/switch'){$requireOwner();$r=$store->switchMember($body);$setMember($r['member_id']);respond($r);}

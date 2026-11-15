@@ -22,7 +22,7 @@ trait AiActions
         if(!$this->memberActive($this->memberId))throw new AiActionException('AI_ACCESS_DENIED','成员已被移除，不能继续登记或撤销',403);
     }
     public function aiContext():array{
-        return $this->transaction(function(){$this->aiLock();$this->aiMember();return ['generation'=>$this->aiGeneration(),'intent_version'=>2,'supported_operations'=>['ask','query','add_items','setup_draft','update_items','archive_items'],'features'=>['organizer_full']];});
+        return $this->transaction(function(){$this->aiLock();$this->aiMember();return ['generation'=>$this->aiGeneration(),'intent_version'=>2,'supported_operations'=>['ask','query','add_items','setup_draft','update_items','archive_items'],'features'=>['organizer_full','household_tools_v4']];});
     }
     public function resetAiGeneration():void{
         $this->transaction(function(){
@@ -207,7 +207,7 @@ trait AiActions
             }
             $this->putLocal('ai:receipt:'.$id,json_encode(['request_hash'=>$requestHash,'receipt'=>$receipt],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
             $this->putLocal('ai:undo',json_encode($point,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
-            $this->putLocal('ai:latest',$id);
+            $this->putLocal('ai:latest',$id);$this->run("DELETE FROM local_state WHERE key='ai:household-latest'");
             return $this->aiReceipt($receipt);
         });
     }

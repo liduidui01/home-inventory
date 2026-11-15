@@ -17,6 +17,7 @@ def main():
                          'export const today=()=>"2026-11-07";export const load=async()=>{};\n'
                          'export class ApiError extends Error{constructor(message,status,code){super(message);this.status=status;this.code=code}}\n'
                          'export const api=(...args)=>globalThis.__assistantApi(...args);\n')
+        store.write_text(store.read_text()+'\nexport const ready=ref(true),pendingWrites=ref(0);\n')
         native = temp / 'native.ts'
         native.write_text('export const aiCommand=(...args)=>globalThis.__assistantNative(...args);\n'
                           'export const getAiSupport=()=>globalThis.__assistantSupport();\n')

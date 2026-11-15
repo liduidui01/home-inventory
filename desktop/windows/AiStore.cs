@@ -194,6 +194,26 @@ namespace HomeInventory.Desktop
             }
         }
 
+        internal object AssistantState(Dictionary<string, object> body)
+        {
+            lock (Gate) {
+                string path = Path.Combine(directory, "assistant.bin"); byte[] plain = null;
+                try {
+                    if (body != null) {
+                        AiData.Keys(body, "document"); var document = AiData.Object(AiData.Get(body, "document"));
+                        plain = SyncJson.Utf8.GetBytes(SyncJson.Encode(document));
+                        if (plain.Length > 1024 * 1024) throw new AiFault("invalid_configuration");
+                        AiData.AtomicWrite(path, ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser)); return document;
+                    }
+                    if (!Exists(path)) return SyncJson.Map();
+                    plain = ProtectedData.Unprotect(ReadBytes(path, 1024 * 1024 + 65536), null, DataProtectionScope.CurrentUser);
+                    if (plain.Length > 1024 * 1024) throw new AiFault("storage_error");
+                    return AiData.Decode(SyncJson.Utf8.GetString(plain), "storage_error");
+                } catch (AiFault) { throw; } catch { throw new AiFault("storage_error"); }
+                finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
+            }
+        }
+
         internal object LoadHistory()
         {
             lock (Gate)
@@ -220,7 +240,7 @@ namespace HomeInventory.Desktop
                 // A corrupt history needs an explicit clear, never an implicit reset.
                 var previous = AiData.Object(LoadHistory());
                 var incoming = AiData.Object(AiData.Get(body, "document"));
-                if ((int)previous["version"] == 3 && AiData.ConfigVersion(incoming) < 3) throw new AiFault("invalid_configuration");
+                if ((int)previous["version"] >= 3 && Convert.ToInt32(AiData.Get(incoming, "version")) < (int)previous["version"]) throw new AiFault("invalid_configuration");
                 object document = History(incoming);
                 byte[] plain = SyncJson.Utf8.GetBytes(SyncJson.Encode(document));
                 if (plain.Length > HistoryLimit) throw new AiFault("invalid_configuration");
@@ -387,7 +407,7 @@ namespace HomeInventory.Desktop
         // rejects credential/permission/image key names. Text permits controls.
         private static Dictionary<string, object> History(Dictionary<string, object> raw)
         {
-            AiData.Keys(raw, "version", "conversations"); int version = AiData.ConfigVersion(raw);
+            AiData.Keys(raw, "version", "conversations"); object rawVersion = AiData.Get(raw, "version"); if (!(rawVersion is int) || (int)rawVersion < 1 || (int)rawVersion > 4) throw new AiFault("invalid_configuration"); int version = (int)rawVersion;
             object[] input = AiData.Array(AiData.Get(raw, "conversations"));
             if (input.Length > 100) throw new AiFault("invalid_configuration");
             var conversations = new List<object>(); var conversationIds = new HashSet<string>(StringComparer.Ordinal);
@@ -396,7 +416,7 @@ namespace HomeInventory.Desktop
                 var item = AiData.Object(value);
                 AiData.Keys(item, "id", "mode", "messages", "title", "updated_at", "draft");
                 string mode = HText(AiData.Get(item, "mode"), true);
-                if (mode != "daily" && mode != "setup" && !(version == 3 && mode == "organize")) throw new AiFault("invalid_configuration");
+                if (mode != "daily" && mode != "setup" && !(version >= 3 && mode == "organize")) throw new AiFault("invalid_configuration");
                 var conversation = SyncJson.Map("id", HText(AiData.Get(item, "id"), true), "mode", mode);
                 if (!conversationIds.Add((string)conversation["id"])) throw new AiFault("invalid_configuration");
                 CopyText(item, conversation, "title", "updated_at");
@@ -418,7 +438,7 @@ namespace HomeInventory.Desktop
                 if (item.ContainsKey("draft")) conversation["draft"] = item["draft"] == null ? null : Draft(AiData.Object(item["draft"]), mode);
                 conversations.Add(conversation);
             }
-            var result = SyncJson.Map("version", version == 3 ? 3 : 2, "conversations", conversations.ToArray());
+            var result = SyncJson.Map("version", version >= 3 ? version : 2, "conversations", conversations.ToArray());
             if (SyncJson.Utf8.GetByteCount(SyncJson.Encode(result)) > HistoryLimit) throw new AiFault("invalid_configuration");
             return result;
         }

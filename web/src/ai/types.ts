@@ -12,7 +12,7 @@ export type AiStreamEvent={request_id:string;seq:number}&(
  {type:'error'|'cancelled';data:{code:string;timing?:AiRequestTiming}})
 export type AiMode='daily'|'setup'|'organize'
 export type AiKeyAction='keep'|'replace'|'clear'
-export type AiAction='capabilities'|'config.get'|'config.save'|'config.select'|'models.list'|'chat.generate'|'chat.cancel'|'history.load'|'history.save'|'history.clear'
+export type AiAction='capabilities'|'config.get'|'config.save'|'config.select'|'models.list'|'chat.generate'|'chat.cancel'|'history.load'|'history.save'|'history.clear'|'state.load'|'state.save'
 export interface AiProfile {
  id:string;name:string;provider:AiProvider;protocol:AiProtocol;base_url:string;model:string;compatibility_mode:boolean;has_key:boolean
  reasoning?:AiReasoning;capability_provider?:AiVendor|null;model_catalog?:AiModel[];models_fetched_at?:string|null

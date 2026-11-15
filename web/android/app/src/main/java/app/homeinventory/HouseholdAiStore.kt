@@ -155,6 +155,14 @@ internal class AiStore internal constructor(private val directory:File,private v
         try{files.write(configFile,encoded)}catch(_:Exception){throw AiFault("storage_error")}
         publicConfig(config)
     }
+    fun assistantState(body:JSONObject?=null):JSONObject=synchronized(gate){
+        val file=File(directory,"assistant.bin");var plain:ByteArray?=null
+        try{
+            if(body!=null){AiData.keys(body,"document");val document=AiData.obj(body.opt("document"));val bytes=document.toString().toByteArray(Charsets.UTF_8);plain=bytes;if(bytes.size>1024*1024)throw AiFault("invalid_configuration");files.write(file,cipher.protect(bytes,"assistant"));document}
+            else if(!exists(file))JSONObject()
+            else{val bytes=cipher.unprotect(readBytes(file,1024*1024+65536),"assistant");plain=bytes;if(bytes.size>1024*1024)throw AiFault("storage_error");AiData.decode(AiData.utf8(bytes),"storage_error")}
+        }catch(e:AiFault){throw e}catch(e:Exception){throw AiFault("storage_error")}finally{plain?.fill(0)}
+    }
     fun loadHistory():JSONObject=synchronized(gate){
         var plain:ByteArray?=null
         try {
@@ -167,7 +175,7 @@ internal class AiStore internal constructor(private val directory:File,private v
     fun saveHistory(body:JSONObject):JSONObject=synchronized(gate){
         AiData.keys(body,"document");val previous=loadHistory() // Never overwrite a damaged prior file without explicit clear.
         val document=history(AiData.obj(body.opt("document")))
-        if(previous.getInt("version")==3&&document.getInt("version")<3)throw AiFault("invalid_configuration")
+        if(previous.getInt("version")>=3&&document.getInt("version")<previous.getInt("version"))throw AiFault("invalid_configuration")
         val plain=document.toString().toByteArray(Charsets.UTF_8)
         if(plain.size>HISTORY_LIMIT)throw AiFault("invalid_configuration")
         try{files.write(historyFile,cipher.protect(plain,"history"));document}catch(e:Exception){throw AiFault("storage_error")}finally{plain.fill(0)}
@@ -225,12 +233,12 @@ internal class AiStore internal constructor(private val directory:File,private v
     private fun objects(array:JSONArray)=List(array.length()){AiData.obj(array.opt(it))}
     private fun emptyHistory()=AiData.json("version" to 2,"conversations" to JSONArray())
     private fun history(raw:JSONObject):JSONObject {
-        AiData.keys(raw,"version","conversations");val version=AiData.configVersion(raw,3)
+        AiData.keys(raw,"version","conversations");val version=AiData.configVersion(raw,4)
         val input=AiData.array(raw.opt("conversations"));if(input.length()>100)throw AiFault("invalid_configuration")
         val output=JSONArray();val conversationIds=mutableSetOf<String>()
         objects(input).forEach { item ->
             AiData.keys(item,"id","mode","messages","title","updated_at","draft")
-            val mode=hText(item.opt("mode"),true);if(mode !in (if(version==3)setOf("daily","setup","organize")else setOf("daily","setup")))throw AiFault("invalid_configuration")
+            val mode=hText(item.opt("mode"),true);if(mode !in (if(version>=3)setOf("daily","setup","organize")else setOf("daily","setup")))throw AiFault("invalid_configuration")
             val id=hText(item.opt("id"),true);if(!conversationIds.add(id))throw AiFault("invalid_configuration")
             val conversation=AiData.json("id" to id,"mode" to mode);copyText(item,conversation,"title","updated_at")
             val messages=JSONArray();val messageIds=mutableSetOf<String>()

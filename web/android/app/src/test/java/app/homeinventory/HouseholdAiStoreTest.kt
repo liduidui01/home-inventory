@@ -322,8 +322,19 @@ class HouseholdAiStoreTest {
         val separate=history().put("version",2);val conversations=separate.getJSONArray("conversations");conversations.put(JSONObject(conversations.getJSONObject(0).toString()).put("id","other_conversation"))
         assertEquals(2,store.saveHistory(obj("document" to separate)).getJSONArray("conversations").length())
     }
+    @Test fun historyV4AndEncryptedAssistantStateRoundtrip(){
+        val newer=history().put("version",4)
+        assertEquals(4,store.saveHistory(obj("document" to newer)).getInt("version"))
+        assertEquals(4,store.loadHistory().getInt("version"))
+        fault("invalid_configuration"){store.saveHistory(obj("document" to history()))}
+        val state=obj("version" to 1,"enabled" to true,"summary" to "PRIVATE_HOUSEHOLD_SUMMARY")
+        store.assistantState(obj("document" to state))
+        assertEquals(state.toString(),store.assistantState().toString())
+        assertFalse(File(directory,"assistant.bin").readBytes().toString(Charsets.UTF_8).contains("PRIVATE_HOUSEHOLD_SUMMARY"))
+        assertEquals(4,store.loadHistory().getInt("version"))
+    }
     @Test fun corruptedExistingHistoryRequiresExplicitClearBeforeNewSave(){
-        directory.mkdirs();val invalidVersion=history().put("version",4)
+        directory.mkdirs();val invalidVersion=history().put("version",5)
         for(bytes in listOf(byteArrayOf(3,4,5),cipher.protect(invalidVersion.toString().toByteArray(),"history"))){
             historyFile.writeBytes(bytes);fault("storage_error"){store.loadHistory()};fault("storage_error"){store.saveHistory(obj("document" to history()))};assertArrayEquals(bytes,historyFile.readBytes())
         }

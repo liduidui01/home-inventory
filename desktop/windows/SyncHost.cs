@@ -206,7 +206,7 @@ namespace HomeInventory.Desktop
             if (op == "pair") return Pair(deviceId, body);
             var credentials = SyncJson.Map("id", deviceId, "secret", SyncJson.Text(request, "secret"));
             var device = SyncJson.Object(php.Call("authenticate", credentials));
-            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4 }, "schema", 4, "app_version", "1.8.2", "max_frame", SyncJson.Limit);
+            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4 }, "schema", 4, "app_version", "1.9.0", "max_frame", SyncJson.Limit);
             // Whole snapshots contain fields unknown to previous releases. Never
             // send one to a client which might discard reminders or photographs.
             if (op == "pull" && SyncJson.Number(body, "snapshot_version") != 4) throw new InvalidDataException("家庭数据格式已更新，请将电脑和安卓均升级到 v1.6.0 后再同步");
