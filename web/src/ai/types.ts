@@ -28,7 +28,7 @@ export interface AiSupport {available:boolean;platform:'browser'|'windows'|'andr
 export interface AiRawResponse {response:unknown}
 export interface AiMessage {role:'user'|'assistant';content:string}
 export interface AiOrganizerContext {
- mode:AiMode;local_date:string;locations:string[];units:string[]
+ mode:AiMode;local_date:string;locations:string[];units:string[];preferences?:string
  categories:Array<{value:string;fields:string[];custom_fields:Array<{key:string;label:string;type:'text'|'number'|'date'}>}>
 }
 export interface AiHttpRequest {path:'/responses'|'/chat/completions'|'/messages';body:Record<string,unknown>}

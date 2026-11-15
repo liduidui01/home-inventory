@@ -327,10 +327,11 @@ class HouseholdAiStoreTest {
         assertEquals(4,store.saveHistory(obj("document" to newer)).getInt("version"))
         assertEquals(4,store.loadHistory().getInt("version"))
         fault("invalid_configuration"){store.saveHistory(obj("document" to history()))}
-        val state=obj("version" to 1,"enabled" to true,"summary" to "PRIVATE_HOUSEHOLD_SUMMARY")
+        val state=obj("version" to 1,"enabled" to true,"summary" to "PRIVATE_HOUSEHOLD_SUMMARY","profile_override" to "PRIVATE_PROFILE_REVISION","profile_updated_at" to "2026-11-15T00:00:00Z")
         store.assistantState(obj("document" to state))
         assertEquals(state.toString(),store.assistantState().toString())
         assertFalse(File(directory,"assistant.bin").readBytes().toString(Charsets.UTF_8).contains("PRIVATE_HOUSEHOLD_SUMMARY"))
+        assertFalse(File(directory,"assistant.bin").readBytes().toString(Charsets.UTF_8).contains("PRIVATE_PROFILE_REVISION"))
         assertEquals(4,store.loadHistory().getInt("version"))
     }
     @Test fun corruptedExistingHistoryRequiresExplicitClearBeforeNewSave(){

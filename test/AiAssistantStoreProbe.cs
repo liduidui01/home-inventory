@@ -31,10 +31,11 @@ internal static class AiAssistantStoreProbe
         Check((int)AiData.Object(store.SaveHistory(SyncJson.Map("document", journal)))["version"] == 4, "history v4 saves");
         Check((int)AiData.Object(store.LoadHistory())["version"] == 4, "history v4 reloads");
         Fault("invalid_configuration", () => store.SaveHistory(SyncJson.Map("document", SyncJson.Map("version", 3, "conversations", new object[0]))), "v4 cannot downgrade");
-        var state = SyncJson.Map("version", 1, "enabled", true, "summary", "PRIVATE_HOUSEHOLD_SUMMARY");
+        var state = SyncJson.Map("version", 1, "enabled", true, "summary", "PRIVATE_HOUSEHOLD_SUMMARY", "profile_override", "PRIVATE_PROFILE_REVISION", "profile_updated_at", "2026-11-15T00:00:00Z");
         store.AssistantState(SyncJson.Map("document", state));
         Check(SyncJson.Encode(store.AssistantState(null)) == SyncJson.Encode(state), "assistant state roundtrips independently");
         Check(!new System.Text.UTF8Encoding(false, false).GetString(File.ReadAllBytes(Path.Combine(data, "ai", "assistant.bin"))).Contains("PRIVATE_HOUSEHOLD_SUMMARY"), "assistant state is protected by DPAPI");
+        Check(!new System.Text.UTF8Encoding(false, false).GetString(File.ReadAllBytes(Path.Combine(data, "ai", "assistant.bin"))).Contains("PRIVATE_PROFILE_REVISION"), "manual profile is protected by DPAPI");
         Check((int)AiData.Object(store.LoadHistory())["version"] == 4, "assistant state preserves history");
     }
     private static void Selection(string root)

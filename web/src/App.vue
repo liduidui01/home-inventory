@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {startInsights} from './ai/insights'
+import {startInsights,insightError,insightErrorTitle,insightBusy,foregroundAiBusy,refreshInsights,dismissInsightError} from './ai/insights'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Boxes, BellRing, ListChecks, Settings, RefreshCw, AlertCircle,Search,MessageSquareText,Home,Plus,LayoutGrid,UserRound,ArrowLeft,Pencil } from 'lucide-vue-next'
@@ -41,7 +41,7 @@ onBeforeUnmount(() => { disposeAndroidInteraction?.();stopInsights?.();window.re
         <div class="sidebar-note"><span class="activity-dot" aria-hidden="true"/>数据保存在本机</div>
       </div>
     </header>
-    <main id="main-content" class="main-content" :class="{'assistant-main':assistantPage}" tabindex="-1">
+    <main id="main-content" class="main-content" :class="{'assistant-main':assistantPage,'settings-main':route.path==='/settings'}" tabindex="-1">
       <header v-if="!isAndroid||route.path!=='/home'" class="page-header" :class="{'ai-page-header':assistantPage}">
         <button v-if="isAndroid&&!mobileNav.some(n=>n.to===route.path)" class="icon-button mobile-back" aria-label="返回" @click="back"><ArrowLeft :size="22" aria-hidden="true"/></button><div class="page-heading"><h1>{{route.meta.title}}</h1><p>{{route.meta.description}}</p></div>
         <RouterLink class="global-search-trigger assistant-trigger" to="/assistant"><MessageSquareText :size="19" aria-hidden="true"/><span>AI 助手</span><kbd v-if="!isAndroid">Ctrl K</kbd></RouterLink>
@@ -52,6 +52,7 @@ onBeforeUnmount(() => { disposeAndroidInteraction?.();stopInsights?.();window.re
       <div v-else-if="!ready && loadError" class="page-state error-panel" role="alert"><AlertCircle :size="28" aria-hidden="true"/><div><h2>暂时无法读取数据</h2><p>{{loadError}}</p></div><button class="button secondary" @click="load">重试</button></div>
       <template v-else>
         <div v-if="loadError" class="action-message action-error refresh-error" role="alert"><AlertCircle :size="18" aria-hidden="true"/><span>刷新未完成，当前内容仍保留。{{loadError}}</span><button class="button secondary compact" :disabled="refreshing" @click="load">重试</button></div>
+        <div v-if="insightError" class="insight-global-error" role="alert"><AlertCircle :size="20" aria-hidden="true"/><div><strong>{{insightErrorTitle}}</strong><p>{{insightError}}</p></div><div class="insight-error-actions"><button class="button secondary" :disabled="insightBusy||foregroundAiBusy" @click="refreshInsights()">重试分析</button><RouterLink class="button secondary" to="/settings?section=ai">连接设置</RouterLink><button class="icon-button" aria-label="关闭 AI 分析提示" @click="dismissInsightError">×</button></div></div>
         <RouterView/>
       </template>
     </main>
@@ -63,3 +64,9 @@ onBeforeUnmount(() => { disposeAndroidInteraction?.();stopInsights?.();window.re
     <ConfirmationHost/>
   </div>
 </template>
+
+<style scoped>
+.settings-main>.page-header{flex-wrap:nowrap;min-height:60px;margin-bottom:18px;gap:14px}.settings-main>.page-header .assistant-trigger{flex:0 0 auto;order:0;min-width:100px;max-width:180px}.settings-main>.page-header .page-heading{min-width:0}.settings-main>.page-header .page-tools{margin:0}@media(max-width:650px){.settings-main>.page-header{min-height:44px;margin-bottom:14px}.settings-main>.page-header .page-heading h1{font-size:23px;margin-bottom:0}.settings-main>.page-header .page-heading p{display:none}.settings-main>.page-header .assistant-trigger{min-width:44px;padding:8px}.settings-main>.page-header .assistant-trigger kbd{display:none}}
+
+.insight-global-error{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;margin-bottom:12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface-muted);flex-shrink:0}.insight-global-error>svg{flex-shrink:0;color:var(--amber);margin-top:3px}.insight-global-error>div:first-of-type{flex:1;min-width:0}.insight-global-error strong{font-size:14px}.insight-global-error p{font-size:12px;color:var(--muted);line-height:1.7;margin:4px 0 0;overflow-wrap:anywhere}.insight-error-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.insight-error-actions .button{font-size:12px;min-height:44px}@media(max-width:700px){.insight-global-error{flex-wrap:wrap;padding:10px 12px}.insight-error-actions{margin-left:32px}}
+</style>

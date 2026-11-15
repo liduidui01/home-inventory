@@ -14,6 +14,7 @@ import OrderImport from '../components/OrderImport.vue'
 import PageControls from '../components/PageControls.vue'
 import HouseholdImport from '../components/HouseholdImport.vue'
 import AiSettings from '../components/AiSettings.vue'
+import {APP_VERSION} from '../version'
 import NotificationSettings from '../components/NotificationSettings.vue'
 import {useSuccessMessage} from '../lib/feedback'
 const busy=ref(false),error=ref(''),message=useSuccessMessage(),kind=ref('category'),show=ref(false),editing=ref<Metadata>(),formError=ref('')
@@ -95,6 +96,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
    <component :is="group.icon" :size="19" aria-hidden="true"/>
    <span><strong>{{group.label}}</strong><small>{{group.description}}</small></span>
   </button>
+  <p class="settings-version">家中物品 · v{{APP_VERSION}}</p>
  </nav>
  <section class="settings-content" aria-labelledby="settings-section-title" :aria-busy="navigationBusy">
   <header v-if="section!=='ai'" class="settings-group-heading">
@@ -145,6 +147,8 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 </template>
 
 <style scoped>
+.settings-version{grid-column:1/-1;margin:12px 8px 0;color:var(--muted);font-size:12px}
+
 .settings-shell{display:grid;grid-template-columns:190px minmax(0,1fr);align-items:start;gap:32px;max-width:1160px}
 .settings-group-nav{display:grid;gap:4px;position:sticky;top:24px;min-width:0}
 .settings-group-nav button{display:flex;align-items:center;gap:12px;min-height:64px;min-width:0;padding:12px;text-align:left;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
@@ -165,5 +169,5 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 .settings-platform-note{border-top:1px solid var(--line);padding-top:20px;line-height:1.8}
 .unit-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}.unit-chips>span{display:inline-flex;align-items:center;gap:4px;background:var(--surface-muted);border:1px solid var(--line);border-radius:8px;padding-left:12px;font-size:14px;overflow-wrap:anywhere;max-width:100%}.unit-chips .icon-button{min-width:44px;min-height:44px}.unit-form{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}.unit-form .standalone-field{margin:0;min-width:0;flex:1}.unit-form .button{min-height:44px}
 @media(max-width:850px){.settings-shell{grid-template-columns:minmax(0,1fr);gap:24px}.settings-group-nav{position:static;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.settings-group-nav button{justify-content:center;text-align:center;min-height:48px;padding:10px 6px;gap:6px}.settings-group-nav button>svg,.settings-group-nav small{display:none}.settings-group-nav strong{font-size:13px}.settings-content{max-width:none}}
-@media(max-width:550px){.settings-group-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:18px}.settings-content :deep(.section-heading){display:flex;flex-direction:column;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.settings-content :deep(.invite-form .button),.settings-content :deep(.invite-result .button){width:100%}.settings-content :deep(.invite-form label),.settings-content :deep(.invite-result label){min-width:0;flex-basis:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
+@media(max-width:550px){.settings-group-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:18px}.settings-content :deep(.section-heading){display:flex;flex-direction:column;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.settings-content :deep(.invite-form .button),.settings-content :deep(.invite-result .button){width:100%}.settings-content :deep(.invite-form label),.settings-content :deep(.invite-result label){min-width:0;flex-basis:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
 </style>

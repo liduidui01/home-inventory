@@ -14,6 +14,20 @@ interface Pending {resolve:(reply:string)=>void;reject:(error:AiError)=>void;tim
 const pending=new Map<string,Pending>()
 function removePending(id:string,request:Pending){pending.delete(id);clearTimeout(request.timer);request.cleanup()}
 function cancelNative(reader?:AiEventReader){if(reader)void aiCommand('chat.cancel',{request_id:reader.requestId}).catch(()=>{})}
+// Legacy invoke bridges have no message waiter to abort. Ignore their late reply,
+// and cancel the same native request rather than waiting for its network timeout.
+function invokeReply(invoke:()=>Promise<string>,reader?:AiEventReader,signal?:AbortSignal):Promise<string>{
+ if(!signal)return invoke()
+ if(signal.aborted)return Promise.reject(new AiError('cancelled'))
+ return new Promise((resolve,reject)=>{
+  let settled=false
+  const finish=(value:string|unknown,failed=false)=>{if(settled)return;settled=true;signal.removeEventListener('abort',abort);if(failed)reject(value);else resolve(value as string)}
+  const abort=()=>{finish(new AiError('cancelled'),true);cancelNative(reader)}
+  signal.addEventListener('abort',abort,{once:true})
+  if(signal.aborted){abort();return}
+  try{invoke().then(value=>finish(value),error=>finish(error,true))}catch(error){finish(error,true)}
+ })
+}
 function acceptNative(detail:unknown){
  if(!object(detail)||typeof detail.id!=='string')return
  const request=pending.get(detail.id);if(!request)return
@@ -84,7 +98,7 @@ export async function aiCommand<T=unknown>(action:AiAction,body?:unknown,options
   let content:string
   if(isAndroid){
    const channel=(window as AiWindow).householdAiNative
-   content=channel?await androidMessage(channel,action,body,reader,options?.signal):(await native.invoke({action,body})).content
+   content=channel?await androidMessage(channel,action,body,reader,options?.signal):await invokeReply(async()=>(await native.invoke({action,body})).content,reader,options?.signal)
   }
   else{
    const host=window as AiWindow
@@ -94,7 +108,7 @@ export async function aiCommand<T=unknown>(action:AiAction,body?:unknown,options
     if(!host.CefSharp.BindObjectAsync)throw new AiError('unavailable')
     try{await host.CefSharp.BindObjectAsync('householdAi')}catch{throw new AiError('unavailable')}
     if(!host.householdAi)throw new AiError('unavailable')
-    content=await host.householdAi.invoke(JSON.stringify({action,body}))
+    content=await invokeReply(()=>host.householdAi!.invoke(JSON.stringify({action,body})),reader,options?.signal)
    }
   }
   if(options?.signal?.aborted)throw new AiError('cancelled')
