@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ImportProgress from './ImportProgress.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { FileSpreadsheet, Upload } from 'lucide-vue-next'
 import { api, download, load, messageOf } from '../store'
@@ -18,6 +19,7 @@ interface ImportPreview {
 const source = ref<'orders'|'text'>('orders')
 const files = ref<File[]>([]), format = ref('csv'), content = ref('')
 const preview = ref<ImportPreview>(), error = ref(''), message = useSuccessMessage()
+const imported=ref(false)
 const stage = ref<'idle'|'reading'|'preview'|'commit'>('idle')
 const busy = computed(() => stage.value !== 'idle')
 const emit=defineEmits<{busy:[value:boolean]}>()
@@ -28,6 +30,7 @@ let operationId = 0, inputVersion = 0
 const sample = '名称,位置,分类,数量,单位,购买时间,到期日期,保质期天数,备注\n棉质衬衫,,衣物,1,件,2026-10-01,,,\n备用洗衣液,,日用品,2,瓶,,,,请按包装补充保质期'
 
 function invalidate() {
+  imported.value=false
   inputVersion++
   preview.value = undefined
   error.value = ''
@@ -137,6 +140,7 @@ async function commit() {
   stage.value = 'commit'; error.value = ''; message.value = ''
   try {
     const result = await api<{count:number; skipped?:number; total?:number}>('/imports/commit', 'POST', { records:resultToImport.records, hash:resultToImport.hash })
+    imported.value=true
     if (id !== operationId) return
     files.value = []; content.value = ''; preview.value = undefined
     await load()
@@ -150,6 +154,7 @@ async function commit() {
 <template>
   <details class="panel import-section order-import" open>
     <summary><FileSpreadsheet :size="20" aria-hidden="true"/> 从订单或表格批量录入物品</summary>
+    <ImportProgress :step="imported?3:stage==='commit'?2:preview?1:0"/>
     <p class="muted small">订单按商品逐条导入，保留名称、数量和购买时间。按关键词自动分类，识别不出的放入“未分类”。先预览，再全量导入。</p>
     <div class="order-import-sources" role="group" aria-label="选择导入方式">
       <button class="button" :class="source==='orders'?'primary':'secondary'" :aria-pressed="source==='orders'" :disabled="busy" @click="source='orders'">Excel 订单</button>

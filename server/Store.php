@@ -11,10 +11,11 @@ require_once __DIR__.'/AiActions.php';
 require_once __DIR__.'/AiQuery.php';
 require_once __DIR__.'/AiMutations.php';
 require_once __DIR__.'/AiHousehold.php';
+require_once __DIR__.'/UiActions.php';
 
 class Store
 {
-    use SyncStore, V150Store, V160Lists, AiActions, AiQuery, AiMutations, AiHousehold;
+    use SyncStore, V150Store, V160Lists, AiActions, AiQuery, AiMutations, AiHousehold, UiActions;
     public PDO $db;
     public int $memberId;
     private array $statements = [];

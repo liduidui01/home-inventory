@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import {computed,reactive,ref,watch} from 'vue'
 import {ListChecks,Plus,RotateCcw,Trash2,Pencil,Search,Shirt,Package,ImagePlus} from 'lucide-vue-next'
+import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router'
+import {uiPending,uiReceipt} from '../lib/ui-actions'
+import {useFormDraft,saveUiForm} from '../lib/drafts'
 import {api,state,load,messageOf} from '../store'
 import type {Checklist,ListEntry,ListKind,OutfitSlot,OutingScene,Item} from '../types'
 import Modal from '../components/Modal.vue'
@@ -36,18 +39,21 @@ const selectedKeys=computed(()=>new Set(form.entries.filter(row=>row.item_id!==n
 const outfitSections=computed(()=>Object.entries(slots).map(([key,label])=>({key:key as OutfitSlot,label,entries:current.value?.entries.filter(row=>row.slot===key)||[]})))
 watch([pickerSlot,itemQuery,showUntagged],()=>{pickerPage.value=1})
 watch(()=>current.value?.id,()=>{entry.title='';entry.quantity=1;entryPage.value=1})
-let initial=''
+const route=useRoute(),router=useRouter()
+const draft=useFormDraft('list',show,()=>JSON.parse(JSON.stringify(form)) as typeof form,payload=>Object.assign(form,payload))
+watch(uiPending,async(value,previous)=>{if(!value&&previous?.action==='save_list'&&show.value&&!busy.value&&uiReceipt.value?.request_id===previous.request_id&&uiReceipt.value.status==='committed'){show.value=false;await draft.discard();void clearFormRoute()}})
+let initial='',formSession=0,closingForm=false
 function entryFrom(row:ListEntry):DraftEntry{return {item_id:row.item_id,title:row.title,quantity:row.quantity,slot:row.slot||null,checked:Boolean(row.checked)}}
-function open(list?:Checklist){
+function open(list?:Checklist){formSession++;
  if(processing.value)return
  editing.value=list;formError.value='';Object.assign(form,{name:list?.name||'',note:list?.note||'',kind:list?.kind||'outing',scene:list?.scene??(list?.kind==='outfit'?null:'custom'),entries:list?list.entries.map(entryFrom):[]})
- itemQuery.value='';pickerSlot.value='upper';showUntagged.value=false;draftPage.value=pickerPage.value=1;initial=JSON.stringify(form);show.value=true
+ itemQuery.value='';pickerSlot.value='upper';showUntagged.value=false;draftPage.value=pickerPage.value=1;initial=JSON.stringify(form);show.value=true;void draft.begin(list?.id,list)
 }
-async function close(){
- if(processing.value)return
- if(JSON.stringify(form)!==initial&&!await askConfirm({title:'放弃这张清单的修改？',message:'尚未保存的名称、项目和搭配将不保留。',confirmText:'放弃修改',danger:true}))return
- if(!processing.value)show.value=false
-}
+async function close(){if(processing.value||closingForm)return;const session=formSession;closingForm=true;try{if(JSON.stringify(form)!==initial&&!await draft.flush()&&!await askConfirm({title:'草稿未能保存',message:'离开会丢失本次修改。',confirmText:'放弃修改',danger:true}))return;if(session!==formSession)return;show.value=false;await clearFormRoute()}finally{closingForm=false}}
+async function clearFormRoute(){if(route.query.add||route.query.edit){const q={...route.query};delete q.add;delete q.edit;await router.replace({path:route.path,query:q})}}
+let formRoute=''
+watch(()=>route.fullPath,()=>{if(formRoute===route.fullPath)return;formRoute=route.fullPath;if(route.query.list)selected.value=Number(route.query.list);if(route.query.add==='1')open();else if(route.query.edit){const list=state.value.lists.find(l=>String(l.id)===route.query.edit);if(list)open(list)}},{immediate:true})
+onBeforeRouteLeave(async()=>{if(processing.value)return false;if(show.value&&JSON.stringify(form)!==initial&&!await draft.flush())return askConfirm({title:'草稿未能保存',message:'离开会丢失本次输入。',confirmText:'放弃修改'});return true})
 async function changeKind(kind:ListKind){
  if(editing.value||form.kind===kind||processing.value)return
  if(form.entries.length&&!await askConfirm({title:'切换清单类型？',message:'切换后会清除这次尚未保存的项目。',confirmText:'切换类型'}))return
@@ -77,7 +83,7 @@ async function uploadPhoto(item:Item,event:Event){
 }
 async function save(){
  if(processing.value)return;busy.value=true;formError.value=''
- try{const result=await api<{id:number}>('/lists'+(editing.value?'/'+editing.value.id:''),editing.value?'PUT':'POST',{...form,entries:form.entries.map(row=>({...row,checked:form.kind==='outfit'?false:row.checked}))});selected.value=result.id;typeFilter.value='all';show.value=false;message.value=form.kind==='outfit'?'穿搭已保存':'出门清单已保存';await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+ try{const receipt=await saveUiForm('list',editing.value?.id,{...form,entries:form.entries.map(row=>({...row,checked:form.kind==='outfit'?false:row.checked}))},editing.value,draft.context.value?.generation);await draft.discard();selected.value=Number(receipt.results[0]?.id);typeFilter.value='all';show.value=false;clearFormRoute();message.value=form.kind==='outfit'?'穿搭已保存':'出门清单已保存';await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}
 }
 async function add(){
  if(!current.value||current.value.kind==='outfit'||processing.value)return;busy.value=true;error.value=''
@@ -101,7 +107,7 @@ async function reset(){
 }
 </script>
 <template>
- <div class="list-tools"><p class="muted">保存一套穿搭，或用一张出门清单准备好所需物品。</p><button class="button primary" :disabled="processing" @click="open()"><Plus :size="18" aria-hidden="true"/>新建清单</button></div>
+ <div class="list-tools"><p class="muted">保存一套穿搭，或用一张出门清单准备好所需物品。</p><RouterLink class="button secondary" :to="{path:'/assistant',query:{prompt:'帮我按家里已有物品规划一张出门准备清单。'}}">和助手一起准备</RouterLink><button class="button primary" :disabled="processing" @click="open()"><Plus :size="18" aria-hidden="true"/>新建清单</button></div>
  <div class="metadata-tabs" role="group" aria-label="清单类型筛选"><button v-for="option in [{key:'all',label:'全部'},{key:'outfit',label:'衣物穿搭'},{key:'outing',label:'出门清单'}]" :key="option.key" class="button" :class="typeFilter===option.key?'primary':'secondary'" :aria-pressed="typeFilter===option.key" @click="typeFilter=option.key as typeof typeFilter">{{option.label}}</button></div>
  <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
  <div v-if="lists.length" class="checklist-layout">
@@ -118,7 +124,7 @@ async function reset(){
   </section>
  </div>
  <div v-else class="empty-state"><span class="empty-icon"><ListChecks :size="28" aria-hidden="true"/></span><h2>{{state.lists.length?'还没有这种清单':'从出门准备或一套穿搭开始'}}</h2><p>旅游、上班、运动可以直接使用场景模板；穿搭按部位选择衣物。</p><button class="button primary" @click="open()">新建第一张清单</button></div>
- <Modal v-if="show" :title="editing?'编辑清单':'新建清单'" :busy="processing" @close="close"><form @submit.prevent="save"><fieldset class="plain-fieldset" :disabled="processing">
+ <Modal v-if="show" :title="editing?'编辑清单':'新建清单'" :busy="processing" @close="close"><form @submit.prevent="save"><p v-if="draft.restored.value" class="draft-notice">已恢复本机草稿，尚未保存。<button type="button" @click="draft.discard(true)">清空草稿</button></p><p v-if="draft.conflict.value" class="draft-notice">清单已有更新。<button type="button" @click="draft.restoreConflict">恢复旧草稿并核对</button></p><p v-if="draft.error.value" class="field-error">{{draft.error.value}}</p><fieldset class="plain-fieldset" :disabled="processing">
   <div v-if="!editing" class="list-kind-options" role="group" aria-label="新建清单类型"><button type="button" aria-label="新建出门清单" :aria-pressed="form.kind==='outing'" @click="changeKind('outing')"><strong>出门清单</strong><small>按场景准备，逐项勾选。</small></button><button type="button" aria-label="新建衣物穿搭" :aria-pressed="form.kind==='outfit'" @click="changeKind('outfit')"><strong>衣物穿搭</strong><small>按部位选衣物，保存整套搭配。</small></button></div>
   <div class="form-grid"><label v-if="form.kind==='outing'"><span>出门场景</span><select name="list-scene" :value="form.scene" @change="chooseScene"><option v-for="(scene,key) in scenes" :key="key" :value="key">{{scene.label}}</option></select></label><label :class="{full:form.kind==='outfit'}"><span>清单名称 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：周末出游、周一通勤"/></label><label class="full"><span>备注</span><textarea v-model="form.note" name="list-note" rows="2"/></label></div>
   <template v-if="form.kind==='outing'"><h3 class="subheading">核对项目</h3><p class="muted small">模板中的内容都可以调整；已有勾选及关联会保留。</p><ul class="outing-drafts"><li v-for="(row,index) in draftRows" :key="(draftPage-1)*pageSize+index"><input v-model.trim="row.title" :name="`draft-title-${(draftPage-1)*pageSize+index}`" :aria-label="`项目${(draftPage-1)*pageSize+index+1}名称`" required placeholder="项目名称"/><input v-model.number="row.quantity" type="number" min="0.000001" step="any" required :aria-label="`项目${index+1}数量`"/><button class="icon-button" type="button" :aria-label="'移除草稿项目'+row.title" @click="removeDraft((draftPage-1)*pageSize+index)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul><PageControls v-model:page="draftPage" :total="form.entries.length" :page-size="pageSize" :disabled="processing" label="清单草稿"/><button type="button" class="button secondary" @click="addDraft"><Plus :size="16" aria-hidden="true"/>增加项目</button></template>

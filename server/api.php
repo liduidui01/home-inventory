@@ -73,6 +73,13 @@ try{
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
     $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
+    if($path==='/api/v1/ui/context'&&$method==='GET')respond($store->uiContext());
+    if($path==='/api/v1/ui/actions'&&$method==='POST')respond($store->uiCommit($body));
+    if(preg_match('#^/api/v1/ui/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$#',$path,$m)){
+        if($method==='GET'&&empty($m[2]))respond($store->uiReceipt($m[1],(string)($_GET['generation']??'')));
+        if($method==='POST'&&($m[2]??'')==='/undo')respond($store->uiUndo($m[1],$body));
+        if($method==='POST'&&($m[2]??'')==='/cancel')respond($store->uiCancel($m[1],$body));
+    }
     if($method==='POST'&&$path==='/api/v1/ai/household/query')respond($store->householdQuery($body));
     if($method==='POST'&&$path==='/api/v1/ai/household/preview')respond($store->householdPreview($body));
     if($method==='POST'&&$path==='/api/v1/ai/household/commit')respond($store->householdCommit($body));

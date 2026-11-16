@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
 import { X } from 'lucide-vue-next'
+import PendingActionControls from './PendingActionControls.vue'
 import { isAndroid } from '../platform'
 const props = defineProps<{title:string;busy?:boolean}>()
 const emit = defineEmits<{close:[]}>()
@@ -24,4 +25,4 @@ onBeforeUnmount(() => {
   if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true})
 })
 </script>
-<template><dialog ref="dialog" class="dialog native-dialog" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="close" @click="backdropClick"><header><h2 :id="titleId">{{title}}</h2><button class="icon-button" type="button" :disabled="busy" aria-label="关闭" @click="close"><X aria-hidden="true"/></button></header><slot/></dialog></template>
+<template><dialog ref="dialog" class="dialog native-dialog" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="close" @click="backdropClick"><header><h2 :id="titleId">{{title}}</h2><button class="icon-button" type="button" :disabled="busy" aria-label="关闭" @click="close"><X aria-hidden="true"/></button></header><PendingActionControls/><slot/></dialog></template>

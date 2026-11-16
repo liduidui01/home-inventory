@@ -37,22 +37,22 @@ JAVASCRIPT = r'''
  const measure=async(name,run)=>{const start=performance.now();await run();await paint();metrics[name]=Math.round((performance.now()-start)*10)/10};
  const check=(value,label)=>{if(!value)throw Error(label);result.checks.push(label)};
  try {
-  await wait(()=>document.querySelectorAll('.item-card').length===60,'initial inventory did not render');
+  await wait(()=>document.querySelectorAll('.item-card,.compact-item').length===60,'initial inventory did not render');
   await paint();
   check(innerWidth>=700&&innerHeight>=400,'renderer has a usable viewport');
   const resource=performance.getEntriesByType('resource').find(r=>r.name.endsWith('/api/v1/state'));
   if(resource)metrics.initial_state={milliseconds:Math.round(resource.duration*10)/10,body_bytes:resource.encodedBodySize};
-  metrics.viewport={width:innerWidth,height:innerHeight};metrics.initial_cards=document.querySelectorAll('.item-card').length;
+  metrics.viewport={width:innerWidth,height:innerHeight};metrics.initial_cards=document.querySelectorAll('.item-card,.compact-item').length;
   const samples=[];
   for(const query of ['__TARGET__','','找不到的物品','','厨房','']){
    const input=document.querySelector('[name="item-search"]');const start=performance.now();
    input.value=query;input.dispatchEvent(new Event('input',{bubbles:true}));
-   await wait(()=>query==='找不到的物品'?document.querySelectorAll('.item-card').length===0:query==='__TARGET__'?document.querySelectorAll('.item-card').length===1:document.querySelectorAll('.item-card').length>1,'search did not settle');
+   await wait(()=>query==='找不到的物品'?document.querySelectorAll('.item-card,.compact-item').length===0:query==='__TARGET__'?document.querySelectorAll('.item-card,.compact-item').length===1:document.querySelectorAll('.item-card,.compact-item').length>1,'search did not settle');
    await paint();samples.push({query,milliseconds:Math.round((performance.now()-start)*10)/10});
   }
-  metrics.search=samples;check(document.querySelectorAll('.item-card').length===60,'inventory rendering remains bounded at 60 records');
+  metrics.search=samples;check(document.querySelectorAll('.item-card,.compact-item').length===60,'inventory rendering remains bounded at 60 records');
   const next=[...document.querySelectorAll('.item-pagination button')].reverse().find(b=>!b.disabled);
-  await measure('next_page_ms',async()=>{const before=document.querySelector('.item-card').dataset.itemId;next.click();await wait(()=>document.querySelector('.item-card')?.dataset.itemId!==before,'pagination did not change items')});
+  await measure('next_page_ms',async()=>{const before=document.querySelector('.item-card,.compact-item').dataset.itemId;next.click();await wait(()=>document.querySelector('.item-card,.compact-item')?.dataset.itemId!==before,'pagination did not change items')});
   let refreshes=[];const originalFetch=window.fetch.bind(window);
   window.fetch=async(...args)=>{const response=await originalFetch(...args);if(String(args[0]).endsWith('/api/v1/state'))refreshes.push({status:response.status,bytes:response.headers.get('Content-Length')});return response};
   await measure('unchanged_refresh_ms',async()=>{window.dispatchEvent(new Event('focus'));await wait(()=>refreshes.length>0,'refresh did not complete')});

@@ -195,7 +195,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             }
             val content=result.toString()
             json("status" to if(method=="POST"&&(path in setOf("/items","/metadata","/reminders","/lists")||Regex("^/lists/[1-9][0-9]*/entries$").matches(path)))201 else 200,"content" to content).also {
-                if(path.startsWith("/ai/"))it.put("business_changed",aiBusinessMutationSerial!=beforeEffects)
+                if(path.startsWith("/ai/")||path.startsWith("/ui/"))it.put("business_changed",aiBusinessMutationSerial!=beforeEffects)
                 if(path=="/state")it.put("etag","\""+sha(content)+"\"")
             }
         }catch(e:AiActionException){json("status" to e.status,"content" to json("error" to e.message,"code" to e.codeName).toString())}
@@ -204,8 +204,16 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
     internal fun dispatch(path:String,method:String,d:JSONObject):Any {
-        if(path.startsWith("/ai/")){
+        if(path.startsWith("/ai/")||path.startsWith("/ui/")){
             val uri=android.net.Uri.parse(path);val route=path.substringBefore('?')
+            if(route=="/ui/context"&&method=="GET")return HouseholdUiActions(this).context()
+            if(route=="/ui/actions"&&method=="POST")return HouseholdUiActions(this).commit(d)
+            Regex("^/ui/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$").matchEntire(route)?.let{m->
+                val actions=HouseholdUiActions(this)
+                if(method=="GET"&&m.groupValues[2].isEmpty())return actions.receipt(m.groupValues[1],uri.getQueryParameter("generation")?:"")
+                if(method=="POST"&&m.groupValues[2]=="/undo")return actions.undo(m.groupValues[1],d)
+                if(method=="POST"&&m.groupValues[2]=="/cancel")return actions.cancel(m.groupValues[1],d)
+            }
             if(route=="/ai/household/query"&&method=="POST")return HouseholdAiHousehold(this).query(d)
             if(route=="/ai/household/preview"&&method=="POST")return HouseholdAiHousehold(this).preview(d)
             if(route=="/ai/household/commit"&&method=="POST")return HouseholdAiHousehold(this).commit(d)

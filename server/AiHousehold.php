@@ -47,9 +47,9 @@ trait AiHousehold
             return ['version'=>4,'generation'=>$generation,'resource'=>$resource,'matched_count'=>count($rows),'offset'=>$offset,'rows'=>array_slice($rows,$offset,$limit),'history_note'=>'旧版物品历史与本机回执可能重叠；历史不完整时不能据此断言从未操作。'];
         });
     }
-    private function householdPlan(array $d):array{
+    private function householdPlan(array $d,int $limit=100):array{
         $this->aiKeys($d,['version','generation','operations','request_id','preview_hash','confirmed_delete']);
-        if(($d['version']??null)!==4||!is_array($d['operations']??null)||!array_is_list($d['operations'])||count($d['operations'])<1||count($d['operations'])>100)throw new InvalidArgumentException('家庭操作需要1至100项');
+        if(($d['version']??null)!==4||!is_array($d['operations']??null)||!array_is_list($d['operations'])||count($d['operations'])<1||count($d['operations'])>$limit)throw new InvalidArgumentException('家庭操作需要1至100项');
         foreach($d['operations'] as $op){if(!is_array($op))throw new InvalidArgumentException('家庭操作格式不正确');$this->aiKeys($op,['resource','action','id','values']);if(isset($op['id'])&&(!is_int($op['id'])||$op['id']<1))throw new InvalidArgumentException('目标编号不正确');if(isset($op['values'])&&(!is_array($op['values'])||array_is_list($op['values'])&&$op['values']!==[]))throw new InvalidArgumentException('操作字段应为对象');}
         return $d['operations'];
     }
@@ -80,30 +80,30 @@ trait AiHousehold
         require_once __DIR__.'/HouseholdImport.php';$plan=$this->householdPlan($d);
         return $this->transaction(function()use($d,$plan){$this->aiMember();return $this->householdPrepare($plan,$this->aiExpected($d['generation']??null));});
     }
-    public function householdCommit(array $d):array{
-        require_once __DIR__.'/HouseholdImport.php';$plan=$this->householdPlan($d);$id=$this->aiId($d['request_id']??null);$requestHash=hash('sha256',HouseholdImport::canonical($plan));
-        return $this->transaction(function()use($d,$plan,$id,$requestHash){$this->aiLock();$this->aiMember();$gen=$this->aiExpected($d['generation']??null);
-            if($raw=$this->localValue('ai:household:'.$id)){$old=json_decode($raw,true);if($old['generation']!==$gen||$old['request_hash']!==$requestHash)throw new AiActionException('AI_REQUEST_CONFLICT','请求编号已用于其他操作');return $this->householdReceipt($id,$gen);}
-            if($this->localValue('ai:household-cancel:'.$id))throw new AiActionException('AI_REQUEST_CANCELLED','这次操作已取消');
+    public function householdCommit(array $d,string $scope='ai'):array{
+        require_once __DIR__.'/HouseholdImport.php';$plan=$this->householdPlan($d,$scope==='ui'?10000:100);$id=$this->aiId($d['request_id']??null);$requestHash=hash('sha256',HouseholdImport::canonical($plan));
+        return $this->transaction(function()use($d,$plan,$id,$requestHash,$scope){$this->aiLock();$this->aiMember();$gen=$this->aiExpected($d['generation']??null);
+            if($raw=$this->localValue($scope.':household:'.$id)){$old=json_decode($raw,true);if($old['generation']!==$gen||$old['request_hash']!==$requestHash)throw new AiActionException('AI_REQUEST_CONFLICT','请求编号已用于其他操作');return $this->householdReceipt($id,$gen,$scope);}
+            if($this->localValue($scope.':household-cancel:'.$id))throw new AiActionException('AI_REQUEST_CANCELLED','这次操作已取消');
             $p=$this->householdPrepare($plan,$gen);if(($d['preview_hash']??'')!==$p['hash'])throw new AiActionException('AI_TARGET_CHANGED','数据已变化，请重新预览并确认');if(!$p['can_commit'])throw new InvalidArgumentException('本次没有实际变化');if($p['irreversible']&&($d['confirmed_delete']??false)!==true)throw new InvalidArgumentException('请确认永久删除的目标和影响');
             $before=$this->householdSnapshot();$results=[];foreach($plan as $op)$results[]=$this->householdApply($op);$changes=$this->householdDiff($before,$this->householdSnapshot());
             $receipt=['version'=>4,'request_id'=>$id,'generation'=>$gen,'request_hash'=>$requestHash,'status'=>'committed','created_at'=>date(DATE_ATOM),'operations'=>$plan,'results'=>$results,'changes'=>$changes,'can_undo'=>!$p['irreversible']];
-            $this->putLocal('ai:household:'.$id,json_encode($receipt,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->putLocal('ai:household-latest',$id);$this->run("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')");$this->householdJournal('household',['request_id'=>$id,'operations'=>$plan]);return $receipt;
+            $this->putLocal($scope.':household:'.$id,json_encode($receipt,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->putLocal($scope.':household-latest',$id);if($scope==='ai')$this->run("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')");$this->householdJournal('household',['request_id'=>$id,'operations'=>$plan]);return $receipt;
         });
     }
-    public function householdReceipt(string $id,string $generation):array{
-        $this->aiMember();$this->aiExpected($generation);$raw=$this->localValue('ai:household:'.$this->aiId($id));if(!$raw)throw new AiActionException('AI_ACTION_NOT_FOUND','未找到本次操作回执',404);$r=json_decode($raw,true);if($r['generation']!==$generation)throw new AiActionException('AI_STALE_GENERATION','家庭数据已替换');$r['can_undo']=$r['can_undo']&&$r['status']==='committed'&&$this->localValue('ai:household-latest')===$id;return $r;
+    public function householdReceipt(string $id,string $generation,string $scope='ai'):array{
+        $this->aiMember();$this->aiExpected($generation);$raw=$this->localValue($scope.':household:'.$this->aiId($id));if(!$raw)throw new AiActionException('AI_ACTION_NOT_FOUND','未找到本次操作回执',404);$r=json_decode($raw,true);if($r['generation']!==$generation)throw new AiActionException('AI_STALE_GENERATION','家庭数据已替换');$r['can_undo']=$r['can_undo']&&$r['status']==='committed'&&$this->localValue($scope.':household-latest')===$id;return $r;
     }
-    public function householdCancel(string $id,array $d):array{
-        return $this->transaction(function()use($id,$d){$this->aiMember();$this->aiExpected($d['generation']??null);$id=$this->aiId($id);if($this->localValue('ai:household:'.$id))return ['cancelled'=>false,'receipt'=>$this->householdReceipt($id,$d['generation'])];$this->putLocal('ai:household-cancel:'.$id,'1');return ['cancelled'=>true];});
+    public function householdCancel(string $id,array $d,string $scope='ai'):array{
+        return $this->transaction(function()use($id,$d,$scope){$this->aiMember();$this->aiExpected($d['generation']??null);$id=$this->aiId($id);if($this->localValue($scope.':household:'.$id))return ['cancelled'=>false,'receipt'=>$this->householdReceipt($id,$d['generation'],$scope)];$this->putLocal($scope.':household-cancel:'.$id,'1');return ['cancelled'=>true];});
     }
-    public function householdUndo(string $id,array $d):array{
-        require_once __DIR__.'/HouseholdImport.php';return $this->transaction(function()use($id,$d){$r=$this->householdReceipt($id,$d['generation']??'');if($r['status']==='undone')return $r;if(!$r['can_undo'])throw new AiActionException('AI_UNDO_CONFLICT','这次操作不可撤销');
+    public function householdUndo(string $id,array $d,string $scope='ai'):array{
+        require_once __DIR__.'/HouseholdImport.php';return $this->transaction(function()use($id,$d,$scope){$r=$this->householdReceipt($id,$d['generation']??'',$scope);if($r['status']==='undone')return $r;if(!$r['can_undo'])throw new AiActionException('AI_UNDO_CONFLICT','这次操作不可撤销');
             foreach($r['changes'] as $c){$table=$c['table'];$key=$table==='import_sources'?'source_key':'id';$now=$this->one("SELECT * FROM $table WHERE $key=?",[$c['id']]);if(HouseholdImport::canonical($now)!==HouseholdImport::canonical($c['after']))throw new AiActionException('AI_UNDO_CONFLICT','相关数据已被后续修改');}
             $changed=[];foreach($r['changes'] as $c)$changed[$c['table']][(string)$c['id']]=true;
             foreach($r['changes'] as $c)if($c['before']===null||$c['table']==='metadata'&&($c['before']['value']??null)!==($c['after']['value']??null)){$id=$c['id'];if($c['table']==='items'){foreach($this->all('SELECT id FROM list_entries WHERE item_id=?',[$id]) as $ref)if(!isset($changed['list_entries'][(string)$ref['id']]))throw new AiActionException('AI_UNDO_CONFLICT','物品已被其他清单引用');foreach($this->all('SELECT source_key FROM import_sources WHERE item_id=?',[$id]) as $ref)if(!isset($changed['import_sources'][$ref['source_key']]))throw new AiActionException('AI_UNDO_CONFLICT','物品已有订单关联');if($this->one('SELECT item_id FROM item_photos WHERE item_id=?',[$id]))throw new AiActionException('AI_UNDO_CONFLICT','物品已有图片');}if(in_array($c['table'],['items','lists','reminders'],true)){$references=$c['table']==='items'?[['item_history','item_id']]:($c['table']==='lists'?[['list_entries','list_id']]:[['reminder_logs','reminder_id']]);foreach($references as [$table,$column])foreach($this->all("SELECT id FROM $table WHERE $column=?",[$id]) as $ref)if(!isset($changed[$table][(string)$ref['id']]))throw new AiActionException('AI_UNDO_CONFLICT','记录已有后续关联，不能撤销');}if($c['table']==='metadata')foreach($this->all('SELECT * FROM items') as $item){if(isset($changed['items'][(string)$item['id']]))continue;$m=$c['after'];if(($m['kind']==='tag'&&in_array($m['value'],json_decode($item['tags_json'],true),true))||($m['kind']!=='tag'&&($item[$m['kind']]??null)===$m['value']))throw new AiActionException('AI_UNDO_CONFLICT','分类或位置已被其他物品使用');}}
             foreach(array_reverse($r['changes']) as $c){$table=$c['table'];$key=$table==='import_sources'?'source_key':'id';if($c['before']===null)$this->run("DELETE FROM $table WHERE $key=?",[$c['id']]);else{$row=$c['before'];$columns=array_keys($row);$exists=$this->one("SELECT * FROM $table WHERE $key=?",[$c['id']]);if($exists){$sets=array_map(fn($column)=>$column.'=?',$columns);$this->run("UPDATE $table SET ".implode(',',$sets)." WHERE $key=?",[...array_values($row),$c['id']]);}else $this->run("INSERT INTO $table (".implode(',',$columns).') VALUES('.implode(',',array_fill(0,count($columns),'?')).')',array_values($row));}}
-            $r['status']='undone';$r['can_undo']=false;$this->putLocal('ai:household:'.$r['request_id'],json_encode($r,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->householdJournal('undo',['request_id'=>$r['request_id']]);return $r;
+            $r['status']='undone';$r['can_undo']=false;$this->putLocal($scope.':household:'.$r['request_id'],json_encode($r,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->householdJournal('undo',['request_id'=>$r['request_id']]);return $r;
         });
     }
 }

@@ -1,0 +1,5 @@
+<script setup lang="ts">
+defineProps<{step:number}>();
+</script>
+<template><ol class="import-progress" aria-label="导入进度"><li v-for="(label,index) in ['选择内容','预览核对','确认导入','完成']" :key="label" :class="{current:index===step,done:index<step}" :aria-current="index===step?'step':undefined"><span aria-hidden="true">{{index+1}}</span>{{label}}</li></ol></template>
+<style scoped>.import-progress{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;list-style:none;padding:0;margin:20px 0}.import-progress li{display:flex;align-items:center;gap:8px;min-width:0;color:var(--muted);font-size:13px;line-height:1.5}.import-progress li>span{display:grid;place-items:center;width:26px;height:26px;flex-shrink:0;border-radius:50%;background:var(--surface-muted);font-size:12px}.import-progress .current{color:var(--green);font-weight:600}.import-progress .current>span{color:var(--surface);background:var(--green)}.import-progress .done>span{background:var(--green-soft);color:var(--green)}@media(max-width:500px){.import-progress{gap:4px}.import-progress li{flex-direction:column;text-align:center;font-size:12px;gap:6px}}</style>

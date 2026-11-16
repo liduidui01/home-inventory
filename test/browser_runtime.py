@@ -12,9 +12,9 @@ CHROME = '/mnt/c/Program Files/Google/Chrome/Application/chrome.exe'
 POWERSHELL = '/mnt/c/WINDOWS/System32/WindowsPowerShell/v1.0/powershell.exe'
 
 
-def powershell(script):
+def powershell(script, timeout=20):
     encoded=base64.b64encode(script.encode('utf-16le')).decode()
-    result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',encoded],capture_output=True,timeout=20)
+    result=subprocess.run([POWERSHELL,'-NoProfile','-NonInteractive','-EncodedCommand',encoded],capture_output=True,timeout=timeout)
     if result.returncode:
         raise RuntimeError(result.stderr.decode('utf-8',errors='replace')[-1200:])
     return result.stdout.decode('utf-8-sig').strip()
@@ -44,7 +44,9 @@ for($n=0;$n -lt 30;$n++){
 }
 if(-not $ok){throw 'Windows cannot yet reach the local browser-test server'}
 """
-                powershell(probe.replace('__URL__',local.replace("'","''")))
+                # Thirty bounded network probes can take 33 seconds. The outer
+                # timeout must allow them to finish and report the actual cause.
+                powershell(probe.replace('__URL__',local.replace("'","''")), timeout=45)
             last=subprocess.run([CHROME,'--user-data-dir='+profile,*arguments],capture_output=True,timeout=timeout)
         finally:
             cleanup=r"""

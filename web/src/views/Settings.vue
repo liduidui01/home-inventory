@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {confirmAction} from '../lib/confirm'
-import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot } from 'lucide-vue-next'
+import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot,Search } from 'lucide-vue-next'
 import { api,state,load,messageOf,download,today } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
@@ -48,10 +48,12 @@ watch(()=>state.value.units,next=>{if(JSON.stringify(units.value)===savedUnits)u
 function addUnit(){const value=unitName.value.trim();unitError.value='';if(!value)return;if(value.length>50||units.value.length>=100){unitError.value='最多保存100个常用单位，每个不超过50字';return}if(!units.value.includes(value))units.value.push(value);unitName.value=''}
 async function saveUnits(){if(busy.value)return;busy.value=true;unitError.value='';try{await api('/settings','PUT',{family_name:state.value.family_name,reminder_days:state.value.reminder_days,units:units.value});await load();units.value=[...state.value.units];message.value='常用单位已保存'}catch(e){unitError.value=messageOf(e)}finally{busy.value=false}}
 const meta=reactive({kind:'category',value:'',fields:[] as string[],custom_fields:[] as CustomField[]})
-const rows=computed(()=>state.value.metadata.filter(m=>m.kind===kind.value))
+const metadataQuery=ref('')
+const rows=computed(()=>state.value.metadata.filter(m=>m.kind===kind.value&&m.value.toLowerCase().includes(metadataQuery.value.trim().toLowerCase())))
 const metadataPage=ref(1),pageSize=40
 const metadataRows=computed(()=>rows.value.slice((metadataPage.value-1)*pageSize,metadataPage.value*pageSize))
-watch(kind,()=>{metadataPage.value=1})
+watch(kind,()=>{metadataPage.value=1;metadataQuery.value=''})
+watch(metadataQuery,()=>{metadataPage.value=1})
 watch(()=>route.query.kind,value=>{if(typeof value==='string'&&Object.prototype.hasOwnProperty.call(metadataLabels,value))kind.value=value},{immediate:true})
 const familyName=ref(state.value.family_name),reminderDays=ref(state.value.reminder_days),inviteName=ref(''),inviteUrl=ref(''),inviteToken=ref(''),inviteQrImage=ref('')
 let savedFamilyName=state.value.family_name,savedReminderDays=state.value.reminder_days,initialMeta=''
@@ -107,7 +109,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   <p v-if="message" class="action-message action-success" role="status">{{message}}</p>
   <p v-if="navigationBusy" class="settings-progress muted small" role="status">正在处理，请完成后再切换设置分组。</p>
   <div v-show="section==='storage'" class="settings-group" data-settings-group="storage">
-<section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">先建好常用选项，登记时就能直接选择。分类可以配置各自的字段。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="metadata-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" class="button" :class="kind===key?'primary':'secondary'" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small">还没有{{metadataLabels[kind]}}。在这里添加，或登记物品时直接填写。</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
+<section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">先建好常用选项，登记时就能直接选择。分类可以配置各自的字段。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="metadata-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" class="button" :class="kind===key?'primary':'secondary'" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><label class="search-field metadata-search"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索收纳选项</span><input v-model="metadataQuery" name="metadata-search" type="search" :placeholder="'搜索'+metadataLabels[kind]"/></label><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small">还没有{{metadataLabels[kind]}}。在这里添加，或登记物品时直接填写。</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
 <section id="unit-settings" class="panel"><div class="section-heading"><div><h2>常用单位</h2><p class="muted small">登记物品时可以选择，也可以直接填写。移除常用单位不会改变已有物品，不进行自动换算。</p></div></div><div class="unit-chips"><span v-for="(unit,index) in units" :key="unit">{{unit}}<button type="button" class="icon-button subtle" :aria-label="'移除常用单位'+unit" :disabled="busy" @click="units.splice(index,1)"><Trash2 :size="15" aria-hidden="true"/></button></span></div><form class="unit-form" @submit.prevent="addUnit"><label class="standalone-field"><span>新增单位</span><input v-model.trim="unitName" name="new-unit" maxlength="50" placeholder="例如：克、毫升、米" :disabled="busy"/></label><button class="button secondary" :disabled="busy||!unitName">添加单位</button></form><p v-if="unitError" class="field-error" role="alert">{{unitError}}</p><button class="button secondary" :disabled="busy" @click="saveUnits">保存常用单位</button></section>
   </div>
   <div v-show="section==='family'" class="settings-group" data-settings-group="family">
@@ -147,7 +149,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 </template>
 
 <style scoped>
-.settings-version{grid-column:1/-1;margin:12px 8px 0;color:var(--muted);font-size:12px}
+.metadata-search{max-width:540px;margin:16px 0}.settings-version{grid-column:1/-1;margin:12px 8px 0;color:var(--muted);font-size:12px}
 
 .settings-shell{display:grid;grid-template-columns:190px minmax(0,1fr);align-items:start;gap:24px;max-width:1240px}
 .settings-group-nav{display:grid;gap:4px;position:sticky;top:24px;min-width:0}

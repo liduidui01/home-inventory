@@ -37,21 +37,21 @@ JAVASCRIPT = r'''
   };
   const getState = async () => (await fetch('/api/v1/state')).json();
   try {
-    await wait(()=>button('登记物品'),'Inventory page did not render in embedded CEF');
+    await wait(()=>document.querySelector('.page-add'),'Inventory page did not render in embedded CEF');
     await CefSharp.BindObjectAsync('desktopProbe');
     result.viewport={width:innerWidth,height:innerHeight,scale:devicePixelRatio};
     check(innerWidth>=700&&innerHeight>=400,'embedded renderer fills a usable desktop viewport');
-    check(document.querySelector('.main-nav').innerText.includes('设置'),'embedded Chromium renders the household navigation');
+    check(!!document.querySelector('.sidebar-profile[href="/settings"]'),'embedded Chromium renders the household navigation');
     check(document.documentElement.scrollWidth<=window.innerWidth+2,'desktop page fits its window without horizontal overflow');
-    button('登记物品').click();
+    document.querySelector('.page-add').click();
     await wait(()=>document.querySelector('dialog[open] [name="name"]'),'Item form did not open');
     field('name','桌面合成旅行杯'); field('quantity','2'); field('location','测试柜子');
     document.querySelector('dialog[open] form').requestSubmit();
-    await wait(()=>[...document.querySelectorAll('.item-card h2')].some(n=>n.textContent==='桌面合成旅行杯'),'Saved item did not appear');
+    await wait(()=>[...document.querySelectorAll('.item-card h2,.compact-item h2')].some(n=>n.textContent==='桌面合成旅行杯'),'Saved item did not appear');
     check((await getState()).items.some(i=>i.name==='桌面合成旅行杯'&&i.quantity===2),'desktop item form persists Chinese name and quantity');
     const search=document.querySelector('[name="item-search"]');search.focus();
     check(document.activeElement===search,'embedded search accepts keyboard focus');
-    document.querySelector('.main-nav a[href="/settings"]').click();
+    document.querySelector('.sidebar-profile[href="/settings"]').click();
     await wait(()=>document.querySelector('[data-section="data"]'),'Settings did not render');
     document.querySelector('[data-section="data"]').click();
     await wait(()=>document.querySelector('[data-section="data"]').getAttribute('aria-current')==='page','Data settings did not open');

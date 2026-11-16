@@ -1,0 +1,42 @@
+import {ref} from 'vue'
+import {api,ApiError,load,messageOf} from '../store'
+export type UiAction='consume'|'restock'|'move'|'categorize'|'archive'|'restore'|'complete'|'save_item'|'save_reminder'|'save_list'
+export interface UiContext {generation:string;revision:string}
+export interface UiRequest extends UiContext {request_id:string;action:UiAction;ids:number[];values:Record<string,unknown>}
+export interface UiReceipt {request_id:string;generation:string;status:'committed'|'undone';can_undo:boolean;results:Record<string,unknown>[]}
+const storageKey='household-ui-pending-v1'
+export const uiPending=ref<UiRequest|null>(null),uiBusy=ref(false),uiMessage=ref(''),uiError=ref(''),uiReceipt=ref<UiReceipt|null>(null)
+try{const raw=localStorage.getItem(storageKey);if(raw){const r=JSON.parse(raw);if(typeof r.request_id==='string'&&typeof r.generation==='string'&&Array.isArray(r.ids))uiPending.value=r}}catch{uiError.value='未能读取上次操作；请先查看实际数据。'}
+export const getUiContext=()=>api<UiContext>('/ui/context')
+function remember(request:UiRequest|null){if(request)localStorage.setItem(storageKey,JSON.stringify(request));else try{localStorage.removeItem(storageKey)}catch{/* Committed results must survive local cleanup failure. */}uiPending.value=request}
+function accept(receipt:UiReceipt,message:string){remember(null);uiReceipt.value=receipt;uiMessage.value=message;uiError.value=''}
+export async function runUiAction(action:UiAction,ids:number[],values:Record<string,unknown>={},context?:UiContext):Promise<UiReceipt>{
+ if(uiBusy.value||uiPending.value)throw new Error('请先核对上一次操作的结果')
+ uiBusy.value=true;uiError.value=''
+ try{
+  const c=context||await getUiContext(),request:UiRequest={...c,request_id:'ui_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''),action,ids,values}
+  remember(request)
+  const r=await api<UiReceipt>('/ui/actions','POST',request);accept(r,'操作已完成');await load();return r
+ }catch(e){
+  if(e instanceof ApiError&&e.status>=400&&e.status<500&&e.status!==408){remember(null);await load()}
+  uiError.value=messageOf(e)+(uiPending.value?'，请核对原操作结果。':'');throw e
+ }finally{uiBusy.value=false}
+}
+export async function resolveUiAction(retry=false){
+ const request=uiPending.value;if(!request||uiBusy.value)return
+ uiBusy.value=true;uiError.value=''
+ try{
+  let receipt:UiReceipt
+  try{receipt=await api<UiReceipt>('/ui/actions/'+request.request_id+'?generation='+request.generation)}
+  catch(e){if(!(e instanceof ApiError)||e.status!==404||!retry)throw e;receipt=await api<UiReceipt>('/ui/actions','POST',request)}
+  accept(receipt,receipt.status==='undone'?'原操作已撤销':'已核对原操作完成');await load()
+ }catch(e){if(e instanceof ApiError&&['AI_STALE_GENERATION','UI_STALE_GENERATION','UI_TARGET_CHANGED','AI_REQUEST_CANCELLED'].includes(e.code||''))remember(null);uiError.value=messageOf(e)}finally{uiBusy.value=false}
+}
+export async function cancelUiAction(){
+ const request=uiPending.value;if(!request||uiBusy.value)return;uiBusy.value=true
+ try{const r=await api<{cancelled:boolean;receipt?:UiReceipt}>('/ui/actions/'+request.request_id+'/cancel','POST',{generation:request.generation});if(r.receipt)accept(r.receipt,'原操作已完成');else{remember(null);uiMessage.value='本次操作已放弃'}await load()}catch(e){if(e instanceof ApiError&&e.code==='AI_STALE_GENERATION')remember(null);uiError.value=messageOf(e)}finally{uiBusy.value=false}
+}
+export async function undoUiAction(){
+ const r=uiReceipt.value;if(!r?.can_undo||uiBusy.value)return;uiBusy.value=true
+ try{const undone=await api<UiReceipt>('/ui/actions/'+r.request_id+'/undo','POST',{generation:r.generation});uiReceipt.value=undone;uiMessage.value='已撤销，数据已恢复';uiError.value='';await load()}catch(e){uiError.value=messageOf(e);r.can_undo=false}finally{uiBusy.value=false}
+}

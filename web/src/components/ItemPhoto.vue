@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Image as ImageIcon, ZoomIn } from 'lucide-vue-next'
 import { readPhoto } from '../lib/photos'
 import Modal from './Modal.vue'
-const props = defineProps<{ id: number; hash: string; name: string }>()
+const props = defineProps<{ id: number; hash: string; name: string; thumbnail?: boolean }>()
 const element = ref<HTMLElement>(), source = ref(''), error = ref(false), enlarged = ref(false)
 let observer: IntersectionObserver | undefined, generation = 0, visible = false
 function activate() {
@@ -38,7 +38,7 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); window.removeEvent
 </script>
 <template>
   <div ref="element" class="item-photo">
-    <button v-if="source" type="button" class="item-photo-open" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
+    <img v-if="source&&thumbnail" :src="source" :alt="`${name}的图片`" loading="lazy" style="display:block;width:100%;height:100%;object-fit:contain"/><button v-else-if="source" type="button" class="item-photo-open" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
     <button v-else-if="error" type="button" class="item-photo-retry" @click="read"><ImageIcon :size="22" aria-hidden="true"/><span>图片未能读取，点击重试</span></button>
     <div v-else class="item-photo-loading" role="status"><ImageIcon :size="24" aria-hidden="true"/><span class="sr-only">正在读取图片</span></div>
   </div>
