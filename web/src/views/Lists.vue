@@ -10,7 +10,7 @@ import {confirmAction as askConfirm} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
 import {preparePhoto} from '../lib/photos'
 import {scenes,slots} from '../lib/outings'
-import '../v160-views.css'
+import '../views.css'
 interface DraftEntry {item_id:number|null;title:string;quantity:number;slot:OutfitSlot|null;checked:boolean}
 const selected=ref<number>(),typeFilter=ref<'all'|ListKind>('all')
 const lists=computed(()=>state.value.lists.filter(list=>typeFilter.value==='all'||list.kind===typeFilter.value))

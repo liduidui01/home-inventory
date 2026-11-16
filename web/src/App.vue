@@ -42,9 +42,9 @@ onBeforeUnmount(() => { disposeAndroidInteraction?.();stopInsights?.();window.re
       </div>
     </header>
     <main id="main-content" class="main-content" :class="{'assistant-main':assistantPage,'settings-main':route.path==='/settings'}" tabindex="-1">
-      <header v-if="!isAndroid||route.path!=='/home'" class="page-header" :class="{'ai-page-header':assistantPage}">
+      <header v-if="route.path!=='/home'" class="page-header" :class="{'ai-page-header':assistantPage}">
         <button v-if="isAndroid&&!mobileNav.some(n=>n.to===route.path)" class="icon-button mobile-back" aria-label="返回" @click="back"><ArrowLeft :size="22" aria-hidden="true"/></button><div class="page-heading"><h1>{{route.meta.title}}</h1><p>{{route.meta.description}}</p></div>
-        <RouterLink class="global-search-trigger assistant-trigger" to="/assistant"><MessageSquareText :size="19" aria-hidden="true"/><span>AI 助手</span><kbd v-if="!isAndroid">Ctrl K</kbd></RouterLink>
+        <RouterLink v-if="!assistantPage" class="global-search-trigger assistant-trigger" to="/assistant"><MessageSquareText :size="19" aria-hidden="true"/><span>AI 助手</span><kbd v-if="!isAndroid">Ctrl K</kbd></RouterLink>
         <div class="page-tools"><button class="icon-button manual-search-trigger" aria-label="手动搜索家中物品" title="手动搜索家中物品（Ctrl / ⌘ + Shift + K）" :disabled="!ready" @click="searching=true"><Search :size="19" aria-hidden="true"/></button></div>
       </header>
       <p v-if="state.demo" class="demo-note">当前使用独立试用数据库，修改仅保存在这里。</p>

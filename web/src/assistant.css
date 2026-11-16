@@ -1,0 +1,59 @@
+/* The assistant owns its viewport; household pages continue to scroll normally. */
+.assistant-shell{height:100vh;height:100dvh;overflow:hidden}
+.assistant-main{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0;padding:16px 24px 20px;overflow:hidden}
+.assistant-main>.page-header{flex-shrink:0;min-height:44px;margin:0 auto 12px;gap:12px;width:100%;max-width:1260px}
+.assistant-main .page-heading{min-width:0;flex:1}.assistant-main .page-heading h1{font-size:24px;margin:0}.assistant-main .page-heading>p{display:none}
+.global-search-trigger.assistant-trigger{text-decoration:none}.manual-search-trigger{min-width:44px;min-height:44px;color:var(--muted)}
+.assistant-main>.demo-note,.assistant-main>.refresh-error,.assistant-main>.insight-global-error{flex-shrink:0;max-height:28vh;overflow-y:auto;margin:0 0 8px}
+.assistant-main>.page-state{overflow-y:auto}
+.assistant-main .ai-assistant-page{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;max-width:1260px!important;margin:0 auto}
+.ai-assistant-page .ai-availability{flex-shrink:0;padding:18px 20px;margin-bottom:12px}.ai-assistant-page .ai-availability h3{font-size:16px}.ai-assistant-page .ai-availability p{margin-bottom:12px;font-size:13px}.ai-assistant-page .ai-availability .ai-guide-entry{margin:0 8px 0 0}
+.ai-assistant-page .ai-workspace{position:relative;display:grid;grid-template-columns:208px minmax(0,1fr);flex:1;min-height:0;overflow:hidden;border-radius:12px}
+.ai-assistant-page .ai-history{display:flex;flex-direction:column;min-height:0;padding:12px 10px;background:var(--surface-muted)}
+.ai-assistant-page .ai-history-heading{flex-shrink:0;margin:0 0 12px;gap:2px}.ai-assistant-page .ai-history-heading h3{padding-left:6px;white-space:nowrap;font-size:13px}.ai-assistant-page .ai-history-heading>div{display:flex}.ai-assistant-page .ai-history-heading .icon-button{width:44px;height:44px;min-width:44px}
+.ai-assistant-page .ai-history-list{display:block;overflow-y:auto;overscroll-behavior:contain;flex:1;min-height:0}.ai-assistant-page .ai-history-list button{padding:12px 10px;border-radius:8px}.ai-assistant-page .ai-history-list button>span{text-overflow:ellipsis}.ai-assistant-page .ai-history-list small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:4px}
+.ai-assistant-page .ai-history-note{display:block;flex-shrink:0;font-size:12px;margin:16px 8px 4px;line-height:1.8}
+.ai-assistant-page .ai-history-close,.ai-assistant-page .ai-history-toggle{display:none}
+.ai-assistant-page .ai-chat{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
+.ai-assistant-page .ai-connection{padding:8px 14px;min-height:64px;gap:10px;flex-shrink:0;align-items:center}
+.ai-toolbar-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}.ai-toolbar-actions>.button{min-height:44px;padding:8px 12px;font-size:13px;gap:6px;white-space:nowrap}.ai-toolbar-actions>.icon-button{width:44px;height:44px}
+.ai-conversation-caption{display:flex;align-items:baseline;gap:12px;padding:12px 24px 0;flex-shrink:0;min-width:0}.ai-conversation-caption h2{font-size:13px;font-weight:600;margin:0;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ai-conversation-caption>span{font-size:12px;color:var(--muted);white-space:nowrap;flex-shrink:0}
+.ai-assistant-page .ai-transcript{flex:1;min-height:0;max-height:none;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:20px 24px;scroll-padding:20px;background:var(--surface)}
+.ai-assistant-page .ai-message,.ai-assistant-page .ai-query-answer,.ai-assistant-page .ai-empty{max-width:800px;margin-left:auto;margin-right:auto}
+.ai-assistant-page .ai-message{margin-bottom:28px}.ai-assistant-page .ai-message[data-role=user]{width:fit-content;max-width:85%;margin-left:auto;margin-right:0;padding:12px 16px;border-radius:12px 12px 4px 12px;background:var(--green-soft)}
+.ai-assistant-page .ai-message-text{font-size:15px;line-height:1.9}.ai-assistant-page .ai-speaker{font-size:12px;margin-bottom:8px}.ai-assistant-page .ai-message-model{display:inline-block;margin-left:10px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.ai-assistant-page .ai-empty{padding:12px 0 8px}.ai-assistant-page .ai-empty-symbol{width:40px;height:40px;border-radius:10px;margin-bottom:14px}.ai-assistant-page .ai-empty h3{font-size:24px;line-height:1.5;max-width:none;margin:0 0 8px;text-wrap:pretty}.ai-assistant-page .ai-empty>p{font-size:14px;line-height:1.8;margin-bottom:12px}
+.ai-assistant-page .ai-example{padding:12px 16px;margin:16px 0 12px;border-radius:10px;background:var(--surface-muted)}
+.ai-assistant-page .ai-query-shortcuts{gap:8px;margin:10px 0}.ai-assistant-page .ai-query-shortcuts>button{padding:8px 12px;border-radius:8px;font-size:13px;background:var(--surface)}
+.ai-assistant-page .ai-composer{flex-shrink:0;border-top:1px solid var(--line);padding:12px 20px 16px;background:var(--surface);z-index:2}
+.ai-assistant-page .ai-composer>label{color:var(--muted);font-weight:400;font-size:12px;margin:0 0 8px}
+.ai-assistant-page .ai-composer textarea{height:72px;min-height:64px;max-height:132px;resize:none;border-radius:10px;padding:10px 12px;background:var(--surface-muted);font-size:15px;line-height:1.7}
+.ai-assistant-page .ai-composer textarea:focus{background:var(--surface);border-color:var(--green)}
+.ai-assistant-page .ai-composer-actions{align-items:center;margin-top:8px;gap:10px}.ai-assistant-page .ai-composer-actions>p{font-size:12px;line-height:1.7}.ai-assistant-page .ai-composer-actions>p>span{font-size:12px}
+.ai-assistant-page .ai-composer-actions>.button{border-radius:8px;min-height:44px;min-width:84px}
+.ai-assistant-page .ai-receipt{border-radius:10px;background:var(--surface-muted);padding:16px 18px}.ai-assistant-page .ai-receipt-heading small{font-size:12px}
+.assistant-main .ai-assistant-page .ai-setup-preview{max-width:800px;margin:16px auto 6px;padding:18px;border-radius:10px;background:var(--surface-muted)}
+.ai-assistant-page .ai-status{padding:10px 0}.ai-assistant-page .ai-request-duration{padding:0;margin:6px 0;font-size:12px}
+@media(max-width:1100px){.ai-assistant-page .ai-workspace{grid-template-columns:190px minmax(0,1fr)}.ai-toolbar-actions>.button{padding:8px;font-size:12px}.ai-conversation-caption{padding-left:18px}.ai-assistant-page .ai-transcript{padding:18px}}
+@media(max-width:900px){
+ .assistant-shell{display:flex;flex-direction:column}.assistant-shell>.app-header{flex-shrink:0}.assistant-shell .app-header-inner{padding:8px 16px;gap:10px}.assistant-shell .main-nav a{min-height:44px}
+ .assistant-main{flex:1;height:auto;min-height:0;padding:10px 16px 12px}.assistant-main .page-header{margin-bottom:8px}.assistant-main .page-tools{margin-left:auto}
+ .ai-conversation-caption>span{display:none}
+}
+@media(max-width:700px){
+ .assistant-shell .brand{display:none}.assistant-shell .app-header-inner{padding:5px 8px;gap:0}.assistant-shell .main-nav{width:100%;gap:4px}.assistant-shell .main-nav a{flex:1;flex-direction:row;gap:6px;min-height:44px;font-size:13px;padding:5px 2px}
+ .assistant-main{padding:6px 10px max(8px,env(safe-area-inset-bottom))}.assistant-main .page-header{gap:8px;margin-bottom:6px;min-height:44px}.assistant-main .page-heading h1{font-size:22px}
+ .ai-assistant-page .ai-workspace{display:flex;flex-direction:column}.ai-assistant-page .ai-chat{flex:1}
+ .ai-assistant-page .ai-history{display:none;position:absolute;z-index:14;inset:0 auto 0 0;width:min(310px,100%);border-right:1px solid var(--line-strong);border-bottom:0;box-shadow:10px 0 24px #263a321a;padding:12px 10px}.ai-assistant-page .ai-history.is-open{display:flex}
+ .ai-assistant-page .ai-history-close,.ai-assistant-page .ai-history-toggle{display:flex;flex-shrink:0;min-height:48px;min-width:48px}
+ .ai-assistant-page .ai-connection{min-height:60px;padding:4px 6px;gap:4px;flex-wrap:nowrap}.ai-toolbar-actions{gap:2px}.ai-toolbar-actions>.button{padding:8px;font-size:12px;min-height:48px}.ai-toolbar-actions>.ai-register-shortcut{display:none}.ai-toolbar-actions>.button>svg{display:none}.ai-toolbar-actions>.icon-button{width:48px;height:48px}
+ .ai-assistant-page .ai-model-toggle{padding:6px;gap:5px;min-width:0;min-height:48px}.ai-assistant-page .ai-model-toggle>span{min-width:0}.ai-assistant-page .ai-model-toggle strong,.ai-assistant-page .ai-model-toggle>span>span{max-width:125px;font-size:12px}.ai-assistant-page .ai-model-toggle>svg:first-child{display:none}
+ .ai-conversation-caption{padding:10px 14px 0;gap:6px;min-height:28px}.ai-conversation-caption h2{font-size:12px}
+ .ai-assistant-page .ai-transcript{padding:14px;scroll-padding:14px}.ai-assistant-page .ai-message-text{font-size:15px;line-height:1.85}.ai-assistant-page .ai-message{margin-bottom:24px}.ai-assistant-page .ai-message[data-role=user]{max-width:93%;padding:10px 12px}
+ .ai-assistant-page .ai-empty{padding:6px 0}.ai-assistant-page .ai-empty h3{font-size:21px;max-width:none}.ai-assistant-page .ai-empty-symbol{display:none}.ai-assistant-page .ai-example{margin:12px 0;padding:12px}.ai-assistant-page .ai-query-shortcuts{gap:6px}.ai-assistant-page .ai-query-shortcuts>button{font-size:12px;padding:8px 10px;min-height:48px}
+ .ai-assistant-page .ai-composer{padding:10px 12px 12px}.ai-assistant-page .ai-composer textarea{min-height:64px;height:64px;font-size:16px;padding:10px 12px}.ai-assistant-page .ai-composer-actions>p>span{display:none}.ai-assistant-page .ai-composer-actions>.button{min-width:64px;min-height:48px;padding:9px 10px}.ai-assistant-page .ai-receipt{padding:14px}
+ .assistant-main .ai-assistant-page .ai-setup-preview{padding:16px 12px;margin:16px 0 4px}
+}
+@media(max-height:650px){.ai-assistant-page .ai-composer{padding-top:8px;padding-bottom:8px}.ai-assistant-page .ai-composer textarea{height:58px;min-height:58px}.ai-assistant-page .ai-composer-actions>p>span{display:none}.ai-assistant-page .ai-empty-symbol{display:none}}
+@media(max-height:550px){.ai-conversation-caption{display:none}.ai-assistant-page .ai-composer>label{display:none}.ai-assistant-page .ai-composer textarea{height:54px;min-height:54px}.ai-assistant-page .ai-composer-actions{margin-top:5px}.ai-assistant-page .ai-connection{min-height:48px}}
+@media(max-width:760px){.relay-heading{flex-wrap:wrap}.relay-heading-tools{flex-shrink:0}}

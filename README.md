@@ -6,7 +6,7 @@
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前应用版本：v1.9.1** · 开发迭代中 · **MIT License**
+**当前应用版本：v1.10.0** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 
@@ -165,7 +165,7 @@ npm --prefix web run typecheck
 
 浏览器、Windows桌面、安装器及安卓检查依赖相应平台工具。Windows相关脚本使用已有 Windows／WSL 工具和隔离数据；Android构建需要对应SDK／JDK、工具缓存及发布签名。源码中不包含个人签名和本机构建材料。
 
-完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。已记录的v1.9.1验证范围见[版本验证记录](docs/V1.9.1-VERIFICATION.md)，合成壳层检查不能代替实体安卓机测试。macOS与Linux独立桌面安装包尚未提供，可在具备依赖的环境中运行源码。
+完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。已记录的v1.10.0验证范围见[版本验证记录](docs/V1.10.0-VERIFICATION.md)，合成壳层检查不能代替实体安卓机测试。macOS与Linux独立桌面安装包尚未提供，可在具备依赖的环境中运行源码。
 
 ## 文档与贡献
 

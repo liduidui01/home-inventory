@@ -44,7 +44,7 @@ try{
  let blob;w().URL.createObjectURL=b=>{blob=b;return 'blob:test'};const create=d().createElement.bind(d());d().createElement=(tag,...a)=>{const el=create(tag,...a);if(tag==='a')el.click=()=>{};return el}
  await settingsGroup('data');button('导出 CSV').click();await wait(()=>blob,'导出CSV');const csv=await blob.text();check(csv.includes('旅行水杯')&&csv.includes('库存下限'),'CSV 导出实际物品及库存设置')
  blob=undefined;button('下载完整备份').click();await wait(()=>blob,'完整备份');const backup=JSON.parse(await blob.text());check(backup.format==='household-backup'&&backup.data.lists.length===1&&backup.data.metadata.some(m=>m.value==='旅行装备'),'完整备份包含清单和分类专属字段')
- frame.src=invitationUrl;await wait(()=>button('加入这个家庭'),'打开邀请');button('加入这个家庭').click();await wait(()=>w().location.pathname==='/items'&&d().querySelector('.page-tools')?.textContent.includes('小林'),'接受邀请');check(d().querySelector('.page-tools').textContent.includes('小林'),'邀请链接可以实际加入家庭并切换身份')
+ frame.src=invitationUrl;await wait(()=>button('加入这个家庭'),'打开邀请');button('加入这个家庭').click();await wait(()=>w().location.pathname==='/items'&&d().querySelector('.item-card'),'接受邀请');await d().querySelector('#app').__vue_app__.config.globalProperties.$router.push('/home');await wait(()=>d().querySelector('.home-welcome p')?.textContent.includes('小林'),'当前身份');check(d().querySelector('.home-welcome p').textContent.includes('小林'),'邀请链接可以实际加入家庭并切换身份')
  result.dataset.status='passed';result.textContent=checks.join('\n')+'\n全部界面检查通过';await nav('/items')
 }catch(e){result.dataset.status='failed';result.textContent=checks.join('\n')+'\nFAIL '+e.stack}
 </script></html>
