@@ -4,7 +4,7 @@
 
 ## 发布产物
 
-交付按版本保存在 `dist/v版本号/`，当前版本为 `dist/v1.9.1/`。同版本安装包、源码、说明和校验文件放在一起；目前只保留v1.8.0及之后版本；个人备份已按用户要求删除，独立AI技能ZIP不再随版交付。旧Grocy包见[2.17.1](dist/legacy-grocy/v2.17.1/home-inventory-cn_2.17.1_x64.msi)和[2.17.2](dist/legacy-grocy/v2.17.2/home-inventory-cn_2.17.2_x64.msi)。完整目录约定见[产物目录说明](docs/DISTRIBUTIONS.md)。
+交付按版本保存在 `dist/v版本号/`，当前版本为 `dist/v1.9.1/`。同版本安装包、源码、说明和校验文件放在一起；目前只保留v1.8.0及之后版本；个人备份已按用户要求删除，独立AI技能ZIP不再随版交付。旧Grocy安装包也已按用户要求删除。完整目录约定见[产物目录说明](docs/DISTRIBUTIONS.md)。
 
 ## 直接试用
 

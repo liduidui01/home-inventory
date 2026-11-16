@@ -10,9 +10,6 @@ dist/
   v1.8.2/
   v1.9.0/
   v1.9.1/                  当前应用版本
-  legacy-grocy/
-    v2.17.1/home-inventory-cn_2.17.1_x64.msi
-    v2.17.2/home-inventory-cn_2.17.2_x64.msi
 ```
 
 ## 当前下载入口
@@ -22,14 +19,11 @@ dist/
 - [源码](../dist/v1.9.1/家中物品-源码-v1.9.1.zip)
 - [校验清单](../dist/v1.9.1/SHA256SUMS-v1.9.1.txt)
 
-## 旧Grocy的实际位置
+## 已删除的旧Grocy包
 
-这两个包仍然存在，不在家中物品版本目录里：
+2026-11-16用户明确要求删除旧Grocy安装包，两个MSI和 `dist/legacy-grocy/` 目录已删除，释放约470.6MiB，下载入口同步移除。该清理不影响家中物品安装包和实际应用数据。
 
-- [Grocy 2.17.1安装包](../dist/legacy-grocy/v2.17.1/home-inventory-cn_2.17.1_x64.msi)
-- [Grocy 2.17.2安装包](../dist/legacy-grocy/v2.17.2/home-inventory-cn_2.17.2_x64.msi)
-
-完整路径前缀为 `/home/babori/for_home/home-inventory/dist/legacy-grocy/`。`dist`是本机忽略目录，Git／源码包中不包含这些安装包，上述链接需要访问本机交付目录。
+`dist`是本机忽略目录，Git／源码包不含这些交付文件；当前下载链接需要访问本机交付目录。
 
 ## 技能包与构建
 
@@ -46,3 +40,5 @@ Windows、安卓构建直接输出到 `dist/v版本号/`。同版源码、指南
 先前整理的路径映射记录在本机 `.release/dist-organization-20261116.json`；本次删除范围、释放大小和保留文件校验记录在 `.release/dist-retention-20261116.json`，均不包含备份内容。旧版本记录中的平铺路径是历史位置；保留版本现在按 `dist/v版本号/原文件名` 查找，已删除交付包不再提供下载。
 
 这属于交付清理与构建步骤维护，应用版本不变，未重跑应用功能测试。后续清理其他数据仍需对应的用户要求。
+
+旧Grocy删除文件名与大小记录在本机 `.release/dist-grocy-removal-20261116.json`，没有保存安装包恢复副本。
