@@ -22,7 +22,6 @@ def main():
     if not (setup.TOOLS/'sdk/build-tools/36.0.0/apksigner').is_file():setup.main()
     env=setup.environment()
     env.update(HOUSEHOLD_KEYSTORE_FILE=str(key),HOUSEHOLD_KEYSTORE_PASSWORD=password.read_text().strip(),HOUSEHOLD_KEY_ALIAS='household')
-    subprocess.run([sys.executable,str(ROOT/'scripts/package-ai-skill.py')],env=env,check=True)
     subprocess.run(['npm','run','build:android'],cwd=ROOT/'web',env=env,check=True)
     subprocess.run(['npx','--no-install','cap','sync','android'],cwd=ROOT/'web',env=env,check=True)
     notices=['家中物品 — third-party software notices\n']

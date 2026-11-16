@@ -155,7 +155,6 @@ def main():
         if not (options.nuget_root/package/version).is_dir():
             parser.error('离线 NuGet 缓存缺少 '+package+'/'+version+'；请通过 --nuget-root 指定')
     if not options.skip_web_build:
-        subprocess.run([sys.executable, str(ROOT/'scripts/package-ai-skill.py')], check=True)
         subprocess.run(['npm.cmd' if os.name == 'nt' else 'npm', 'run', 'build'], cwd=ROOT/'web', check=True)
 
     output = ROOT / '.release/windows' / NAME

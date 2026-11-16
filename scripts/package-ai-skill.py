@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package only reviewed, public skill sources into a reproducible download."""
+"""Optionally package public skill sources for external use; not part of normal release builds."""
 from pathlib import Path
 import json
 import zipfile
