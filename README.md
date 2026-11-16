@@ -2,6 +2,10 @@
 
 供小家庭使用的独立收纳应用：物品、提醒、组合清单、设置。功能依据[“收起来”基础入门](https://shouqilai.cn/docs/basic)，源码与数据独立放在本仓库。
 
+## 发布产物
+
+交付按版本保存在 `dist/v版本号/`，当前版本为 `dist/v1.9.1/`。同版本安装包、源码、说明和校验文件放在一起；个人备份单独放在 `dist/backups/`，旧Grocy产物在 `dist/legacy-grocy/`。完整目录约定见[产物目录说明](docs/DISTRIBUTIONS.md)。
+
 ## 直接试用
 
 当前环境已有 PHP，前端构建产物也已包含在 `public/app` 中：
@@ -100,13 +104,13 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
+使用 `dist/v1.9.1/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](docs/V1.9.1.md) 和 [设备联动说明](docs/V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/家中物品-安装包-Windows-x64-v1.9.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.9.1/家中物品-安装包-Windows-x64-v1.9.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -116,7 +120,7 @@ npm --prefix web run build
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
 # 使用隔离身份和相同载荷演练，不改动本机已有真实安装
-python3 test/windows_installer.py dist/家中物品-安装包-Windows-x64-v1.8.2.msi --isolated --upgrade-from dist/家中物品-安装包-Windows-x64-v1.8.1.msi
+python3 test/windows_installer.py dist/v1.8.2/家中物品-安装包-Windows-x64-v1.8.2.msi --isolated --upgrade-from dist/v1.8.1/家中物品-安装包-Windows-x64-v1.8.1.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
@@ -125,7 +129,7 @@ Windows 启动器遵循 `HOME_INVENTORY_DATA` 环境变量指定的本地数据�
 
 ## Windows 免安装包
 
-历史 Windows x64 免安装包保留为 `dist/家中物品-Windows-x64-v1.1.0.zip`，当前版本推荐使用上方 MSI。完整解压到 Windows 本地磁盘的可写目录后，双击 `家中物品.exe`，直接显示应用窗口。关闭窗口会释放内嵌浏览器并停止本机服务；重复启动会切换到已有窗口。启动不会打开默认浏览器或显示命令行窗口。
+历史 Windows x64 免安装包保留为 `dist/v1.1.0/家中物品-Windows-x64-v1.1.0.zip`，当前版本推荐使用上方 MSI。完整解压到 Windows 本地磁盘的可写目录后，双击 `家中物品.exe`，直接显示应用窗口。关闭窗口会释放内嵌浏览器并停止本机服务；重复启动会切换到已有窗口。启动不会打开默认浏览器或显示命令行窗口。
 
 包内包含 CefSharp/Chromium Embedded Framework 内嵌浏览器、PHP、SQLite 和 Excel 读取组件，不调用旧 Grocy 或 nginx，也无需安装 Node、PHP。运行系统为 Windows 10/11 64 位及 .NET Framework 4.8。自带浏览器内核，因此包大小高于此前的外部浏览器启动版。
 

@@ -220,8 +220,8 @@ def main():
             shutil.rmtree(output)  # Only our marked, unused build output passed the guard above.
         shutil.move(str(stage), output)
 
-    distribution = ROOT / 'dist'
-    distribution.mkdir(exist_ok=True)
+    distribution = ROOT / 'dist' / f'v{VERSION}'
+    distribution.mkdir(parents=True, exist_ok=True)
     if options.no_archive:
         print('Payload: ' + str(output))
         return

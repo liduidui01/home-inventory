@@ -110,8 +110,8 @@ def main():
     license_text = (ROOT/'LICENSE').read_text()
     escaped = ''.join(('\\u'+str(ord(c))+'?' if ord(c)>127 else '\\'+c if c in '\\{}' else '\\par\n' if c=='\n' else c) for c in license_text)
     rtf.write_text('{\\rtf1\\ansi\\deff0 '+escaped+'}', encoding='ascii')
-    distribution = ROOT/'dist'
-    distribution.mkdir(exist_ok=True)
+    distribution = ROOT/'dist'/f'v{BUILDER.VERSION}'
+    distribution.mkdir(parents=True, exist_ok=True)
     msi = distribution/f'家中物品-安装包-Windows-x64-v{BUILDER.VERSION}.msi'
     # Native CAB creation is unreliable against WSL's UNC share. Compile on a
     # Windows local temporary disk and copy only the completed MSI back.

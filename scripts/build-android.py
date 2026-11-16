@@ -2,6 +2,7 @@
 """Build and verify a signed household APK using a project-local toolchain/key."""
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -37,7 +38,8 @@ def main():
     subprocess.run(['./gradlew','--offline','--no-daemon','assembleRelease'],cwd=ROOT/'web/android',env=env,check=True)
     apk=ROOT/'web/android/app/build/outputs/apk/release/app-release.apk'
     subprocess.run([str(setup.TOOLS/'sdk/build-tools/36.0.0/apksigner'),'verify','--verbose','--print-certs',str(apk)],env=env,check=True)
-    output=ROOT/'dist/android-arm64v8.apk';output.parent.mkdir(exist_ok=True);shutil.copy2(apk,output)
+    version=json.loads((ROOT/'web/package.json').read_text())['version']
+    output=ROOT/'dist'/f'v{version}'/'android-arm64v8.apk';output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(apk,output)
     digest=hashlib.file_digest(output.open('rb'),'sha256').hexdigest()
     output.with_suffix('.apk.sha256').write_text(digest+'  '+output.name+'\n')
     print('Signed APK: '+str(output)+'\nSHA-256: '+digest)
