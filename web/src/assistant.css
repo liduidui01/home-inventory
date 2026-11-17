@@ -40,7 +40,8 @@
  .assistant-main{flex:1;height:auto;min-height:0;padding:10px 16px 12px}.assistant-main .page-header{margin-bottom:8px}.assistant-main .page-tools{margin-left:auto}
  .ai-conversation-caption>span{display:none}
 }
-@media(max-width:700px){
+@media(max-width:767px){
+ .assistant-shell{padding-bottom:calc(72px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))}
  .assistant-shell .brand{display:none}.assistant-shell .app-header-inner{padding:5px 8px;gap:0}.assistant-shell .main-nav{width:100%;gap:4px}.assistant-shell .main-nav a{flex:1;flex-direction:row;gap:6px;min-height:44px;font-size:13px;padding:5px 2px}
  .assistant-main{padding:6px 10px max(8px,env(safe-area-inset-bottom))}.assistant-main .page-header{gap:8px;margin-bottom:6px;min-height:44px}.assistant-main .page-heading h1{font-size:22px}
  .ai-assistant-page .ai-workspace{display:flex;flex-direction:column}.ai-assistant-page .ai-chat{flex:1}

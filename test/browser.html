@@ -11,7 +11,7 @@ const nav=async path=>{await d().querySelector('#app').__vue_app__.config.global
 const refresh=async()=>{w().dispatchEvent(new (w().Event)('focus'));await new Promise(r=>setTimeout(r,150))}
 const settingsGroup=async id=>{const control=d().querySelector(`[data-section="${id}"]`);control.click();await wait(()=>control.getAttribute('aria-current')==='page','设置分组'+id)};
 try{
- await wait(()=>d()?.querySelector('.summary-grid'),'首次加载');w().localStorage.setItem('household-item-view','card');frame.src='/items';await wait(()=>d()?.querySelector('.summary-grid'),'卡片视图加载')
+ await wait(()=>d()?.querySelector('.summary-grid'),'首次加载');w().localStorage.setItem('household-item-view','card');await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});frame.src='/items'});await wait(()=>d()?.querySelector('.summary-grid'),'卡片视图加载')
  check(JSON.stringify([...d().querySelectorAll('.main-nav a')].map(link=>link.getAttribute('href')))===JSON.stringify(['/home','/items','/reminders','/lists','/assistant']),'五项主导航一致')
  check(d().querySelectorAll('.summary-card').length===4,'主页提供全部、到期、库存不足、归档四个快捷面板')
  await nav('/settings');button('添加分类').click();await wait(()=>d().querySelector('dialog'),'分类弹窗');fill('value','旅行装备');button('增加字段').click();await wait(()=>d().querySelector('[aria-label="自定义字段1名称"]'),'自定义字段')

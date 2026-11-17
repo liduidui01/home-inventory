@@ -60,7 +60,7 @@
   for(const child of childResults){check(child.postMessageAvailable,'subframe has a native transport to exercise authorization');check(!child.received,'native AI rejects '+(child.origin===location.origin?'same-origin':'cross-origin')+' subframe requests')}
   window.removeEventListener('message',messages)
   check(JSON.stringify((await command('config.get')).data)===JSON.stringify(config.data),'rejected subframes cannot overwrite native configuration')
-  document.querySelector('.assistant-trigger').click()
+  document.querySelector('.main-nav a[href="/assistant"]').click()
   await wait(()=>document.querySelector('.ai-daily-page [name="ai-message"]')&&!document.querySelector('.ai-daily-page [name="ai-message"]').disabled)
   const dailyHistory=[...document.querySelectorAll('.ai-history-list button')].find(node=>node.querySelector('small')?.textContent==='登记物品')
   check(!!dailyHistory,'unified assistant includes the saved daily conversation')

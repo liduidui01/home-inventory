@@ -137,7 +137,7 @@ try {
  Check (Wait-Title $app '家中物品' 25000) 'the application reopens normally after a local-service failure'
  $app.Refresh();$bounds=New-Object NativeSmoke+Rect
  $null=[NativeSmoke]::GetWindowRect($app.MainWindowHandle,[ref]$bounds)
- Check (($bounds.Right-$bounds.Left) -eq $width -and ($bounds.Bottom-$bounds.Top) -eq $height) 'desktop window size is restored after reopening'
+ Check (($bounds.Right-$bounds.Left) -eq $width -and ($bounds.Bottom-$bounds.Top) -eq $height) ('desktop window size is restored after reopening: actual '+($bounds.Right-$bounds.Left)+'x'+($bounds.Bottom-$bounds.Top)+', expected '+$width+'x'+$height)
  $null=[NativeSmoke]::ShowWindow($app.MainWindowHandle,3)
  Stop-App $app;$app.Dispose();$app=$null
  $app=Child $root

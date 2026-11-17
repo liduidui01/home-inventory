@@ -12,7 +12,7 @@ function remember(request:UiRequest|null){if(request)localStorage.setItem(storag
 function accept(receipt:UiReceipt,message:string){remember(null);uiReceipt.value=receipt;uiMessage.value=message;uiError.value=''}
 export async function runUiAction(action:UiAction,ids:number[],values:Record<string,unknown>={},context?:UiContext):Promise<UiReceipt>{
  if(uiBusy.value||uiPending.value)throw new Error('请先核对上一次操作的结果')
- uiBusy.value=true;uiError.value=''
+ uiBusy.value=true;uiError.value='';uiReceipt.value=null;uiMessage.value=''
  try{
   const c=context||await getUiContext(),request:UiRequest={...c,request_id:'ui_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''),action,ids,values}
   remember(request)
@@ -34,9 +34,15 @@ export async function resolveUiAction(retry=false){
 }
 export async function cancelUiAction(){
  const request=uiPending.value;if(!request||uiBusy.value)return;uiBusy.value=true
- try{const r=await api<{cancelled:boolean;receipt?:UiReceipt}>('/ui/actions/'+request.request_id+'/cancel','POST',{generation:request.generation});if(r.receipt)accept(r.receipt,'原操作已完成');else{remember(null);uiMessage.value='本次操作已放弃'}await load()}catch(e){if(e instanceof ApiError&&e.code==='AI_STALE_GENERATION')remember(null);uiError.value=messageOf(e)}finally{uiBusy.value=false}
+ try{const r=await api<{cancelled:boolean;receipt?:UiReceipt}>('/ui/actions/'+request.request_id+'/cancel','POST',{generation:request.generation});if(r.receipt)accept(r.receipt,'原操作已完成');else{remember(null);uiReceipt.value=null;uiError.value='';uiMessage.value='本次操作已放弃'}await load()}catch(e){if(e instanceof ApiError&&e.code==='AI_STALE_GENERATION')remember(null);uiError.value=messageOf(e)}finally{uiBusy.value=false}
 }
 export async function undoUiAction(){
  const r=uiReceipt.value;if(!r?.can_undo||uiBusy.value)return;uiBusy.value=true
  try{const undone=await api<UiReceipt>('/ui/actions/'+r.request_id+'/undo','POST',{generation:r.generation});uiReceipt.value=undone;uiMessage.value='已撤销，数据已恢复';uiError.value='';await load()}catch(e){uiError.value=messageOf(e);r.can_undo=false}finally{uiBusy.value=false}
+}
+
+/** A recovered receipt must not close a different or subsequently edited form. */
+export function matchesUiForm(request:UiRequest,kind:'item'|'reminder'|'list',id:number|undefined,values:Record<string,unknown>){
+ const canonical=(v:unknown):string=>JSON.stringify(v,(_key,value)=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))):value)
+ return request.action==='save_'+kind&&JSON.stringify(request.ids)===JSON.stringify(id?[id]:[])&&canonical(request.values)===canonical(values)
 }

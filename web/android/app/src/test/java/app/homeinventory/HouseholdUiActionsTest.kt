@@ -49,6 +49,10 @@ class HouseholdUiActionsTest:HouseholdMutationTestBase(){
   val cancel=store.request("/ui/actions/unused/cancel","POST",obj("generation" to d.getString("generation")));assertFalse(HouseholdMutationEffects.shouldRebuild("/ui/actions/unused/cancel","POST",cancel))
   val form=direct("save_reminder",emptyList(),obj("name" to "合成通知事项","due_date" to "2027-01-01"));val saved=store.request("/ui/actions","POST",form);assertTrue(HouseholdMutationEffects.shouldRebuild("/ui/actions","POST",saved));assertFalse(HouseholdMutationEffects.shouldRebuild("/ui/actions","POST",store.request("/ui/actions","POST",form)))
  }
+ @Test fun manualBatchExceedsTheAiPreviewLimitAndUndoKeepsFacts(){
+  val ids=mutableListOf<Long>();store.transaction{repeat(101){n->store.exec("INSERT INTO items(name,quantity,unit,category,location,due_date,note) VALUES(?,3,'包','日用品','合成原柜','2028-01-01','保留备注')","合成批量$n");ids.add(store.one("SELECT last_insert_rowid() AS id")!!.getLong("id"))}}
+  val d=direct("move",ids,obj("location" to "合成新柜"));send(d);assertEquals(101,store.one("SELECT COUNT(*) AS n FROM items WHERE location='合成新柜' AND quantity=3 AND due_date='2028-01-01' AND note='保留备注'")!!.getInt("n"));send(d);assertEquals(101,rows().length());revert(d);assertEquals(101,store.one("SELECT COUNT(*) AS n FROM items WHERE location='合成原柜'")!!.getInt("n"))
+ }
  @Test fun invalidInputsAndOldGenerationNeverWrite(){
   val id=paper();val stable=dump();send(direct("consume",listOf(id),obj("quantity" to 999)),422);assertEquals(stable,dump());send(direct("archive",listOf(id)).put("values",JSONArray()),422);assertEquals(stable,dump());error("AI_STALE_GENERATION",send(direct("archive",listOf(id)).put("generation","0".repeat(32)),409));assertEquals(stable,dump())
  }

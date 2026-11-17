@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>v1.11.0 合成家庭界面检查</title><style>html,body{margin:0;background:#f6f7f2}iframe{display:block;border:0}pre{display:none}</style><pre id="result"></pre><iframe title="合成家庭应用"></iframe><script type="module">
 const p=new URLSearchParams(location.search),frame=document.querySelector('iframe'),report=document.querySelector('#result'),width=+p.get('width'),height=+p.get('height'),route=p.get('route'),mode=p.get('mode'),android=p.get('android')==='1',checks=[];
-frame.style.width=width+'px';frame.style.height=height+'px';frame.src='/__v111_mock?route='+encodeURIComponent(route);
+frame.style.width=width+'px';frame.style.height=height+'px';frame.src='/__v111_mock?route='+encodeURIComponent(route)+'&empty='+(mode==='empty'?'1':'0');
 const pause=ms=>new Promise(r=>setTimeout(r,ms)),wait=async(fn,label)=>{for(let n=0;n<400;n++){if(fn())return;await pause(30)}throw Error(label)},check=(v,label)=>{if(!v)throw Error(label);checks.push(label)};
 try{
  await wait(()=>frame.contentDocument?.querySelector('.app-shell')&&!frame.contentDocument.querySelector('.page-state'),'application ready');
@@ -28,6 +28,8 @@ try{
   if(route==='/home')check(d.querySelector('.overview-panel').getBoundingClientRect().top<height-120,'first actionable overview section visible');
   if(route==='/items')check((d.querySelector('.compact-item')||d.querySelector('.item-card')).getBoundingClientRect().top<height-120,'first item visible without scrolling');
  }
+ if(route.startsWith('/items/')){check(!!d.querySelector('.item-detail'),'detail is shown');const pane=d.querySelector('.inventory-list-pane');check((w.getComputedStyle(pane).display!=='none')===(width>=1100),'list/detail split follows breakpoint')}
+ if(mode==='empty')check(!d.querySelector('.item-card,.compact-item,.reminder-row,.checklist-entries li'),'empty state has no invented records');
  check(d.querySelectorAll('.item-card,.compact-item').length<=60,'inventory rendering stays paged');
  check(d.querySelectorAll('.checklist-entries li').length<=50,'checklist rendering stays paged');
  check(w.__organizerMock.foreignFetches===0,'no external provider request');

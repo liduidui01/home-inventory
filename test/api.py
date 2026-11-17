@@ -152,7 +152,7 @@ def run(url):
     check(c.call('/backup')['data']==before,'failed restore rolls back the entire replacement')
     c.call('/settings',{'family_name':'测试小家','reminder_days':3},'PUT');check(c.state()['family_name']=='测试小家','household name and default reminder settings are editable')
     for path in ['/stockoverview','/purchase','/api/objects/products']:
-        try:urllib.request.urlopen(url+path)
+        try:c.opener.open(url+path)
         except urllib.error.HTTPError as e:check(e.code==404,'old management route is absent: '+path)
         else:raise AssertionError(path+' is still exposed')
     c.call('/items',{'name':'跨站写入'},headers={'Origin':'https://example.invalid'},status=403)

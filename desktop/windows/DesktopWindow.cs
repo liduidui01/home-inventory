@@ -93,21 +93,21 @@ namespace HomeInventory.Desktop
             MinimumSize = new Size(720, 540);
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9F);
-            BackColor = Color.FromArgb(246, 245, 241);
+            BackColor = Color.FromArgb(245, 245, 247);
 
             loading = new Label();
             loading.Text = "正在打开家中物品…";
             loading.TextAlign = ContentAlignment.MiddleCenter;
             loading.Dock = DockStyle.Fill;
             loading.Font = new Font(Font.FontFamily, 12F);
-            loading.BackColor = Color.FromArgb(246,245,241);
-            loading.ForeColor = Color.FromArgb(40,99,78);
+            loading.BackColor = Color.FromArgb(245,245,247);
+            loading.ForeColor = Color.FromArgb(0,102,204);
             loading.Padding = new Padding(48);
 
             status = new StatusStrip();
             status.SizingGrip = false;
             status.BackColor = Color.FromArgb(232,241,230);
-            status.ForeColor = Color.FromArgb(40,99,78);
+            status.ForeColor = Color.FromArgb(0,102,204);
             status.Padding = new Padding(12,6,12,6);
             status.Visible = false;
             statusText = new ToolStripStatusLabel();

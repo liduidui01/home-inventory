@@ -143,7 +143,7 @@ namespace HomeInventory.Desktop
             int port = FindFreePort();
             string ownerToken;
             using (var random = System.Security.Cryptography.RandomNumberGenerator.Create()) { byte[] bytes = new byte[32]; random.GetBytes(bytes); ownerToken = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
-            string url = "http://127.0.0.1:" + port + "/items";
+            string url = "http://127.0.0.1:" + port + "/home";
             ProcessStartInfo info = PhpInfo(php, ini, runtime);
             info.Arguments += " -S 127.0.0.1:" + port + " -t " + Quote(publicPath) + " " + Quote(router);
             info.EnvironmentVariables["HOME_INVENTORY_DATA"] = data;
@@ -321,7 +321,7 @@ namespace HomeInventory.Desktop
                                 && String.Equals(Path.GetFullPath(process.MainModule.FileName), expectedPhp, StringComparison.OrdinalIgnoreCase)
                                 && Healthy(port))
                             {
-                                url = "http://127.0.0.1:" + port + "/items";
+                                url = "http://127.0.0.1:" + port + "/home";
                                 return true;
                             }
                         }

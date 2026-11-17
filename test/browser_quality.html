@@ -15,10 +15,11 @@ try{
  const formula=await request('/items',{name:'=1+1',quantity:2,unit:'件',location:'+厨房',category:'日用品'});
  const list=await request('/lists',{name:'合成并发清单'});
  await request('/lists/'+list.id+'/entries',{item_id:cup.id,quantity:1});await request('/lists/'+list.id+'/entries',{title:'合成钥匙',quantity:1});
- frame.src='/items';await wait(()=>d()?.querySelector('.summary-grid'),'初始化');w().localStorage.setItem('household-item-view','card');frame.src='/items';await wait(()=>d()?.querySelectorAll('.item-card').length===2,'物品页未就绪');
+ frame.src='/items';await wait(()=>d()?.querySelector('.summary-grid'),'初始化');w().localStorage.setItem('household-item-view','card');await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});frame.src='/items'});await wait(()=>d()?.querySelectorAll('.item-card').length===2,'物品页未就绪');
  const original=w().fetch.bind(w());let releaseRefresh;
  w().fetch=(url,options)=>String(url).endsWith('/api/v1/state')?new Promise(resolve=>{releaseRefresh=()=>resolve(new (w().Response)(JSON.stringify({error:'合成断线提示'}),{status:503,headers:{'Content-Type':'application/json'}}));}):original(url,options);
  w().dispatchEvent(new (w().Event)('focus'));await wait(()=>releaseRefresh,'刷新请求未开始');
+ Object.defineProperty(w(),'indexedDB',{configurable:true,get(){throw new(w().DOMException)('Synthetic storage unavailable','SecurityError')}});
  const opener=d().querySelector('.page-add');opener.focus();opener.click();await wait(()=>d().querySelector('dialog[open]'),'登记弹窗未打开');fill('name','仍未保存的合成草稿');
  const dialog=d().querySelector('dialog'),rect=dialog.getBoundingClientRect();
  dialog.dispatchEvent(new (w().MouseEvent)('click',{bubbles:true,clientX:rect.left+5,clientY:rect.top+5}));
@@ -26,7 +27,7 @@ try{
  check(d().getElementById(dialog.getAttribute('aria-labelledby'))?.textContent==='登记物品','弹窗拥有可访问的标题关联');
  releaseRefresh();await wait(()=>d().body.innerText.includes('合成断线提示'),'刷新错误未显示');
  check(d().querySelector('dialog[open]')&&d().querySelector('[name=name]').value==='仍未保存的合成草稿','背景刷新失败不会卸载页面或丢失正在编辑的草稿');
- button('取消').click();await wait(()=>!d().querySelector('dialog[open]'),'草稿保留后关闭');check(!d().querySelector('dialog[open]'),'草稿在本机保存后可直接关闭');
+ button('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'草稿不可用时确认关闭');check(d().querySelectorAll('dialog[open]').length===2,'存储不可用时关闭保留明确放弃确认');button('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===1,'保留输入');check(d().querySelector('[name=name]').value==='仍未保存的合成草稿','取消放弃保留正在编辑的输入');button('取消').click();await wait(()=>button('放弃修改'),'再次关闭');button('放弃修改').click();await wait(()=>!d().querySelector('dialog[open]'),'明确放弃后关闭');
  check(d().activeElement===opener,'关闭弹窗后键盘焦点回到原操作按钮');
  w().fetch=original;w().dispatchEvent(new (w().Event)('focus'));await wait(()=>!d().body.innerText.includes('合成断线提示'),'重试后错误未消失');
  check(d().querySelectorAll('.item-card').length===2,'重试恢复可用状态且保留物品');
