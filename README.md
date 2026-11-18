@@ -6,7 +6,7 @@
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前应用版本：v1.12.4** · 开发迭代中 · **MIT License**
+**当前应用版本：v1.12.5** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 
@@ -51,7 +51,7 @@ Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Androi
 
 - 根据名称和上下文选择分类：优先复用已有分类，没有合适分类时创建；未说明购买日期时默认当天。
 - 通过本机业务接口查询、预览、保存和核对结果；日常新增可以直接登记，修改及家庭整理等按界面流程确认，并提供适用的撤销入口。
-- 小范围测试版预置 Cherry DeepSeek 和 HX。聊天内可选连接、模型和推理强度。添加其他连接时可选 DeepSeek 官方、ChatGPT（OpenAI API）和自定义中转站。
+- 助手从目录选连接和模型。已配置的 Cherry 和 HX 在设置中集中更换密钥；其他连接可选择 DeepSeek 官方、ChatGPT（OpenAI API）或自定义中转站。
 - 在设置中编辑习惯画像，保存的修订用于后续对话、整理和查询回答，自动摘要不会覆盖用户修订。
 - 自动分析开启时，每次打开应用分析一次；持续运行时，数据变化且至少间隔24小时才再次更新。分析只给出建议，不自行执行建议中的业务修改。
 
@@ -168,7 +168,7 @@ npm --prefix web run typecheck
 
 浏览器、Windows桌面、安装器及安卓检查依赖相应平台工具。Windows相关脚本使用已有 Windows／WSL 工具和隔离数据；Android构建需要对应SDK／JDK、工具缓存及发布签名。源码中不包含个人签名和本机构建材料。
 
-完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。本版验证范围见[版本验证记录](docs/V1.12.4.md)，合成壳层检查不能代替实体安卓机测试。macOS与Linux独立桌面安装包尚未提供，可在具备依赖的环境中运行源码。
+完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。本版验证范围见[版本验证记录](docs/V1.12.5.md)，合成壳层检查不能代替实体安卓机测试。macOS与Linux独立桌面安装包尚未提供，可在具备依赖的环境中运行源码。
 
 ## 文档与贡献
 

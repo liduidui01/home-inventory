@@ -29,10 +29,21 @@
 .utility-link:hover{text-decoration:underline;text-underline-offset:3px}
 .app-header-inner .sidebar-profile{min-height:52px}
 .page-heading h1{text-wrap:balance;overflow-wrap:anywhere}
+.app-header{background:var(--canvas)}
+.app-header .main-nav a{letter-spacing:.01em}
+.app-header .main-nav a>svg{width:20px;height:20px;stroke-width:1.75}
+.app-header .main-nav a.router-link-active>svg{stroke-width:2.1}
+.app-header .main-nav a.router-link-active:hover{background:var(--green-soft);color:var(--green-dark)}
+.app-header .sidebar-profile{padding-inline:8px;border-radius:var(--control-radius)}
+.app-header .sidebar-profile:hover{background:var(--surface)}
+.page-header h1{font-weight:680}
 @media(max-width:767px){
  html{scroll-padding-bottom:calc(90px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))}
  .page-header{margin-bottom:14px}
  .page-header .mobile-back{width:44px;min-width:44px;height:44px}
  .mobile-bottom-nav>a:focus-visible{outline-offset:-4px;border-radius:10px}
+ .mobile-bottom-nav>a>svg{box-sizing:content-box;width:21px;height:21px;padding:4px 11px;border-radius:13px;stroke-width:1.9}
+ .mobile-bottom-nav>a.router-link-active>svg{background:var(--green-soft);stroke-width:2.2}
+ .mobile-bottom-nav>a.router-link-active>span{font-weight:650}
  .section-tabs button{padding-inline:8px;font-size:12px}
 }

@@ -33,6 +33,7 @@ try{
  await boot('empty')
  await wait(()=>visible(find('[data-assistant-connect]')),'unconfigured assistant')
  check(!find('#ai-message')&&find('[data-assistant-connect]').textContent.trim()==='连接 AI 服务','first run presents one usable connection action')
+ await wait(()=>find('.ai-welcome-art')?.naturalWidth===960,'local welcome image loads')
  find('[data-assistant-connect]').click()
  await wait(()=>find('[data-section="ai"][aria-current="page"]'),'connection setup route')
  check(route()==='/settings','connection action leads to the right setting group')
@@ -87,6 +88,10 @@ try{
    await go(path,selector)
    await pause()
    check(doc().documentElement.scrollWidth<=win().innerWidth+1,width+'px fits '+path)
+   if(path==='/home'&&width===375){
+    await wait(()=>find('.home-welcome img')?.naturalWidth===960,'overview editorial image loads')
+    check(find('.home-welcome').textContent.includes('在库 2 条物品'),'overview keeps the real inventory count beside the artwork')
+   }
   }
  }
  check([...doc().querySelectorAll('.settings-group-nav button')].every(el=>el.getBoundingClientRect().height>=44),'settings touch targets are at least 44px')

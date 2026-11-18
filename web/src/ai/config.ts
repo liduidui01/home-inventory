@@ -32,6 +32,17 @@ export function inferredRelayPreset(profile:Pick<AiProfile,'base_url'|'protocol'
  return AI_RELAY_PRESETS.find(p=>p.base_url===profile.base_url&&p.protocol===profile.protocol&&
   (p.id==='hx-gpt'||p.id==='hx-chat'||p.model_catalog_mode===(profile.model_catalog_mode??'standard')))
 }
+
+export function fixedAiConnectionNames(profiles:readonly AiProfile[]):Map<string,'Cherry'|'HX'>{
+ const fixed=new Map<string,'Cherry'|'HX'>()
+ for(const [id,preset,name] of [['builtin_cherry','gptch-deepseek','Cherry'],['builtin_hx','hx-chat','HX']] as const){
+  // Upgrades can retain the profile that was saved before the built-in IDs existed.
+  const matches=profiles.filter(profile=>inferredRelayPreset(profile)?.id===preset)
+  const profile=matches.find(value=>value.id===id)??matches[0]
+  if(profile)fixed.set(profile.id,name)
+ }
+ return fixed
+}
 export function preferredInitialModel(profile:AiProfile,models:AiModel[]):string|undefined{
  if(profile.model)return
  if(isHxGpt(profile))return models.find(model=>model.id==='gpt-6.1-sol')?.id

@@ -20,6 +20,7 @@ import type {AiMode} from '../ai/types'
 import type {AiReceipt} from '../ai/business'
 import type {DailyConversation} from '../ai/history'
 import {confirmAction} from '../lib/confirm'
+import homeOrganizer from '../assets/home-tray-line-art.webp'
 
 const props=withDefaults(defineProps<{mode?:AiMode}>(),{mode:'daily'})
 const route=useRoute(),router=useRouter()
@@ -131,7 +132,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
 <template>
  <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
-  <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
+  <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div><img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
     <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
@@ -153,7 +154,8 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     </header>
     <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
     <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
-     <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length}">
+     <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length,'has-welcome-art':!isSetup&&!messages.length}">
+      <div class="ai-welcome-copy">
       <template v-if="!connectionReady">
        <h3>{{profile?.has_key?'选择模型，开始对话':'先连接 AI 服务'}}</h3>
        <p>{{profile?.has_key?'在下方选择可用的模型和推理强度。':'连接后可以查库存、记购买和准备清单。'}}</p>
@@ -170,6 +172,8 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
         </template>
        </div>
       </template>
+      </div>
+      <img v-if="!isSetup&&!messages.length" class="ai-welcome-art" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/>
      </div>
      <AiInsights v-if="!isSetup" @question="inventoryExample"/>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">

@@ -10,7 +10,7 @@
   vault.set('seeded','synthetic-stored-secret-never-public')
  }
  if(scenario==='hx-legacy'){
-  config={version:2,active_profile_id:'hx-legacy',profiles:[{id:'hx-legacy',name:'HX',provider:'openai',protocol:'chat_completions',base_url:'https://ai.maok.shop/v1',model:'gpt-6.1-sol',compatibility_mode:false,has_key:true,reasoning:{mode:'default'},model_catalog:[]}]}
+  config={version:2,active_profile_id:'hx-legacy',profiles:[{id:'hx-legacy',name:'OpenAI 连接',provider:'openai',protocol:'chat_completions',base_url:'https://ai.maok.shop/v1',model:'gpt-6.1-sol',compatibility_mode:false,has_key:true,reasoning:{mode:'default'},model_catalog:[]}]}
   vault.set('hx-legacy','synthetic-hx-legacy')
  }
  if(scenario==='private-defaults'||scenario==='cherry-deepseek'){

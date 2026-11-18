@@ -1,7 +1,7 @@
 import {computed,ref,watch} from 'vue'
 import {api,state,ready,pendingWrites,today} from '../store'
 import {aiCommand,getAiSupport} from './native'
-import {normalizeAiConfig,normalizeAiProfile} from './config'
+import {fixedAiConnectionNames,normalizeAiConfig,normalizeAiProfile} from './config'
 import {buildStructuredRequest} from './protocol'
 import {parseAiAnswer} from './protocol'
 import {queryHousehold} from './household'
@@ -99,7 +99,8 @@ async function run(trigger:InsightTrigger){
   if(signal.aborted||disposed)return
   const current=normalizeAiConfig(await aiCommand('config.get')),selected=current.profiles.find(p=>p.id===current.active_profile_id)
   if(!selected||fingerprint(selected)!==source||(await queryHouseholdContext()).generation!==gen)return
-  const result=readResult({...JSON.parse(parseAiAnswer(profile.protocol,response.response)),generated_at:new Date().toISOString(),source:profile.name+' / '+profile.model,coverage})!
+  const connectionName=fixedAiConnectionNames(config.profiles).get(profile.id)??profile.name
+  const result=readResult({...JSON.parse(parseAiAnswer(profile.protocol,response.response)),generated_at:new Date().toISOString(),source:connectionName+' / '+profile.model,coverage})!
   await updateState(next=>{next.result=result;next.last_hash=dataHash;next.last_source=source});insightNotice.value='建议与习惯摘要已更新。'
  }catch(error){if(!signal.aborted){failed=true;startupPending=false;retryAfter=now+DAY;reportError(error)}}finally{
   if(signal.aborted||(!sent&&!failed)){startupPending=wasStartupPending;await updateState(next=>{if(next.last_attempt===now)next.last_attempt=previousAttempt}).catch(()=>{})}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onMounted,onBeforeUnmount,ref,watch} from 'vue'
-import {Bot,Plus,Trash2,RefreshCw,ArrowLeft,ArrowRight,Check,Eye,EyeOff,PlugZap,Info,TriangleAlert} from 'lucide-vue-next'
+import {Bot,Layers3,MessageCircle,Plus,Trash2,RefreshCw,ArrowLeft,ArrowRight,Check,Eye,EyeOff,PlugZap,Info,TriangleAlert} from 'lucide-vue-next'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import AiHabitProfile from './AiHabitProfile.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
@@ -8,9 +8,9 @@ import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,foregro
 import AiGuide from './AiGuide.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import {aiCommand,getAiSupport} from '../ai/native'
-import {AI_PRESETS,canKeepAiKey,createAiProfile,draftAiProfile,normalizeAiBaseUrl,normalizeAiConfig,parseAiModels,prepareAiConfig,AI_RELAY_PRESETS,AI_PROTOCOL_LABELS,aiRequestUrl,inferredRelayPreset,preferredInitialModel,suggestAiBaseUrl} from '../ai/config'
+import {AI_PRESETS,canKeepAiKey,createAiProfile,draftAiProfile,fixedAiConnectionNames,normalizeAiBaseUrl,normalizeAiConfig,parseAiModels,prepareAiConfig,AI_RELAY_PRESETS,AI_PROTOCOL_LABELS,aiRequestUrl,inferredRelayPreset,preferredInitialModel,suggestAiBaseUrl} from '../ai/config'
 import {AiError,aiMessage} from '../ai/errors'
-import {AI_MODEL_RECOMMENDATIONS,AI_MODELS_VERIFIED_AT,aiReasoningOptions,effectiveAiVendor,normalizeAiReasoning} from '../ai/models'
+import {AI_MODEL_RECOMMENDATIONS,AI_MODELS_VERIFIED_AT,aiModelChoices,aiReasoningOptions,effectiveAiVendor,normalizeAiReasoning} from '../ai/models'
 import type {AiConfig,AiModel,AiProfileDraft,AiProvider,AiRawResponse,AiSupport,AiProtocol} from '../ai/types'
 import {confirmAction} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
@@ -25,6 +25,7 @@ const route=useRoute(),mobileDetail=ref(false),keyVisible=ref(false),presetChoic
 const connectionTester=useAiConnectionTest()
 const {result:connectionTest,controller:testing,elapsed:testElapsed,label:testLabel}=connectionTester
 const testButton=ref<HTMLButtonElement>()
+const keyField=ref<HTMLInputElement>(),replaceKeyButton=ref<HTMLButtonElement>()
 const profileTab=computed(()=>route.query.ai==='habits')
 function clearTest(){tested.value=null;connectionTester.clear()}
 async function selectAiTab(value:string){if(!busy.value)await insightsRouter.push({query:{...route.query,ai:value}})}
@@ -49,6 +50,14 @@ const testedCurrent=computed(()=>!!selected.value&&!dirty.value&&tested.value?.i
 const protocolHelp=computed(()=>selected.value?{responses:'教程写 wire_api="responses" 或 /v1/responses 时选择。',chat_completions:'教程写 OpenAI 兼容聊天或 /chat/completions 时选择。',anthropic_messages:'教程写 ANTHROPIC_BASE_URL、Anthropic Messages 或 /v1/messages 时选择。'}[selected.value.protocol]:'')
 
 const selected=computed(()=>profiles.value.find(p=>p.id===editingId.value))
+const fixedNames=computed(()=>fixedAiConnectionNames(saved.value?.profiles??[]))
+const fixedName=computed(()=>fixedNames.value.get(editingId.value))
+const displayedProfiles=computed(()=>{
+ const profilesById=new Map(profiles.value.map(profile=>[profile.id,profile]))
+ const builtIn=[...fixedNames.value.keys()].flatMap(id=>profilesById.get(id)??[])
+ return [...builtIn,...profiles.value.filter(profile=>!fixedNames.value.has(profile.id))]
+})
+const modelChoices=computed(()=>aiModelChoices(models.value,selected.value?.model))
 const serviceChoice=computed(()=>selected.value?(presetChoice.value[selected.value.id]??selected.value.provider):'')
 const isAdditionalService=computed(()=>addServices.some(service=>service===serviceChoice.value))
 const supportsV2=computed(()=>support.value?.capabilities?.version===2&&support.value.capabilities.features?.includes('reasoning'))
@@ -126,7 +135,24 @@ function selectProtocol(event:Event){const p=selected.value;if(!p)return;const v
 function applySuggestion(){const correction=suggestion.value,p=selected.value;if(p&&correction){p.base_url=correction.base_url;p.protocol=correction.protocol;protocolConfirmed.value[p.id]=true;if(p.protocol!=='anthropic_messages')p.auth_type='bearer'}}
 async function backToConnections(){if(busy.value||!await discardEdits())return;mobileDetail.value=false}
 async function saveAndFetch(){if(await save())await fetchModels()}
-async function saveSettings(){if(selected.value?.key_action==='replace')await saveAndFetch();else await save()}
+async function editFixedKey(){
+ if(!selected.value||!fixedName.value||busy.value)return
+ selected.value.key_action='replace';message.value=''
+ await nextTick();keyField.value?.focus()
+}
+async function cancelFixedKey(){
+ if(!selected.value||!fixedName.value||busy.value)return
+ selected.value.api_key='';selected.value.key_action='keep';error.value='';keyVisible.value=false
+ await nextTick();replaceKeyButton.value?.focus()
+}
+async function saveSettings(){
+ if(fixedName.value){
+  if(selected.value?.key_action!=='replace'||!selected.value.api_key.trim()||!await save())return
+  message.value='密钥已保存。'
+  await nextTick();replaceKeyButton.value?.focus()
+ }else if(selected.value?.key_action==='replace')await saveAndFetch()
+ else await save()
+}
 async function testConnection(){
  const p=selected.value,stored=saved.value?.profiles.find(value=>value.id===p?.id)
  if(!p||!stored||busy.value||dirty.value||!p.has_key||!p.model)return
@@ -143,9 +169,10 @@ async function useHxChat(){
  p.models_fetched_at=null
  presetChoice.value[p.id]='hx-chat'
  if(await save()){
-  message.value='已切换到 HX 的 Chat Completions。可以重新测试连接。'
+  message.value='已切换到 HX 的 Chat Completions。可在 AI 助手中测试连接。'
   await nextTick()
-  testButton.value?.focus()
+  const focusTarget=replaceKeyButton.value??testButton.value
+  focusTarget?.focus()
  }
 }
 
@@ -229,20 +256,20 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
   <div v-if="configurable" class="relay-workspace" :class="{'has-detail':mobileDetail}">
    <aside class="relay-connections" aria-label="AI 连接列表">
     <h3 class="relay-list-heading">我的连接</h3>
-    <button v-for="p in profiles" :key="p.id" type="button" class="relay-profile" :class="{'is-selected':p.id===editingId}" :aria-current="p.id===editingId?'true':undefined" :disabled="busy" @click="chooseProfile(p.id)"><span class="relay-avatar"><Bot :size="20" aria-hidden="true"/></span><span><strong>{{p.name||'未命名连接'}}</strong><small>{{p.id===activeId?'当前使用 · ':''}}{{p.has_key?'已保存密钥':'尚未设置密钥'}}</small></span></button>
+    <button v-for="p in displayedProfiles" :key="p.id" type="button" class="relay-profile" :class="{'is-selected':p.id===editingId}" :aria-current="p.id===editingId?'true':undefined" :disabled="busy" @click="chooseProfile(p.id)"><span class="relay-avatar" aria-hidden="true"><Layers3 v-if="fixedNames.get(p.id)==='HX'" :size="19"/><MessageCircle v-else-if="fixedNames.get(p.id)==='Cherry'" :size="19"/><Bot v-else :size="19"/></span><span><strong>{{fixedNames.get(p.id)||p.name||'未命名连接'}}</strong><small>{{p.id===activeId?'当前使用 · ':''}}{{p.has_key?'已保存密钥':'尚未设置密钥'}}</small></span></button>
     <div v-if="!profiles.length" class="relay-list-empty"><Bot :size="30" aria-hidden="true"/><h3>连接你的第一个模型</h3><p>密钥保存在本机。先选择你使用的站点，再按提示填写。</p></div>
     <button type="button" class="button secondary relay-add" :disabled="busy||profiles.length>=50" @click="addProfile"><Plus :size="16" aria-hidden="true"/>添加连接</button>
     <p class="muted small relay-local-note">连接和密钥仅保存在当前设备。</p>
    </aside>
-   <form v-if="selected" class="ai-config-form relay-detail" @submit.prevent="saveSettings">
+   <form v-if="selected" class="ai-config-form relay-detail" :class="{'relay-fixed':fixedName}" @submit.prevent="saveSettings">
     <button type="button" class="relay-back" :disabled="busy" @click="backToConnections"><ArrowLeft :size="18" aria-hidden="true"/>连接列表</button>
     <header class="relay-detail-heading">
-     <h3>{{selected.name||'新的 AI 连接'}}</h3>
-     <span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'未保存':selected.has_key&&selected.model?'尚未测试':selected.has_key?'待选模型':'待填密钥'}}</span>
+     <h3>{{fixedName||selected.name||'新的 AI 连接'}}</h3>
+     <span v-if="!fixedName" class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'未保存':selected.has_key&&selected.model?'尚未测试':selected.has_key?'待选模型':'待填密钥'}}</span>
     </header>
     <fieldset class="plain-fieldset" :disabled="busy">
-      <label class="standalone-field"><span>服务</span><select name="ai-provider" :value="serviceChoice" @change="preset"><option disabled value="">选择服务</option><option v-if="serviceChoice&&!isAdditionalService" :value="serviceChoice">{{presetInfo?.label??AI_PRESETS[selected.provider].label}}</option><option v-for="service in addServices" :key="service" :value="service">{{serviceLabel[service]}}</option></select></label>
-     <details class="relay-address" :open="!simpleService"><SettingsDisclosure><strong>地址与协议</strong><span class="relay-address-label">{{selected.base_url}}</span></SettingsDisclosure><div class="relay-section">
+      <label v-if="!fixedName" class="standalone-field"><span>服务</span><select name="ai-provider" :value="serviceChoice" @change="preset"><option disabled value="">选择服务</option><option v-if="serviceChoice&&!isAdditionalService" :value="serviceChoice">{{presetInfo?.label??AI_PRESETS[selected.provider].label}}</option><option v-for="service in addServices" :key="service" :value="service">{{serviceLabel[service]}}</option></select></label>
+     <details v-if="!fixedName" class="relay-address" :open="!simpleService"><SettingsDisclosure><strong>地址与协议</strong><span class="relay-address-label">{{selected.base_url}}</span></SettingsDisclosure><div class="relay-section">
       <label class="standalone-field"><span>连接名称</span><input v-model="selected.name" name="ai-name" maxlength="80" required autocomplete="off" placeholder="方便你区分的名称"/></label>
       <label class="standalone-field"><span>接口类型</span><select name="ai-protocol" :value="protocolConfirmed[selected.id]?selected.protocol:''" @change="selectProtocol"><option disabled value="">按服务文档明确选择</option><option value="responses" :disabled="selected.provider==='qwen'">Responses</option><option value="chat_completions">Chat Completions</option><option v-if="supportsV3" value="anthropic_messages" :disabled="selected.provider==='qwen'">Anthropic Messages</option></select><small class="muted">{{protocolConfirmed[selected.id]?protocolHelp:'看文档中的请求路径判断；同名模型不代表同一种接口。右上角配置指南有对照表。'}}</small></label>
       <label class="standalone-field"><span>API 前缀</span><input v-model="selected.base_url" name="ai-base-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://example.com/v1"/><small class="muted">填写接入文档中的 API 前缀，保留专用路径；不填写登录页或教程网址。</small></label>
@@ -251,23 +278,36 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
       <p v-if="selected.provider==='qwen'" class="muted small">从百炼控制台复制所属地域与业务空间的完整兼容地址，保留 /compatible-mode/v1。</p>
      </div></details>
      <div class="relay-section relay-key-fields">
-      <label v-if="selected.has_key||!simpleService" class="standalone-field"><span>密钥处理</span><select v-model="selected.key_action" name="ai-key-action"><option value="keep">{{selected.has_key?'保留已保存的密钥':'暂不设置密钥'}}</option><option value="replace">填写或替换密钥</option><option value="clear">清除已保存的密钥</option></select></label>
+      <div v-if="fixedName&&selected.key_action!=='replace'" class="relay-key-status">
+       <div><strong>API 密钥</strong><small>{{selected.has_key?'已保存在这台设备':'尚未设置'}}</small></div>
+       <button ref="replaceKeyButton" type="button" class="button secondary" @click="editFixedKey">{{selected.has_key?'更换密钥':'填写密钥'}}</button>
+      </div>
+      <label v-if="!fixedName&&(selected.has_key||!simpleService)" class="standalone-field"><span>密钥处理</span><select v-model="selected.key_action" name="ai-key-action"><option value="keep">{{selected.has_key?'保留已保存的密钥':'暂不设置密钥'}}</option><option value="replace">填写或替换密钥</option><option value="clear">清除已保存的密钥</option></select></label>
       <div v-if="selected.key_action==='replace'" class="standalone-field">
        <label class="relay-field-label" for="relay-api-key">API 密钥</label>
        <div class="relay-input-action">
-        <input id="relay-api-key" v-model="selected.api_key" name="ai-api-key" :type="keyVisible?'text':'password'" maxlength="8192" autocomplete="new-password" spellcheck="false" autocapitalize="none" placeholder="粘贴 API 密钥" required/>
+        <input id="relay-api-key" ref="keyField" v-model="selected.api_key" name="ai-api-key" :type="keyVisible?'text':'password'" maxlength="8192" autocomplete="new-password" spellcheck="false" autocapitalize="none" placeholder="粘贴新密钥" required/>
         <button type="button" class="icon-button" :aria-label="keyVisible?'隐藏新输入的密钥':'显示新输入的密钥'" @click="keyVisible=!keyVisible"><EyeOff v-if="keyVisible" :size="18" aria-hidden="true"/><Eye v-else :size="18" aria-hidden="true"/></button>
        </div>
       </div>
       <p v-else-if="selected.key_action==='clear'" class="relay-field-note">保存后清除此连接的本机密钥。</p>
-      <button type="button" v-if="selected.key_action==='replace'" class="button primary relay-fetch" :disabled="!protocolConfirmed[selected.id]||!selected.api_key.trim()" @click="saveAndFetch"><RefreshCw :size="16" aria-hidden="true"/>连接并获取模型</button>
+      <div v-if="fixedName&&selected.key_action==='replace'" class="ai-save-actions">
+       <button type="button" class="button secondary" @click="cancelFixedKey">取消</button>
+       <button type="submit" class="button primary" :disabled="!selected.api_key.trim()">保存密钥</button>
+      </div>
+      <button type="button" v-else-if="selected.key_action==='replace'" class="button primary relay-fetch" :disabled="!protocolConfirmed[selected.id]||!selected.api_key.trim()" @click="saveAndFetch"><RefreshCw :size="16" aria-hidden="true"/>连接并获取模型</button>
 
      </div>
+     <details v-if="fixedName" :key="selected.id" class="relay-address">
+      <SettingsDisclosure>地址与协议</SettingsDisclosure>
+      <dl class="relay-readonly"><dt>API 地址</dt><dd>{{selected.base_url}}</dd><dt>接口协议</dt><dd>{{AI_PROTOCOL_LABELS[selected.protocol]}}</dd></dl>
+     </details>
+     <template v-else>
      <div class="relay-section relay-model-fields">
       <div class="standalone-field">
        <label class="relay-field-label" for="relay-model-choice">模型 <small v-if="models.length">{{models.length}} 个可选</small></label>
        <div class="relay-input-action">
-        <select id="relay-model-choice" v-model="selected.model" name="ai-model-choice" :title="selected.model"><option value="">选择模型</option><option v-if="selected.model&&!models.some(m=>m.id===selected?.model)" :value="selected.model">{{selected.model}}</option><option v-for="model in models" :key="model.id" :value="model.id">{{model.name===model.id?model.id:model.name+' · '+model.id}}</option></select>
+        <select id="relay-model-choice" v-model="selected.model" name="ai-model-choice" :title="selected.model"><option value="">选择模型</option><option v-for="model in modelChoices" :key="model.id" :value="model.id">{{model.name}}</option></select>
         <button type="button" class="icon-button" :disabled="!canFetchModels" aria-label="刷新模型" title="刷新模型" @click="fetchModels"><RefreshCw :size="17" aria-hidden="true"/></button>
        </div>
       </div>
@@ -289,6 +329,7 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
       <button class="button" :class="dirty?'primary':'secondary'" type="submit" :disabled="!dirty">保存 AI 配置</button>
       <button ref="testButton" class="button" :class="!dirty&&selected.has_key&&selected.model?'primary':'secondary'" type="button" :disabled="dirty||!selected.has_key||!selected.model" @click="testConnection" aria-describedby="relay-test-note"><PlugZap :size="16" aria-hidden="true"/>测试连接</button>
      </div>
+     </template>
     </fieldset>
     <p v-if="error" class="relay-field-error" role="alert"><TriangleAlert :size="16" aria-hidden="true"/>{{error}}</p>
     <p v-if="message" class="relay-field-note relay-save-feedback" role="status">{{message}}</p>
@@ -302,7 +343,7 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
      <button v-if="testing" type="button" class="button secondary" @click="testing?.abort()">停止测试</button>
      <button v-else-if="canUseHxChat" type="button" class="button secondary" @click="useHxChat">切换到 HX 兼容接口</button>
     </div>
-    <footer class="relay-footer">
+    <footer v-if="!fixedName" class="relay-footer">
      <p id="relay-test-note" class="relay-test-note">测试只发送固定内容，可能消耗少量模型额度。</p>
      <RouterLink v-if="selected.has_key&&!dirty" class="relay-return" to="/assistant">回到 AI 助手<ArrowRight :size="16" aria-hidden="true"/></RouterLink>
     </footer>
@@ -391,6 +432,7 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
  background: var(--green-soft);
  color: var(--green-dark);
 }
+.relay-avatar svg { stroke-width: 1.75; }
 .relay-add { width: 100%; margin-top: 12px; }
 .relay-local-note, .relay-list-empty p { margin: 12px 8px 0; font-size: .8125rem; line-height: 1.55; }
 .relay-list-empty { color: var(--muted); padding-top: 6px; }
@@ -420,6 +462,15 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
 }
 .relay-state.is-tested { color: var(--green-dark); }
 .relay-detail fieldset { display: grid; gap: var(--relay-field-gap); }
+.relay-fixed .relay-key-fields { padding: 14px 16px; border-radius: var(--control-radius); background: var(--surface-muted); }
+.relay-key-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.relay-key-status strong, .relay-key-status small { display: block; }
+.relay-key-status small { margin-top: 2px; color: var(--muted); font-size: .8125rem; }
+.relay-fixed .ai-save-actions { justify-content: flex-end; }
+.relay-fixed .relay-address { padding-inline: 4px; }
+.relay-readonly { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 14px; margin: 0; padding: 4px 0 14px; font-size: .875rem; }
+.relay-readonly dt { color: var(--muted); }
+.relay-readonly dd { margin: 0; overflow-wrap: anywhere; }
 .relay-section { display: grid; align-items: start; gap: var(--relay-field-gap); min-width: 0; }
 .relay-model-fields { padding-top: 16px; border-top: 1px solid var(--line); }
 .relay-detail .standalone-field { align-content: start; gap: 6px; min-width: 0; }

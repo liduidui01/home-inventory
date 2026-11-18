@@ -1,5 +1,12 @@
 import {AiError} from './errors'
-import type {AiProfile,AiProtocol,AiReasoning,AiVendor} from './types'
+import type {AiModel,AiProfile,AiProtocol,AiReasoning,AiVendor} from './types'
+
+export function aiModelChoices(catalog:readonly AiModel[],current=''):AiModel[]{
+ const items=current&&!catalog.some(model=>model.id===current)?[{id:current,name:current},...catalog]:catalog
+ const names=new Map<string,number>()
+ for(const model of items){const name=model.name.toLowerCase();names.set(name,(names.get(name)??0)+1)}
+ return items.map(model=>(names.get(model.name.toLowerCase())??0)>1?{id:model.id,name:model.id}:model)
+}
 
 export const AI_MODELS_VERIFIED_AT='2026-11-06'
 const OPENAI='https://developers.openai.com/api/docs/models/'
