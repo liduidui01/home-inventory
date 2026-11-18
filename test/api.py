@@ -19,6 +19,7 @@ import urllib.request
 ROOT=Path(__file__).resolve().parents[1]
 COUNT=0
 TOKENS={}
+DATABASES={}
 
 def check(value,message):
     global COUNT
@@ -57,6 +58,7 @@ if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/assi
         process=subprocess.Popen(['php','-S',f'127.0.0.1:{port}','-t','public',str(router or ROOT/'router.php')],cwd=ROOT,env=dict(os.environ,HOME_INVENTORY_DATA=directory,HOME_INVENTORY_OWNER_TOKEN=token),stdout=log,stderr=log)
         url=f'http://127.0.0.1:{port}'
         TOKENS[url]=token
+        DATABASES[url]=directory
         local=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
             for _ in range(100):
@@ -67,7 +69,25 @@ if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/assi
             yield url,Path(directory)
         except Exception:
             log.flush();print((Path(directory)/'server.log').read_text()[-5000:]);raise
-        finally:process.terminate();process.wait(timeout=10);log.close();TOKENS.pop(url,None)
+        finally:process.terminate();process.wait(timeout=10);log.close();TOKENS.pop(url,None);DATABASES.pop(url,None)
+
+def seed_legacy_invite(url, name):
+    """Prepare a pre-upgrade membership in the temporary server database."""
+    program = r'''require 'server/Store.php';
+    $s=new Household\Store($argv[1]);echo json_encode($s->invite(['name'=>$argv[2]]),JSON_THROW_ON_ERROR);'''
+    return json.loads(subprocess.check_output(['php', '-r', program, DATABASES[url], name], cwd=ROOT))
+
+def seed_legacy_member(url, name):
+    invite=seed_legacy_invite(url,name)
+    session=secrets.token_hex(24)
+    program = r'''require 'server/Store.php';
+    $s=new Household\Store($argv[1]);$member=$s->join($argv[2])['member_id'];
+    session_save_path($argv[1]);session_id($argv[3]);session_start();
+    $_SESSION=['principal_id'=>$member,'member_id'=>$member,'owner'=>false];session_write_close();'''
+    subprocess.run(['php','-r',program,DATABASES[url],invite['token'],session],cwd=ROOT,check=True)
+    member=Client(url,owner=False)
+    member.opener.addheaders=[('Cookie','HOUSEHOLDSID='+session)]
+    return invite,member
 
 class Client:
     def __init__(self,url,owner=True):
@@ -115,12 +135,14 @@ def run(url):
     check(len(listing()['entries'])==2 and listing()['entries'][0]['checked']==1,'combined checklist links inventory and supports manually written tasks')
     c.call(f'/lists/{list_id}/reset',{})
     check(not any(e['checked'] for e in listing()['entries']),'checklist reset preserves entries and clears checks')
-    invite=c.call('/family/invite',{'name':'小林'},status=201);check(len(invite['token'])==48,'family invite has a local shareable token')
-    other=Client(url);other.call('/invitations/'+invite['token'],{})
-    check(other.state()['current_member_id']!=c.state()['current_member_id'],'invited family member has a separate browser identity')
+    check(c.call('/family/invite',{'name':'小林'},status=410)['code']=='INVITATION_RETIRED','new invitations are retired')
+    invite,other=seed_legacy_member(url,'旧成员')
+    check(other.state()['current_member_id']!=c.state()['current_member_id'],'an existing member session still has its original identity')
     other.call('/items',{'name':'家人新增的钥匙','quantity':1},status=201)
     check(any(i['name']=='家人新增的钥匙' for i in c.state()['items']),'family members see and edit the same inventory')
     other.call('/items/'+str(item),dict(data,category='新的分类'),'PUT')
+    check(other.call('/family/me',{'name':'小林'},'PUT')['id']==invite['member_id'],'a member can change their own nickname')
+    other.call('/family/me',{'id':1,'name':'错误的目标'},'PUT',status=422)
     check(current()['updated_by_name']=='小林' and c.call(f'/items/{item}/history')[0]['member_name']=='小林','changes record the actual family member')
     once=c.call('/reminders',{'name':'保险续期','due_date':date(0),'period_unit':'none'},status=201)['id']
     c.call(f'/reminders/{once}/complete',{'renew_date':date(365)})

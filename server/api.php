@@ -31,6 +31,8 @@ function validateAiDocumentTypes(mixed $typed):void{
 }
 try{
     if(!str_starts_with($path,'/api/v1/'))respond(['error'=>'接口不存在'],404);
+    if($path==='/api/v1/family/invite'||str_starts_with($path,'/api/v1/invitations/'))
+        respond(['error'=>'家庭邀请已停用。请在设备与通知中扫码连接。','code'=>'INVITATION_RETIRED'],410);
     if(!in_array($method,['GET','HEAD'],true)){
         $origin=$_SERVER['HTTP_ORIGIN']??'';$expected=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off'?'https://':'http://').($_SERVER['HTTP_HOST']??'');
         if($origin!==''&&$origin!==$expected)respond(['error'=>'不允许来自其他网站的修改请求'],403);
@@ -54,9 +56,8 @@ try{
     $runtimeToken=getenv('HOME_INVENTORY_OWNER_TOKEN')?:'';
     $owner=($_SESSION['owner']??false)===true&&strlen($runtimeToken)>=48&&is_string($_SESSION['owner_issuer']??null)&&hash_equals(hash('sha256',$runtimeToken),$_SESSION['owner_issuer']);
     if(($_SESSION['owner']??false)===true&&!$owner)$_SESSION=[];
-    $invitationRoute=(bool)preg_match('#^/api/v1/invitations/[a-f0-9]{48}$#',$path);
-    if(!$owner&&!$invitationRoute){
-        if(!isset($_SESSION['principal_id']))respond(['error'=>'请从电脑管理端打开，或使用有效邀请加入','code'=>'AUTH_REQUIRED'],401);
+    if(!$owner){
+        if(!isset($_SESSION['principal_id']))respond(['error'=>'请从电脑应用打开','code'=>'AUTH_REQUIRED'],401);
         if(!$store->memberActive((int)$_SESSION['principal_id'])){$_SESSION=[];session_destroy();respond(['error'=>'你已被移出家庭，无法继续访问电脑数据','code'=>'MEMBER_REMOVED'],403);}
         $store->memberId=(int)$_SESSION['principal_id'];
     }
@@ -70,9 +71,10 @@ try{
     if($path==='/api/v1/sync/undo'&&$method==='POST'){$requireOwner();respond($store->undoSnapshot((string)($body['expected_revision']??'')));}
     if(preg_match('#^/api/v1/sync/devices/([a-f0-9]{32})$#',$path,$m)&&$method==='DELETE'){$requireOwner();respond($store->unbindDevice($m[1]));}
     $member=$store->memberId;
+    $principal=$owner?1:(int)($_SESSION['principal_id']??0);
     // Release the file lock before database work; family members can browse concurrently.
     session_write_close();
-    $setMember=function(int $id,bool $joining=false):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;if($joining){$_SESSION['principal_id']=$id;$_SESSION['owner']=false;}session_write_close();};
+    $setMember=function(int $id):void{session_start();session_regenerate_id(true);$_SESSION['member_id']=$id;session_write_close();};
     if($path==='/api/v1/ui/context'&&$method==='GET')respond($store->uiContext());
     if($path==='/api/v1/ui/actions'&&$method==='POST')respond($store->uiCommit($body));
     if(preg_match('#^/api/v1/ui/actions/([a-zA-Z0-9_-]{1,80})(/undo|/cancel)?$#',$path,$m)){
@@ -115,7 +117,7 @@ try{
         if($method==='POST'&&($m[2]??null)==='/undo')respond($store->undoAiAction($m[1],$body));
     }
     if($method==='GET'&&$path==='/api/v1/state'){
-        $state=$store->state();$state['can_manage_members']=$owner;$json=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+        $state=$store->state();$state['can_manage_members']=$owner;$state['self_member_id']=$principal;$json=json_encode($state,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
         $etag='"'.hash('sha256',$json).'"';
         header('ETag: '.$etag);
         // Conditional requests are kept in application memory, never in an HTTP cache.
@@ -152,10 +154,9 @@ try{
     if($method==='POST'&&$path==='/api/v1/lists')respond($store->householdAudit('lists','save',null,fn()=>$store->saveList($body)),201);
     if(preg_match('#^/api/v1/lists/([1-9][0-9]*)(?:/(entries|reset))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->householdAudit('lists','save',(int)$m[1],fn()=>$store->saveList($body,(int)$m[1])));if($method==='DELETE'&&empty($m[2]))respond($store->householdAudit('lists','delete',(int)$m[1],fn()=>$store->deleteList((int)$m[1])));if($method==='POST'&&($m[2]??'')==='entries')respond($store->householdAudit('list_entries','create',null,fn()=>$store->saveListEntry((int)$m[1],$body)),201);if($method==='POST'&&($m[2]??'')==='reset')respond($store->householdAudit('lists','reset',(int)$m[1],fn()=>$store->resetList((int)$m[1])));}
     if(preg_match('#^/api/v1/list-entries/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->householdAudit('list_entries','check',(int)$m[1],fn()=>$store->toggleEntry((int)$m[1],$body)));if($method==='DELETE')respond($store->householdAudit('list_entries','delete',(int)$m[1],fn()=>$store->deleteEntry((int)$m[1])));}
-    if($method==='POST'&&$path==='/api/v1/family/invite'){$requireOwner();respond($store->invite($body),201);}
+    if($method==='PUT'&&$path==='/api/v1/family/me')respond($store->renameSelf($principal,$body));
     if($method==='DELETE'&&preg_match('#^/api/v1/family/members/([1-9][0-9]*)$#',$path,$m)){$requireOwner();respond($store->removeMember((int)$m[1]));}
     if($method==='POST'&&$path==='/api/v1/family/switch'){$requireOwner();$r=$store->switchMember($body);$setMember($r['member_id']);respond($r);}
-    if(preg_match('#^/api/v1/invitations/([a-f0-9]{48})$#',$path,$m)){if($method==='GET')respond($store->invitation($m[1]));if($method==='POST'){$r=$store->join($m[1]);$setMember($r['member_id'],true);respond($r);}}
     if($method==='GET'&&$path==='/api/v1/backup')respond($owner?$store->backup():$store->sharedBackup());
     if($method==='POST'&&$path==='/api/v1/backup/restore'){$requireOwner();respond($store->restore($body));}
     if($method==='POST'&&in_array($path,['/api/v1/household-import/preview','/api/v1/household-import/commit'],true)){

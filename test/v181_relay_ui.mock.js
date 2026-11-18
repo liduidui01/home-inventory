@@ -1,12 +1,18 @@
 // Test-router-only CEF v3 bridge. Credentials and responses are synthetic.
 (() => {
  const scenario=new URL(location.href).searchParams.get('scenario')||'empty'
- history.replaceState(null,'','/settings?section=ai')
+ history.replaceState(null,'',scenario==='assistant'?'/':'/settings?section=ai')
  const copy=value=>JSON.parse(JSON.stringify(value)),vault=new Map(),catalog=[{id:'relay/gpt-exact:2026',name:'家庭 GPT 精确型号'},{id:'claude-exact:2026',name:'家庭 Claude 精确型号'},{id:'claude-antigravity:exact',name:'Antigravity 精确型号'}]
- let config={version:3,active_profile_id:null,profiles:[]}
+ let config={version:3,active_profile_id:null,profiles:[]},chat={version:4,conversations:[]}
  if(scenario==='seeded'){
   config={version:3,active_profile_id:'seeded',profiles:[{id:'seeded',name:'合成 Claude 连接',provider:'custom',protocol:'anthropic_messages',base_url:'https://ai.maok.shop/antigravity/v1',model:'claude-exact:2026',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:'standard',reasoning:{mode:'default'},capability_provider:null,model_catalog:copy(catalog),models_fetched_at:'2026-11-13T00:00:00.000Z'}]}
   vault.set('seeded','synthetic-stored-secret-never-public')
+ }
+ if(['hx-present','assistant'].includes(scenario))catalog.unshift({id:'gpt-5.5',name:'GPT-5.5'},{id:'gpt-6.1-sol',name:'GPT-6.1 Sol'})
+ if(scenario==='assistant'){
+  const pair=(id,name,base_url,mode,model)=>({id,name,base_url,model,provider:'custom',protocol:'responses',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:mode,reasoning:{mode:'default'},capability_provider:'openai',model_catalog:copy(catalog),models_fetched_at:null})
+  config={version:3,active_profile_id:'hx',profiles:[pair('hx','HX','https://ai.maok.shop/v1','codex','gpt-6.1-sol'),pair('cherry','Cherry','https://gptch.cloud/v1','standard','gpt-5.5')]}
+  vault.set('hx','synthetic-hx');vault.set('cherry','synthetic-cherry')
  }
  const mock=window.__relayMock={calls:[],foreignFetches:0,writes:[],downloads:[],mode:'normal',release:null,getConfig:()=>copy(config),hasKey:id=>vault.has(id)}
  const originalFetch=window.fetch.bind(window)
@@ -30,8 +36,16 @@
  window.householdAi={invoke:async raw=>{
   const request=JSON.parse(raw),body=request.body||{};mock.calls.push(copy(request))
   switch(request.action){
-   case 'capabilities':return ok({version:2,actions:['capabilities','config.get','config.save','config.select','models.list','chat.generate','chat.cancel','history.load','history.save','history.clear'],features:['reasoning','model_catalog','streaming','history_v2','chat_selection','relay_v3','anthropic_messages','auth_modes','codex_models'],stream_events:['start','delta','complete','error','cancelled']})
+   case 'capabilities':return ok({version:2,actions:['capabilities','config.get','config.save','config.select','models.list','chat.generate','chat.cancel','history.load','history.save','history.clear'],features:['reasoning','model_catalog','streaming','history_v2','history_v3','history_v4','chat_selection','relay_v3','anthropic_messages','auth_modes','codex_models'],stream_events:['start','delta','complete','error','cancelled']})
    case 'config.get':return ok(copy(config))
+   case 'config.select':{
+    const p=config.profiles.find(p=>p.id===body.profile_id)
+    if(!p?.has_key)throw Error('Selection requires a saved connection')
+    p.model=body.model;p.reasoning=copy(body.reasoning);config.active_profile_id=p.id
+    return ok(copy(config))
+   }
+   case 'history.load':return ok(copy(chat))
+   case 'history.save':chat=copy(body);return ok({saved:true})
    case 'config.save':{
     if(body.version!==3)throw Error('Relay-capable UI must write schema v3')
     const profiles=body.profiles.map(p=>{
@@ -52,8 +66,8 @@
    case 'chat.generate':{
     if(mock.mode==='hold')await new Promise(resolve=>{mock.release=resolve})
     mock.release=null
-    const text=JSON.stringify({version:1,action:'ask',reply:'连接正常',document:null})
-    const response=body.request.path==='/messages'?{type:'message',role:'assistant',stop_reason:'end_turn',content:[{type:'text',text}]}:body.request.path==='/responses'?{status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}:{choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]}
+    const text=JSON.stringify(mock.reply??{version:1,action:'ask',reply:'连接正常',document:null})
+    const response=body.request.path==='/messages'?{type:'message',role:'assistant',stop_reason:'end_turn',content:[{type:'text',text}]}:body.request.path==='/responses'?{model:'returned/synthetic-model',status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}:{choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]}
     return ok({request_id:body.request_id,response})
    }
    case 'chat.cancel':return ok({request_id:body.request_id,cancelled:true})

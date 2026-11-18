@@ -50,9 +50,17 @@ class HouseholdAiHouseholdTest:HouseholdMutationTestBase(){
         call("/items","POST",obj("name" to "后登记物品","quantity" to 1,"category" to "新分类"),201)
         val before=store.revision();error("AI_UNDO_CONFLICT",call("/ai/household/rename/undo","POST",genBody(),409));assertEquals(before,store.revision())
     }
-    @Test fun permanentDeleteRequiresConfirmationAndJournalSurvives(){
-        val r=execute("new",input(op("items","create",values=obj("name" to "暖宝宝","quantity" to 2))));val id=r.getJSONArray("results").getJSONObject(0).getLong("id");val body=input(op("items","delete",id));val p=call("/ai/household/preview","POST",body);assertTrue(p.getBoolean("irreversible"));call("/ai/household/commit","POST",clone(body).put("request_id","delete").put("preview_hash",p.getString("hash")),422)
-        val deleted=execute("delete",body,true);assertNull(store.one("SELECT * FROM items WHERE id=?",id));assertFalse(deleted.getBoolean("can_undo"))
+    @Test fun permanentDeletionUsesItemPageAndJournalSurvives(){
+        val r=execute("new",input(op("items","create",values=obj("name" to "暖宝宝","quantity" to 2))))
+        val id=r.getJSONArray("results").getJSONObject(0).getLong("id")
+        val body=input(op("items","delete",id))
+        val before=store.revision()
+        call("/ai/household/preview","POST",body,422)
+        call("/ai/household/commit","POST",clone(body).put("request_id","delete").put("confirmed_delete",true),422)
+        assertEquals(before,store.revision())
+        call("/items/$id/archive","POST",JSONObject())
+        call("/items/$id","DELETE",JSONObject())
+        assertNull(store.one("SELECT * FROM items WHERE id=?",id))
         val logs=call("/ai/household/query","POST",obj("generation" to generation(),"resource" to "history","text" to "暖宝宝"));assertTrue(logs.getInt("matched_count")>0)
     }
 }

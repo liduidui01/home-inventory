@@ -241,6 +241,17 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         if(path=="/state"&&method=="GET")return state()
         if(path=="/backup"&&method=="GET")return backup()
         if(path=="/backup/restore"&&method=="POST"){restore(d);return json("restored" to true)}
+        if (path == "/family/me" && method == "PUT") {
+            require(d.length() == 1 && d.value("name") is String) { "请填写昵称" }
+            val name = text(d, "name", "昵称")
+            val id = aiMemberId()
+            exec("UPDATE members SET name=? WHERE id=?", name, id)
+            local("paired-member")?.let { saved ->
+                val identity = JSONObject(saved)
+                if (identity.optLong("id") == id) putLocal("paired-member", identity.put("name", name).toString())
+            }
+            return json("id" to id, "name" to name)
+        }
         if(path=="/settings"&&method=="PUT") {
             val name=text(d,"family_name","家庭名称");val days=integer(d.value("reminder_days",7),0,"提前提醒天数")
             exec("INSERT OR REPLACE INTO settings(key,value) VALUES('family_name',?)",name)
@@ -248,7 +259,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             if(d.has("units"))exec("INSERT OR REPLACE INTO settings(key,value) VALUES('units',?)",validatedUnits(d.get("units")).toString())
             return json("saved" to true)
         }
-        if(path.startsWith("/family/")||path.startsWith("/invitations/"))throw Forbidden("成员管理仅限电脑管理端，请在电脑上邀请或移除成员")
+        if(path.startsWith("/family/")||path.startsWith("/invitations/"))throw Forbidden("请在设备与通知中扫码连接。已有成员可在电脑上管理。")
         if(path=="/sync/status"&&method=="GET")return json("revision" to revision(),"recovery" to recoveryInfo(),"devices" to JSONArray())
         if(path=="/sync/undo"&&method=="POST")return undoSnapshot(d.optString("expected_revision"))
         if(path=="/household-import/preview"&&method=="POST")return HouseholdImport(this).preview(d)
@@ -537,23 +548,75 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         finally { listOf(name,"$name-journal","$name-wal","$name-shm").forEach{File(context.filesDir,it).delete()} }
     }
     @Synchronized fun recoveryInfo():JSONObject?=local("recovery")?.let{JSONObject(it).apply{remove("snapshot")}}
+    @Synchronized fun phonePeers(): JSONArray {
+        val rows = query("SELECT key,value FROM local_state WHERE key LIKE 'phone-device:%' ORDER BY key")
+        return JSONArray(rows.objects().map { row ->
+            json("id" to row.getString("key").substringAfter(':'), "name" to JSONObject(row.getString("value")).getString("name"))
+        })
+    }
+    @Synchronized fun bindPhonePeer(id: String, secret: String, name: String) {
+        require(Regex("^[a-f0-9]{32}$").matches(id) && Regex("^[a-f0-9]{64}$").matches(secret)) { "设备凭据不正确" }
+        putLocal("phone-device:$id", json("name" to name, "hash" to sha(secret)).toString())
+    }
+    @Synchronized fun phonePeer(id: String, secret: String): JSONObject {
+        require(Regex("^[a-f0-9]{32}$").matches(id) && Regex("^[a-f0-9]{64}$").matches(secret)) { "设备凭据不正确" }
+        val record = local("phone-device:$id")?.let(::JSONObject) ?: bad("设备已解绑，请重新扫码")
+        require(MessageDigest.isEqual(record.getString("hash").toByteArray(), sha(secret).toByteArray())) { "设备已解绑或重新绑定，请重新扫码" }
+        return record
+    }
+    @Synchronized fun unbindPhonePeer(id: String, secret: String? = null): JSONObject = transaction {
+        require(Regex("^[a-f0-9]{32}$").matches(id)) { "设备标识不正确" }
+        if (secret != null) phonePeer(id, secret)
+        exec("DELETE FROM local_state WHERE key=?", "phone-device:$id")
+        json("unbound" to true)
+    }
+    @Synchronized fun syncBackup(): JSONObject {
+        val snapshot = backup()
+        snapshot.getJSONObject("data").getJSONArray("members").objects().forEach { it.put("invite_token", JSONObject.NULL) }
+        return snapshot
+    }
+    @Synchronized fun phoneSnapshot(id: String, secret: String): JSONObject = transaction {
+        phonePeer(id, secret)
+        syncBackup()
+    }
+    @Synchronized fun phoneReceipt(id: String, secret: String, transfer: String): JSONObject? = transaction {
+        phonePeer(id, secret)
+        readSyncReceipt(transfer, "phone-receipt:$id:")
+    }
+    @Synchronized fun applyPhoneSnapshot(device: String, secret: String, id: String, expectedRevision: String, snapshot: JSONObject, source: String): JSONObject {
+        val members = snapshot.optJSONObject("data")?.optJSONArray("members")
+        require(members?.objects()?.none { it.value("invite_token") != null } == true) { "同步数据不能包含邀请凭据" }
+        validateSnapshot(snapshot)
+        return transaction {
+            phonePeer(device, secret)
+            applyValidatedSnapshot(id, expectedRevision, snapshot, source, "phone-receipt:$device:")
+        }
+    }
     @Synchronized fun receipt(id:String):JSONObject? {
+        return readSyncReceipt(id, "receipt:")
+    }
+    private fun readSyncReceipt(id: String, prefix: String): JSONObject? {
         require(Regex("^[a-f0-9]{32}$").matches(id)){"传输编号不正确"}
-        return local("receipt:$id")?.let{JSONObject(it)}
+        return local("$prefix$id")?.let{JSONObject(it)}
     }
     @Synchronized fun applySnapshot(id:String,expectedRevision:String,snapshot:JSONObject,source:String):JSONObject {
+        validateSnapshot(snapshot)
+        return applyValidatedSnapshot(id, expectedRevision, snapshot, source, "receipt:")
+    }
+    private fun applyValidatedSnapshot(id: String, expectedRevision: String, snapshot: JSONObject, source: String, prefix: String): JSONObject {
         require(Regex("^[a-f0-9]{32}$").matches(id)&&Regex("^[a-f0-9]{64}$").matches(expectedRevision)){"同步请求不完整"}
-        val hash=sha(snapshot.toString());validateSnapshot(snapshot)
+        val hash=sha(snapshot.toString())
         return transaction {
             putLocal("sync-write-lock","1")
-            val receipt=local("receipt:$id")?.let{JSONObject(it)}
+            val receipt=readSyncReceipt(id, prefix)
             if(receipt!=null){require(receipt.getString("hash")==hash){"传输编号已使用，请重新发起同步"};return@transaction receipt}
             require(revision()==expectedRevision){"本地数据已经变化，请重新确认覆盖"}
             val before=backup();restore(snapshot)
             putLocal("recovery",json("at" to OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),"source" to source,"items" to before.getJSONObject("data").getJSONArray("items").length(),"snapshot" to before).toString())
             val result=json("applied" to true,"transfer_id" to id,"hash" to hash,"revision" to revision())
-            putLocal("receipt:$id",result.toString())
-            exec("DELETE FROM local_state WHERE key IN (SELECT key FROM local_state WHERE key LIKE 'receipt:%' ORDER BY rowid DESC LIMIT -1 OFFSET 64)")
+            putLocal("$prefix$id",result.toString())
+            val pattern = if (prefix == "receipt:") "receipt:%" else "phone-receipt:%"
+            exec("DELETE FROM local_state WHERE key IN (SELECT key FROM local_state WHERE key LIKE ? ORDER BY rowid DESC LIMIT -1 OFFSET 64)", pattern)
             result
         }
     }

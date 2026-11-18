@@ -95,7 +95,11 @@ namespace HomeInventory.Desktop
             RelayModes(protocol, authType, catalogMode);
             string model = Text(Get(value, "model"), 200, true, false);
             if (model != model.Trim()) throw new AiFault("invalid_configuration");
+            string baseUrl = BaseUrl(Get(value, "base_url"));
             object capability = Get(value, "capability_provider");
+            if (capability == null && provider == "custom" && protocol == "responses" && authType == "bearer" &&
+                (baseUrl == "https://ai.maok.shop/v1" || baseUrl == "https://gptch.cloud/v1"))
+                capability = "openai";
             if (capability != null && (provider != "custom" || !(capability is string) ||
                 ((string)capability != "openai" && (string)capability != "qwen" && (string)capability != "deepseek"))) throw new AiFault("invalid_configuration");
             var reasoning = value.ContainsKey("reasoning") ? AiModels.Reasoning(Get(value, "reasoning")) : SyncJson.Map("mode", "default");
@@ -109,7 +113,7 @@ namespace HomeInventory.Desktop
                 fetched = timestamp.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
             }
             return SyncJson.Map("id", Id(Get(value, "id")), "name", Text(Get(value, "name"), 80), "provider", provider,
-                "protocol", protocol, "base_url", BaseUrl(Get(value, "base_url")), "model", model,
+                "protocol", protocol, "base_url", baseUrl, "model", model,
                 "compatibility_mode", Bool(Get(value, "compatibility_mode")), "reasoning", reasoning,
                 "capability_provider", capability, "model_catalog", catalog, "models_fetched_at", fetched,
                 "auth_type", authType, "model_catalog_mode", catalogMode);

@@ -88,9 +88,7 @@ def run_api(url, directory):
               'different writes with identical updated_at values invalidate state: quantity '+str(quantity))
         previous = same_second_headers['ETag']
 
-    invite = client.call('/family/invite', {'name': '缓存测试家人'}, status=201)
-    member = baseline.Client(url)
-    member.call('/invitations/'+invite['token'], {})
+    _,member = baseline.seed_legacy_member(url, '缓存测试家人')
     _, owner_headers, owner_body = conditional(client)
     status, member_headers, member_body = conditional(member, owner_headers['ETag'])
     check(status == 200 and member_headers['ETag'] != owner_headers['ETag']

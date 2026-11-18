@@ -16,26 +16,22 @@ JAVASCRIPT=r'''
  const command=async(action,body)=>{const raw=JSON.parse(await householdSync.invoke(JSON.stringify({action,body})));if(!raw.ok)throw Error(raw.error);return raw.data};
  const api=async(path,body,method)=>{const r=await fetch('/api/v1'+path,{method:method||(body?'POST':'GET'),headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error);return d};
  try{
-  await wait(()=>button('登记物品'),'initial inventory did not render');
+  await wait(()=>location.pathname==='/assistant'&&document.querySelector('.ai-assistant-page'),'assistant did not open on Windows startup');
   const initial=await api('/state');check(initial.can_manage_members===true,'installer-native owner initialization grants management in the real renderer');
   await CefSharp.BindObjectAsync('householdSync');
   check(typeof householdSync.invoke==='function','the real CEF renderer resolves the product async sync binding');
   check((await command('status')).enabled===false,'checking sync state through CEF does not open a listener');
-  document.querySelector('.main-nav a[href="/settings"]').click();
+  document.querySelector('.sidebar-profile[href="/settings"]').click();
   await wait(()=>document.querySelector('[data-section="devices"]'),'settings groups did not render');
   document.querySelector('[data-section="devices"]').click();
   await wait(()=>document.querySelector('[data-section="devices"]').getAttribute('aria-current')==='page','devices settings did not open');
-  await wait(()=>button('开启本次局域网连接')?.getClientRects().length,'device-link controls did not render');
-  button('开启本次局域网连接').click();
-  await wait(()=>button('关闭本次局域网连接')&&document.querySelector('#device-sync .sync-qr img')?.src.startsWith('data:image/'),'QR image did not render');
+  await wait(()=>button('显示连接二维码')?.getClientRects().length,'device-link controls did not render');
+  button('显示连接二维码').click();
+  await wait(()=>button('关闭局域网连接')&&document.querySelector('#device-sync .sync-qr img')?.src.startsWith('data:image/'),'QR image did not render');
   const active=await command('status');check(active.enabled===true&&JSON.parse(active.qr).format==='home-inventory-pair','clicking the product control starts a separate listener and renders its local QR');
   check(document.documentElement.scrollWidth<=innerWidth+2,'the QR and device-management area fit the native viewport');
-  const inv=await api('/family/invite',{name:'CEF合成邀请家人'});
-  const invitation=await command('invitationQr',{token:inv.token});
-  check(JSON.parse(invitation.qr).invitation_token===inv.token,'member invitation QR creation crosses the real CEF bridge');
-  await api('/family/members/'+inv.member_id,undefined,'DELETE');
-  let revoked=false;try{await command('invitationQr',{token:inv.token})}catch{revoked=true}
-  check(revoked,'revoked invitations cannot obtain a new phone pairing QR');
+  let retired=false;try{await command('invitationQr',{token:'0'.repeat(48)})}catch{retired=true}
+  check(retired,'the CEF bridge no longer issues family invitations');
   await api('/items',{name:'联动开启时仍能保存',quantity:2});
   check((await api('/state')).items.some(i=>i.name==='联动开启时仍能保存'&&i.quantity===2),'normal local item operations remain usable while the sync listener is running');
   await command('stop');
@@ -56,7 +52,7 @@ def main():
     options=parser.parse_args()
     if not (options.package/'HomeInventory.Sync.exe').is_file():raise SystemExit('Build the v1.4.0 Windows candidate first')
     output=ROOT/'.release/sync-browser';output.mkdir(parents=True,exist_ok=True)
-    script=desktop.SCRIPT
+    script=desktop.SCRIPT.replace("$script:base+'/items'", "$script:base+'/assistant'")
     if options.replacement_exe:
         marker=' Copy-Item -LiteralPath $source -Destination $root -Recurse'
         if marker not in script:raise RuntimeError('Desktop harness copy marker changed')

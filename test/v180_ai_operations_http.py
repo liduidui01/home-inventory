@@ -48,8 +48,7 @@ def main():
         check(not completed['cancelled'] and completed['receipt']['id']=='http_archive','HTTP cancel of a completed commit returns its receipt instead of undoing')
         client.call('/ai/actions/bad_cancel/cancel',{**plan,'updates':[dict(id=a,changes=dict(custom_values=[]))]},status=422)
         check(client.call('/backup')['data']==before,'HTTP cancel uses the same strict object/array input contract')
-        invited=client.call('/family/invite',dict(name='合成失效成员'),status=201)
-        guest=api.Client(url,owner=False);guest.call('/invitations/'+invited['token'],{})
+        invited,guest=api.seed_legacy_member(url,'合成失效成员')
         member=invited['member_id'];client.call('/family/members/'+str(member),method='DELETE')
         revoked_snapshot=client.call('/backup')['data']
         guest.call('/ai/actions/preview',archive,status=403)

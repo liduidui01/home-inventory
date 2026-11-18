@@ -41,13 +41,11 @@ namespace HomeInventory.Desktop
             internal readonly string Id = SyncJson.Random(16);
             internal readonly ManualResetEventSlim Done = new ManualResetEventSlim(false);
             internal string Kind, Name, DeviceId, Secret, Revision, TransferId;
-            internal string InvitationToken;
-            internal int MemberId;
             internal object Snapshot, Result;
             internal int Items;
             internal string Error;
             internal int Finished;
-            internal object Summary() { return SyncJson.Map("id", Id, "kind", Kind, "name", Name, "items", Items, "member_id", MemberId); }
+            internal object Summary() { return SyncJson.Map("id", Id, "kind", Kind, "name", Name, "items", Items); }
         }
 
         private SyncHost(string root, string data)
@@ -206,7 +204,7 @@ namespace HomeInventory.Desktop
             if (op == "pair") return Pair(deviceId, body);
             var credentials = SyncJson.Map("id", deviceId, "secret", SyncJson.Text(request, "secret"));
             var device = SyncJson.Object(php.Call("authenticate", credentials));
-            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4 }, "schema", 4, "app_version", "1.11.0", "max_frame", SyncJson.Limit);
+            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4 }, "schema", 4, "app_version", "1.12.0", "max_frame", SyncJson.Limit);
             // Whole snapshots contain fields unknown to previous releases. Never
             // send one to a client which might discard reminders or photographs.
             if (op == "pull" && SyncJson.Number(body, "snapshot_version") != 4) throw new InvalidDataException("家庭数据格式已更新，请将电脑和安卓均升级到 v1.6.0 后再同步");
@@ -238,21 +236,14 @@ namespace HomeInventory.Desktop
         {
             string name = SyncJson.Text(body, "name").Trim();
             if (name.Length == 0 || SyncJson.Utf8.GetByteCount(name) > 300) throw new InvalidDataException("请填写简短的手机名称");
-            int memberId = 0; string invitationToken = null;
-            if (body.ContainsKey("invitation_token"))
-            {
-                invitationToken = SyncJson.Text(body, "invitation_token");
-                if (!Regex.IsMatch(invitationToken, "^[a-f0-9]{48}$")) throw new InvalidDataException("邀请链接不正确或已失效");
-                var invitation = SyncJson.Object(php.Call("invitation", SyncJson.Map("token", invitationToken)));
-                memberId = SyncJson.Number(invitation, "member_id");
-            }
+            if (body.ContainsKey("invitation_token")) throw new InvalidDataException("家庭邀请已停用，请扫描普通连接二维码");
             lock (gate)
             {
                 if (nonceExpiry < DateTimeOffset.UtcNow.ToUnixTimeSeconds() || nonce != SyncJson.Text(body, "nonce")) throw new InvalidOperationException("二维码已失效，请在电脑刷新后重新扫码");
                 if (pending != null && pending.Finished == 0) throw new InvalidOperationException("电脑正在处理另一份申请，请稍后重试");
                 nonce = SyncJson.Random(32); nonceExpiry = 0;
             }
-            return AwaitApproval(new Pending { Kind = "pair", Name = name, DeviceId = deviceId, Secret = SyncJson.Random(32), MemberId = memberId, InvitationToken = invitationToken });
+            return AwaitApproval(new Pending { Kind = "pair", Name = name, DeviceId = deviceId, Secret = SyncJson.Random(32) });
         }
         private object AwaitApproval(Pending proposal)
         {
@@ -277,16 +268,7 @@ namespace HomeInventory.Desktop
             var body = request.TryGetValue("body", out raw) && raw != null ? SyncJson.Object(raw) : SyncJson.Map();
             if (action == "status") return Status();
             if (action == "refreshQr") return RefreshQr();
-            if (action == "invitationQr")
-            {
-                string token = SyncJson.Text(body, "token");
-                php.Call("invitation", SyncJson.Map("token", token));
-                RefreshQr();
-                Dictionary<string, object> qr;
-                lock (gate) { qr = SyncJson.Decode(Qr()); }
-                qr["invitation_token"] = token;
-                return SyncJson.Map("qr", SyncJson.Encode(qr));
-            }
+            if (action == "invitationQr") throw new InvalidOperationException("家庭邀请已停用，请使用普通连接二维码");
             if (action == "unbind") return php.Call("unbind", body);
             if (action == "undo") return php.Call("undo", body);
             if (action == "stop") { Dispose(); return SyncJson.Map("enabled", false); }
@@ -302,8 +284,7 @@ namespace HomeInventory.Desktop
                 if (action == "reject") { proposal.Error = "电脑拒绝了这次申请，原有数据保留"; return SyncJson.Map("rejected", true); }
                 if (proposal.Kind == "pair")
                 {
-                    var approval = SyncJson.Map("id", proposal.DeviceId, "secret", proposal.Secret, "name", proposal.Name, "member_id", proposal.MemberId != 0 ? proposal.MemberId : SyncJson.Number(body, "member_id"));
-                    if (proposal.InvitationToken != null) approval["invitation_token"] = proposal.InvitationToken;
+                    var approval = SyncJson.Map("id", proposal.DeviceId, "secret", proposal.Secret, "name", proposal.Name, "member_id", SyncJson.Number(body, "member_id"));
                     var device = SyncJson.Object(php.Call("approveDevice", approval));
                     proposal.Result = SyncJson.Map("computer_id", computerId, "name", computerName, "device_id", proposal.DeviceId, "secret", proposal.Secret, "member_id", device["member_id"], "member_name", device["member_name"], "snapshot_versions", new int[] { 1, 2, 3, 4 });
                 }
@@ -311,7 +292,7 @@ namespace HomeInventory.Desktop
                 {
                     proposal.Result = php.Call("apply", SyncJson.Map("snapshot", proposal.Snapshot, "transfer_id", proposal.TransferId, "expected_revision", proposal.Revision, "source", proposal.Name, "device_auth", SyncJson.Map("id", proposal.DeviceId, "secret", proposal.Secret)));
                 }
-                return SyncJson.Map("approved", true);
+                return SyncJson.Map("approved", true, "applied", proposal.Kind == "upload");
             }
             catch (Exception error) { proposal.Error = PublicError(error); throw; }
             finally { Interlocked.Exchange(ref proposal.Finished, 2); proposal.Done.Set(); }

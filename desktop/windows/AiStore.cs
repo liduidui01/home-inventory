@@ -77,7 +77,11 @@ namespace HomeInventory.Desktop
                     if (action != "replace" && raw.ContainsKey("api_key")) throw new AiFault("invalid_configuration");
                     Dictionary<string, object> prior;
                     string reference = previous.TryGetValue(id, out prior) ? (string)prior["secret_ref"] : null;
-                    if (reference != null && action == "keep" && !Object.Equals(prior["base_url"], profile["base_url"])) throw new AiFault("invalid_configuration");
+                    if (reference != null && action == "keep" &&
+                        (!Object.Equals(prior["base_url"], profile["base_url"]) ||
+                         !Object.Equals(prior["protocol"], profile["protocol"]) ||
+                         !Object.Equals(prior["auth_type"], profile["auth_type"])))
+                        throw new AiFault("invalid_configuration");
                     profile["secret_ref"] = action == "keep" ? reference : null;
                     if (action == "replace") replacements.Add(id, AiData.Secret(AiData.Get(raw, "api_key")));
                     profiles.Add(profile);

@@ -92,7 +92,11 @@ internal class AiStore internal constructor(private val directory:File,private v
             val profile=AiData.profile(raw,version);val id=profile.getString("id");val action=AiData.text(raw.opt("key_action"),10)
             if(!ids.add(id)||action !in setOf("keep","replace","clear")||(action!="replace"&&raw.has("api_key")))throw AiFault("invalid_configuration")
             val prior=previous[id];val reference=prior?.let{AiData.value(it,"secret_ref")}
-            if(reference!=null&&action=="keep"&&prior?.getString("base_url")!=profile.getString("base_url"))throw AiFault("invalid_configuration")
+            if(prior!=null&&reference!=null&&action=="keep"&&(
+                prior.getString("base_url")!=profile.getString("base_url")||
+                prior.getString("protocol")!=profile.getString("protocol")||
+                prior.optString("auth_type","bearer")!=profile.optString("auth_type","bearer")
+            ))throw AiFault("invalid_configuration")
             if(version==1&&prior!=null&&listOf("provider","protocol","model").all{prior.opt(it)==profile.opt(it)}){
                 for(field in listOf("reasoning","capability_provider"))if(!raw.has(field))profile.put(field,prior.opt(field))
             }

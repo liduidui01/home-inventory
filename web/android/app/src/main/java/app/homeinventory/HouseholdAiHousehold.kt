@@ -64,11 +64,19 @@ internal class HouseholdAiHousehold(private val store:HouseholdStore,private val
 ;store.exec("RELEASE household_preview")}
         return obj("version" to 4,"generation" to gen,"hash" to HouseholdStore.sha(canonical(JSONArray().put(gen).put(revision).put(ops))),"can_commit" to (changes.length()>0),"operations" to ops,"changes" to changes,"irreversible" to ops.objects().any{it.optString("action")=="delete"},"errors" to JSONArray())
     }
-    fun preview(d:JSONObject):JSONObject=store.transaction{prepare(plan(d),generation(d.value("generation")))}
+    private fun requireManualDeletion(ops:JSONArray) {
+        require(scope!="ai"||ops.objects().none{it.optString("action")=="delete"}){"永久删除请在对应页面核对并确认"}
+    }
+    fun preview(d:JSONObject):JSONObject=store.transaction{
+        val ops=plan(d)
+        requireManualDeletion(ops)
+        prepare(ops,generation(d.value("generation")))
+    }
     fun commit(d:JSONObject):JSONObject=store.transaction{
         val ops=plan(d);val rid=id(d.value("request_id"));val gen=generation(d.value("generation"));val hash=HouseholdStore.sha(canonical(ops))
         store.local("$scope:household:$rid")?.let{val old=JSONObject(it);if(old.getString("generation")!=gen||old.getString("request_hash")!=hash)throw AiActionException("AI_REQUEST_CONFLICT","请求编号已用于其他操作");return@transaction old}
         if(store.local("$scope:household-cancel:$rid")!=null)throw AiActionException("AI_REQUEST_CANCELLED","这次操作已取消")
+        requireManualDeletion(ops)
         val p=prepare(ops,gen);if(d.optString("preview_hash")!=p.getString("hash"))throw AiActionException("AI_TARGET_CHANGED","数据已变化，请重新预览并确认");require(p.getBoolean("can_commit")){"本次没有实际变化"};require(!p.getBoolean("irreversible")||d.value("confirmed_delete")==true){"请确认永久删除的目标和影响"}
         val before=snapshot();val results=JSONArray();ops.objects().forEach{results.put(apply(it))};val changes=diff(before,snapshot());val receipt=obj("version" to 4,"request_id" to rid,"generation" to gen,"request_hash" to hash,"status" to "committed","created_at" to OffsetDateTime.now().toString(),"operations" to ops,"results" to results,"changes" to changes,"can_undo" to !p.getBoolean("irreversible"));store.putLocal("$scope:household:$rid",receipt.toString());store.putLocal("$scope:household-latest",rid);if(scope=="ai")store.exec("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')");journal("household",obj("request_id" to rid,"operations" to ops));store.markAiBusinessChanged();receipt
     }

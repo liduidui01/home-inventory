@@ -7,9 +7,8 @@ import { api,state,load,messageOf,download,today } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
 import Modal from '../components/Modal.vue'
-import {isAndroid,syncCommand} from '../platform'
+import {isAndroid} from '../platform'
 import DeviceSync from '../components/DeviceSync.vue'
-import QRCode from 'qrcode'
 import OrderImport from '../components/OrderImport.vue'
 import PageControls from '../components/PageControls.vue'
 import HouseholdImport from '../components/HouseholdImport.vue'
@@ -21,7 +20,7 @@ const busy=ref(false),error=ref(''),message=useSuccessMessage(),kind=ref('catego
 const route=useRoute(),router=useRouter()
 const groups=[
  {id:'storage',label:'收纳管理',description:'位置、分类与常用选项',icon:Boxes},
- {id:'family',label:'家庭与成员',description:'家庭设置、成员与邀请',icon:Users},
+ {id:'family',label:'家庭与成员',description:'家庭名称、提醒与个人署名',icon:Users},
  {id:'devices',label:'设备与通知',description:'设备联动与本机通知',icon:MonitorSmartphone},
  {id:'ai',label:'AI 连接',description:'服务、密钥、模型与配置指南',icon:Bot},
  {id:'data',label:'数据管理',description:'AI 导入、导出与备份',icon:Database},
@@ -55,7 +54,7 @@ const metadataRows=computed(()=>rows.value.slice((metadataPage.value-1)*pageSize
 watch(kind,()=>{metadataPage.value=1;metadataQuery.value=''})
 watch(metadataQuery,()=>{metadataPage.value=1})
 watch(()=>route.query.kind,value=>{if(typeof value==='string'&&Object.prototype.hasOwnProperty.call(metadataLabels,value))kind.value=value},{immediate:true})
-const familyName=ref(state.value.family_name),reminderDays=ref(state.value.reminder_days),inviteName=ref(''),inviteUrl=ref(''),inviteToken=ref(''),inviteQrImage=ref('')
+const familyName=ref(state.value.family_name),reminderDays=ref(state.value.reminder_days)
 let savedFamilyName=state.value.family_name,savedReminderDays=state.value.reminder_days,initialMeta=''
 watch([()=>state.value.family_name,()=>state.value.reminder_days],([name,days])=>{
  if(familyName.value===savedFamilyName)familyName.value=name
@@ -67,12 +66,37 @@ function open(m?:Metadata){editing.value=m;formError.value='';Object.assign(meta
 async function saveMeta(){if(busy.value)return;busy.value=true;formError.value='';try{await api('/metadata'+(editing.value?'/'+editing.value.id:''),editing.value?'PUT':'POST',meta);show.value=false;message.value='收纳资料已保存';await load();if(!editing.value)metadataPage.value=Math.max(1,Math.ceil(rows.value.length/pageSize))}catch(e){formError.value=messageOf(e)}finally{busy.value=false}}
 async function removeMeta(m:Metadata){if(busy.value)return;if(!await confirmAction({title:'删除收纳选项',message:`删除“${m.value}”这个选项？已有物品记录会保留。`,confirmText:'删除选项',danger:true})||busy.value)return;busy.value=true;error.value='';try{await api('/metadata/'+m.id,'DELETE');await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
 async function saveSettings(){if(busy.value)return;busy.value=true;error.value='';try{await api('/settings','PUT',{family_name:familyName.value,reminder_days:reminderDays.value});message.value='家庭设置已保存';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function invite(){if(busy.value)return;busy.value=true;error.value='';try{const r=await api<{token:string}>('/family/invite','POST',{name:inviteName.value});inviteUrl.value=window.location.origin+'/join/'+r.token;inviteToken.value=r.token;inviteQrImage.value='';inviteName.value='';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+const selfId=computed(()=>state.value.self_member_id??state.value.current_member_id)
+const selfName=computed(()=>state.value.members.find(member=>member.id===selfId.value)?.name??'')
+const nickname=ref(selfName.value)
+watch(selfName,(name,previous)=>{if(nickname.value===previous)nickname.value=name})
+async function saveNickname(){
+ if(busy.value||!nickname.value.trim())return
+ busy.value=true;error.value=''
+ try{
+  const result=await api<{name:string}>('/family/me','PUT',{name:nickname.value.trim()})
+  await load();nickname.value=result.name;message.value='昵称已保存'
+ }catch(e){error.value=messageOf(e)}finally{busy.value=false}
+}
 const removingMember=ref<Member>()
-async function removeMember(){if(!removingMember.value||busy.value)return;busy.value=true;error.value='';try{await api('/family/members/'+removingMember.value.id,'DELETE');removingMember.value=undefined;inviteUrl.value='';await load();message.value='成员权限和关联设备已撤销，原有物品及历史保留'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function createInvitationQr(){if(busy.value||!inviteToken.value)return;busy.value=true;error.value='';try{const {qr}=await syncCommand<{qr:string}>('invitationQr',{token:inviteToken.value});inviteQrImage.value=await QRCode.toDataURL(qr,{width:280,margin:2,errorCorrectionLevel:'M'})}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function copyInvite(){try{await navigator.clipboard.writeText(inviteUrl.value);message.value='邀请链接已复制'}catch{message.value='请选中邀请链接，手动复制。'}}
-async function switchMember(event:Event){if(busy.value)return;busy.value=true;error.value='';try{await api('/family/switch','POST',{member_id:Number((event.target as HTMLSelectElement).value)});await load();message.value='已切换使用者'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+const activeMembers=computed(()=>state.value.members.filter(member=>member.joined_at))
+async function switchMember(event:Event){
+ if(busy.value)return
+ busy.value=true;error.value=''
+ const select=event.target as HTMLSelectElement
+ try{
+  await api('/family/switch','POST',{member_id:Number(select.value)})
+  await load();message.value='已切换记录使用者'
+ }catch(e){select.value=String(state.value.current_member_id);error.value=messageOf(e)}finally{busy.value=false}
+}
+async function removeMember(){
+ if(!removingMember.value||busy.value)return
+ busy.value=true;error.value=''
+ try{
+  await api('/family/members/'+removingMember.value.id,'DELETE')
+  removingMember.value=undefined;await load();message.value='成员权限和关联设备已撤销'
+ }catch(e){error.value=messageOf(e)}finally{busy.value=false}
+}
 async function exportCsv(){
  if(busy.value)return;busy.value=true;error.value='';try{
  const columns=['名称','位置','分类','状态','品牌','数量','单位','库存下限','提前提醒天数','提醒时刻','到期日期','购买时间','保质期天数','购买总价','使用季节','标签','备注']
@@ -114,10 +138,31 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   </div>
   <div v-show="section==='family'" class="settings-group" data-settings-group="family">
 <section id="family-settings" class="panel"><div class="section-heading"><h2>家庭与提醒设置</h2></div><form class="form-grid" @submit.prevent="saveSettings"><label><span>家庭名称</span><input v-model.trim="familyName" name="family-name" required :disabled="busy"/></label><label><span>新物品默认提前提醒天数</span><input v-model.number="reminderDays" name="default-reminder-days" type="number" min="0" step="1" required :disabled="busy"/></label><button class="button secondary" :disabled="busy">保存设置</button></form></section>
-<section class="panel"><div class="section-heading"><div><h2><Users :size="20" aria-hidden="true"/> 家庭协作</h2><p class="muted small">共用同一个实例，家人看到的是同一份物品、提醒和清单。</p></div></div><label v-if="state.can_manage_members" class="select-field"><span>当前使用者（仅影响记录署名）</span><select name="current-member" :value="state.current_member_id" :disabled="busy" @change="switchMember"><option v-for="m in state.members.filter(m=>m.joined_at)" :key="m.id" :value="m.id">{{m.name}}</option></select></label><ul class="family-member-list"><li v-for="m in state.members" :key="m.id"><span class="member-avatar"><Users :size="18" aria-hidden="true"/></span><div><strong>{{m.name}}</strong><small>{{m.id===1?'家庭创建者':m.joined_at?'已加入':'待加入邀请'}}</small></div><button v-if="state.can_manage_members&&m.id!==1" class="button danger-quiet" :disabled="busy" @click="removingMember=m">{{m.joined_at?'移除成员':'撤销邀请'}}</button></li></ul><form v-if="state.can_manage_members" class="invite-form" @submit.prevent="invite"><label class="standalone-field"><span>邀请家人，先填一个昵称</span><input v-model.trim="inviteName" name="invite-name" required placeholder="例如：小林" :disabled="busy"/></label><button class="button secondary" :disabled="busy">生成邀请链接</button></form><div v-if="inviteUrl" class="invite-result"><label class="standalone-field"><span>把这个链接发给家人</span><input :value="inviteUrl" readonly aria-label="家庭邀请链接" @focus="($event.target as HTMLInputElement).select()"/></label><button class="button secondary" @click="copyInvite">复制本机链接</button><button class="button secondary" :disabled="busy" @click="createInvitationQr">生成手机邀请二维码</button><img v-if="inviteQrImage" :src="inviteQrImage" width="240" height="240" style="max-width:100%;height:auto" alt="手机扫描后向此家庭申请绑定，仍需电脑确认"/><p class="muted small">此链接供本机浏览器加入。手机邀请请先开启“设备与通知”中的设备联动，再生成手机邀请二维码，由电脑确认绑定。</p></div></section>
+<section class="panel">
+  <div class="section-heading"><div><h2>个人署名</h2><p class="muted small">修改昵称后，你的已有记录也会显示新名字。</p></div></div>
+  <form class="form-grid" @submit.prevent="saveNickname">
+    <label><span>我的昵称</span><input v-model.trim="nickname" name="nickname" maxlength="100" required :disabled="busy"/></label>
+    <button class="button primary" type="submit" :disabled="busy||!nickname.trim()||nickname===selfName">保存昵称</button>
+  </form>
+</section>
+<section v-if="state.can_manage_members && activeMembers.some(member=>member.id!==1)" class="panel">
+  <div class="section-heading"><h2>已有成员</h2></div>
+  <label class="standalone-field select-member">
+    <span>记录使用者</span>
+    <select name="current-member" :value="state.current_member_id" :disabled="busy" @change="switchMember">
+      <option v-for="member in activeMembers" :key="member.id" :value="member.id">{{member.name}}</option>
+    </select>
+  </label>
+  <ul class="metadata-list">
+    <li v-for="member in activeMembers.filter(m=>m.id!==1)" :key="member.id">
+      <span>{{member.name}}</span>
+      <button class="button danger-quiet" :disabled="busy" @click="removingMember=member">移除</button>
+    </li>
+  </ul>
+</section>
   </div>
   <div v-show="section==='devices'" class="settings-group" data-settings-group="devices">
-   <DeviceSync @busy="childBusy.devices=$event"/>
+   <DeviceSync :active="section==='devices'" @busy="childBusy.devices=$event"/>
    <NotificationSettings v-if="isAndroid" @busy="childBusy.notifications=$event"/>
    <p v-else class="muted small settings-platform-note">电脑可以编辑提醒时间，同步到安卓后由手机发送后台通知。</p>
   </div>
@@ -171,5 +216,5 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 .settings-platform-note{border-top:1px solid var(--line);padding-top:20px;line-height:1.8}
 .unit-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}.unit-chips>span{display:inline-flex;align-items:center;gap:4px;background:var(--surface-muted);border:1px solid var(--line);border-radius:8px;padding-left:12px;font-size:14px;overflow-wrap:anywhere;max-width:100%}.unit-chips .icon-button{min-width:44px;min-height:44px}.unit-form{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}.unit-form .standalone-field{margin:0;min-width:0;flex:1}.unit-form .button{min-height:44px}
 @media(max-width:850px){.settings-shell{grid-template-columns:minmax(0,1fr);gap:24px}.settings-group-nav{position:static;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.settings-group-nav button{justify-content:center;text-align:center;min-height:48px;padding:10px 6px;gap:6px}.settings-group-nav button>svg,.settings-group-nav small{display:none}.settings-group-nav strong{font-size:13px}.settings-content{max-width:none}}
-@media(max-width:550px){.settings-content{padding:16px}.settings-content :deep(.form-grid){grid-template-columns:minmax(0,1fr)}.settings-group-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:18px}.settings-content :deep(.section-heading){display:flex;flex-direction:column;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.settings-content :deep(.invite-form .button),.settings-content :deep(.invite-result .button){width:100%}.settings-content :deep(.invite-form label),.settings-content :deep(.invite-result label){min-width:0;flex-basis:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
+@media(max-width:550px){.settings-content{padding:16px}.settings-content :deep(.form-grid){grid-template-columns:minmax(0,1fr)}.settings-group-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:18px}.settings-content :deep(.section-heading){display:flex;flex-direction:column;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
 </style>

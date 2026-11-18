@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>家中物品 v1.12 AI 验收</title>
+<style>iframe{display:block;border:0}pre{white-space:pre-wrap}</style>
+<pre id="result" data-status="running"></pre><iframe title="合成家庭助手" width="1200" height="780"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[]
+const doc=()=>frame.contentDocument,win=()=>frame.contentWindow
+const find=selector=>doc()?.querySelector(selector)
+const button=text=>[...doc().querySelectorAll('button')].find(el=>el.textContent.trim()===text&&el.getClientRects().length)
+const mock=()=>win().__relayMock
+const calls=action=>mock().calls.filter(entry=>entry.action===action)
+async function wait(fn,name){
+ for(let i=0;i<400;i++){if(fn())return;await new Promise(r=>setTimeout(r,30))}
+ throw Error(name+'\n'+doc()?.body.innerText.slice(-1600))
+}
+function check(value,label){if(!value)throw Error(label);checks.push('PASS '+label)}
+function set(name,value){
+ const el=find('[name="'+name+'"]')
+ if(!el)throw Error('missing field '+name)
+ el.value=value
+ for(const type of ['input','change'])el.dispatchEvent(new (win().Event)(type,{bubbles:true}))
+}
+async function boot(scenario){
+ const loaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}))
+ frame.src='/__mock?scenario='+scenario
+ await loaded
+ await wait(()=>mock()&&calls('config.get').length,'native configuration')
+}
+async function connect(scenario,preset,model){
+ await boot(scenario)
+ await wait(()=>button('添加连接'),'settings ready')
+ button('添加连接').click()
+ await wait(()=>find('[name=ai-provider]'),'new connection')
+ set('ai-provider',preset)
+ await wait(()=>find('[name=ai-api-key]')?.getClientRects().length,'password input')
+ check(!find('.relay-address').open,'built-in transport fields are collapsed')
+ set('ai-api-key','synthetic-test-only')
+ await wait(()=>button('连接并获取模型')&&!button('连接并获取模型').disabled,'ready to connect')
+ button('连接并获取模型').click()
+ await wait(()=>calls('models.list').length&&find('.relay-return')?.getClientRects().length&&mock().getConfig().profiles[0].model===model,'models loaded')
+ const p=mock().getConfig().profiles[0]
+ check(p.model===model&&p.protocol==='responses'&&p.has_key&&p.auth_type==='bearer','preset and default model: '+preset+'/'+scenario)
+ check(!doc().body.textContent.includes('synthetic-test-only'),'saved credential does not display')
+}
+try{
+ await connect('hx-present','hx-gpt','gpt-6.1-sol')
+ check(mock().getConfig().profiles[0].model_catalog_mode==='codex','HX reads Codex catalog')
+ await connect('empty','hx-gpt','')
+ await connect('empty','gptch-gpt','')
+ check(mock().getConfig().profiles[0].base_url==='https://gptch.cloud/v1','Cherry uses its own endpoint')
+ await boot('assistant')
+ await wait(()=>find('#ai-message:not(:disabled)'),'assistant ready')
+ check(win().location.pathname==='/assistant'&&!find('.sidebar-search')&&!find('.manual-search-trigger'),'assistant is initial route and global search is removed')
+ find('.main-nav a[href="/items"]').click()
+ await wait(()=>find('[name=item-search]'),'items search')
+ win().dispatchEvent(new (win().KeyboardEvent)('keydown',{key:'k',ctrlKey:true}))
+ await wait(()=>find('#ai-message')===doc().activeElement,'Ctrl K focused the composer')
+ find('.ai-model-toggle').click()
+ await wait(()=>find('[name=ai-chat-reasoning]'),'model picker')
+ check(![...find('[name=ai-chat-reasoning]').options].some(o=>o.value==='off'),'GPT-6.1 Sol uses supported strengths')
+ set('ai-chat-profile','cherry')
+ set('ai-chat-model','gpt-6.1-sol')
+ await wait(()=>[...find('[name=ai-chat-reasoning]').options].some(o=>o.value==='effort:max'),'strength options')
+ set('ai-chat-reasoning','effort:max')
+ button('应用选择').click()
+ await wait(()=>!find('#ai-model-panel')&&find('#ai-message:not(:disabled)'),'selection applied')
+ check(calls('config.select').at(-1).body.reasoning.effort==='max'&&!calls('config.save').length,'selector applies the new connection and strength without saving settings')
+ set('ai-message','测试当前选择')
+ await wait(()=>button('发送')&&!button('发送').disabled,'send ready')
+ button('发送').click()
+ await wait(()=>[...doc().querySelectorAll('.ai-message-model')].some(el=>el.textContent==='returned/synthetic-model'),'provider-returned model label')
+ const sent=calls('chat.generate').at(-1).body
+ check(sent.profile_id==='cherry'&&sent.request.body.model==='gpt-6.1-sol'&&sent.request.body.reasoning.effort==='max','next message uses selected provider, model and strength')
+ mock().reply={version:3,action:'open_management',reply:'',payload:{kind:'restore_backup'}}
+ set('ai-message','我要恢复 JSON 备份')
+ await wait(()=>button('发送')&&!button('发送').disabled,'management question ready')
+ button('发送').click()
+ await wait(()=>find('.ai-message a[href="/settings?section=data#backup-settings"]'),'prepared path to backup')
+ check(win().location.pathname==='/assistant'&&!find('dialog[open]'),'assistant prepares a backup link and waits for the user')
+ frame.width=375;frame.height=667
+ find('.ai-model-toggle').click()
+ await wait(()=>find('#ai-model-panel'),'narrow model picker')
+ const rect=find('#ai-model-panel').getBoundingClientRect()
+ check(rect.left>=0&&rect.right<=win().innerWidth+1,'model picker fits 375px')
+ check(!mock().foreignFetches&&!mock().writes.length,'no real provider charges or writes')
+ result.dataset.status='passed';result.textContent=checks.join('\n')
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+error.stack}
+</script></html>

@@ -10,7 +10,7 @@ import type {HouseholdReceipt} from '../ai/household'
 import AiInsights from '../components/AiInsights.vue'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
 import AiModelPicker from '../components/AiModelPicker.vue'
-import AiGuide from '../components/AiGuide.vue'
+import {managementMessage} from '../ai/household'
 import AiQueryResults from '../components/AiQueryResults.vue'
 import AiOperationPreview from '../components/AiOperationPreview.vue'
 import AiOrganizeReceipt from '../components/AiOrganizeReceipt.vue'
@@ -34,6 +34,7 @@ const {householdPending,householdReceipts}=ai
 function householdReceiptOf(content?:string):HouseholdReceipt|undefined{try{const r=JSON.parse(content||'null');return r?.version===4?householdReceipts.value[r.request_id]:undefined}catch{return undefined}}
 const {operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,operationEnabled}=ai
 const queryMessages=computed(()=>new Map(messages.value.map(message=>[message.id,queryMessageResult(message)] as const).filter(([,value])=>value!==null)))
+const managementMessages=computed(()=>new Map(messages.value.filter(message=>message.id.startsWith('management_')&&message.generation===generation.value).map(message=>[message.id,managementMessage(message.content)])))
 const isSetup=computed(()=>taskMode.value!=='daily'),isOrganize=computed(()=>taskMode.value==='organize'),historyOpen=ref(false),startOpen=ref(false),toolsOpen=ref(false)
 const resumable=computed(()=>[...conversations.value].reverse().find(conversation=>{
  if(conversation.mode!=='organize')return false
@@ -83,9 +84,17 @@ async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!rec
 const receiptState=(id:string)=>receipts.value[id]
 const issueText=(issue:unknown)=>typeof issue==='string'?issue:issue&&typeof issue==='object'&&'message' in issue?String(issue.message):'有选填信息未采用，请查看物品详情。'
 function dismissHistory(event:Event){if(historyOpen.value){event.preventDefault();closeHistory()}}
-onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(typeof route.query.prompt==='string')text.value=route.query.prompt;if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
+const wantsComposerFocus=ref(false)
+function requestComposerFocus(){wantsComposerFocus.value=true}
+watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=>{
+ if(!requested||isLoading)return
+ await nextTick()
+ const target=enabled?composer.value:pageElement.value?.querySelector<HTMLElement>('[data-assistant-connect],.ai-model-toggle')
+ if(target){target.focus({preventScroll:true});wantsComposerFocus.value=false}
+},{flush:'post'})
+onMounted(()=>{window.addEventListener('household-focus-assistant',requestComposerFocus);window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(typeof route.query.prompt==='string')text.value=route.query.prompt;if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
 onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
-onBeforeUnmount(()=>{window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
+onBeforeUnmount(()=>{window.removeEventListener('household-focus-assistant',requestComposerFocus);window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
 watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
 watch([()=>messages.value.length,phase],async()=>{await nextTick();end.value?.scrollIntoView({block:'nearest',behavior:'auto'})})
 async function markAnswerVisible(){
@@ -103,7 +112,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
  <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h3>此设备暂不支持内置 AI</h3><p>{{support.message}}</p><RouterLink class="button secondary" to="/settings?section=data">使用技能包与文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
-  <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>先设置你的 AI 连接</h3><p>在连接设置中填写服务地址、密钥和模型，保存后回来就能开始。</p><AiGuide/><RouterLink class="button primary" to="/settings?section=ai">设置 AI 连接</RouterLink></div></div>
+  <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>{{profile?.has_key?'选择一个模型开始':'连接你的 AI 服务'}}</h3><p>{{profile?.has_key?'在输入框下方选择模型。':'选择 HX、Cherry 或其他服务，填入密钥即可连接。'}}</p><RouterLink v-if="!profile?.has_key" class="button primary" data-assistant-connect to="/settings?section=ai">设置 AI 连接</RouterLink></div></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
     <div class="ai-history-heading"><h3>本机对话</h3><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
@@ -111,7 +120,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     <p class="ai-history-note">聊天与连接保存在这台设备。登记的物品参与家庭备份和设备联动。</p>
    </aside>
    <div class="ai-chat">
-    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel"/><div class="ai-toolbar-actions"><button type="button" class="button secondary ai-register-shortcut" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="16" aria-hidden="true"/><span>登记物品</span></button><button type="button" class="button primary organizer-start-button" aria-label="开始家庭整理" title="开始家庭整理" :disabled="busy||!!pending" @click="openOrganizer"><MessageSquareText :size="16" aria-hidden="true"/><span>家庭整理</span></button><button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button></div></div><div class="ai-conversation-caption"><h2>{{current?.title||'家庭物品助手'}}</h2><span>{{isOrganize?'家庭整理 · 问答后生成草稿':isSetup?'整理房间 · 先核对草稿':'查询库存 · 记录生活'}}</span></div>
+    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><div class="ai-toolbar-actions"><button type="button" class="button secondary ai-register-shortcut" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="16" aria-hidden="true"/><span>登记物品</span></button><button type="button" class="button primary organizer-start-button" aria-label="开始家庭整理" title="开始家庭整理" :disabled="busy||!!pending" @click="openOrganizer"><MessageSquareText :size="16" aria-hidden="true"/><span>家庭整理</span></button><button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button></div></div><div class="ai-conversation-caption"><h2>{{current?.title||'家庭物品助手'}}</h2><span>{{isOrganize?'家庭整理 · 问答后生成草稿':isSetup?'整理房间 · 先核对草稿':'查询库存 · 记录生活'}}</span></div>
     <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
     <AiInsights v-if="!isSetup" @question="inventoryExample"/>
     <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
@@ -121,6 +130,13 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       <AiHouseholdTools v-if="message.id.startsWith('householdresult_')&&householdReceiptOf(message.content)" :receipt="householdReceiptOf(message.content)" :busy="busy" @undo="ai.undoHouseholdResult"/>
       <p v-else-if="message.id.startsWith('householdresult_')" class="muted small" role="status">正在核对数据库操作回执；若未显示结果，请刷新后重试。</p>
       <AiQueryResults v-else-if="queryMessages.get(message.id)" :result="queryMessages.get(message.id)!.result" :current-generation="generation" :busy="busy||queryPageBusy===message.id" @page="ai.queryPage(message.id,$event)"/>
+      <div v-else-if="message.id.startsWith('management_')" class="ai-message-text">
+       <template v-if="managementMessages.get(message.id)">
+        <p>请前往对应页面核对并确认。本轮未修改数据。</p>
+        <RouterLink class="button secondary" :to="managementMessages.get(message.id)!.url">{{managementMessages.get(message.id)!.label}}<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink>
+       </template>
+       <p v-else>这条入口已失效，请按当前数据重新描述操作。</p>
+      </div>
       <p v-else-if="message.id.startsWith('queryresult_')" class="ai-query-old-record">这条旧查询结果格式不完整，请重新描述要查找的物品。</p>
       <p v-else-if="message.id.startsWith('operationdraft_')" class="ai-query-old-record">这份操作草稿仅作本机记录，执行前须核对当前物品。</p>
       <p v-else-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
@@ -158,7 +174,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     <form class="ai-composer" @submit.prevent="send">
      <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><label for="ai-message">{{isSetup?(setupDraft?'说说草稿哪里需要更正':isOrganize?'回答助手的问题，也可以一次完整描述':'描述房间或继续补充收纳空间'):(queryEnabled?'询问库存，或描述一笔新购买':messages.length?'继续补充或记一笔新购买':'描述你要登记的物品')}}</label>
      <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" rows="3" maxlength="12000" :placeholder="isSetup?'例如：我住单间，有一个两层置物架':queryEnabled?'例如：家里有什么吃的？或买了五个橘子，放在冰箱冷藏':'例如：买了五个橘子，放在冰箱冷藏'" :disabled="!canSend" aria-describedby="ai-message-hint" @keydown="shortcut"/>
-     <div class="ai-composer-actions"><p id="ai-message-hint">{{isSetup?'聊天只更新草稿，点击确认新增后才保存。':operationEnabled?'修改和归档先预览确认；库存查询只读。':queryEnabled?'AI 支持查询和新增；修改、归档请在物品页手动操作。':'信息齐全后直接新增，可撤销最近一批。'}}<span>Ctrl / ⌘ + Enter 发送</span></p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button></div>
+     <div class="ai-composer-actions"><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/><p id="ai-message-hint">{{isSetup?'聊天只更新草稿，点击确认新增后才保存。':operationEnabled?'修改和归档先预览确认；库存查询只读。':queryEnabled?'AI 支持查询和新增；修改、归档请在物品页手动操作。':'信息齐全后直接新增，可撤销最近一批。'}}<span>Ctrl / ⌘ + Enter 发送</span></p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button></div>
     </form>
    </div>
   </div>

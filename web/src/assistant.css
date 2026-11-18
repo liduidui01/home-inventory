@@ -58,3 +58,11 @@
 @media(max-height:650px){.ai-assistant-page .ai-composer{padding-top:8px;padding-bottom:8px}.ai-assistant-page .ai-composer textarea{height:58px;min-height:58px}.ai-assistant-page .ai-composer-actions>p>span{display:none}.ai-assistant-page .ai-empty-symbol{display:none}}
 @media(max-height:550px){.ai-conversation-caption{display:none}.ai-assistant-page .ai-composer>label{display:none}.ai-assistant-page .ai-composer textarea{height:54px;min-height:54px}.ai-assistant-page .ai-composer-actions{margin-top:5px}.ai-assistant-page .ai-connection{min-height:48px}}
 @media(max-width:760px){.relay-heading{flex-wrap:wrap}.relay-heading-tools{flex-shrink:0}}
+
+.app-header .main-nav{margin-top:26px}
+.assistant-shortcut{margin-left:auto;color:var(--muted);font:inherit;font-size:11px;white-space:nowrap}
+.ai-composer-actions .ai-model-picker{flex:1;min-width:0}
+.ai-composer-actions #ai-message-hint{max-width:42ch}
+.ai-composer-actions .ai-model-toggle{padding-left:0}
+@media(max-width:1099px){.assistant-shortcut{display:none}}
+@media(max-width:700px){.ai-composer-actions #ai-message-hint{display:none}}

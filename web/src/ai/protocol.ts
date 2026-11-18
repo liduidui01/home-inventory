@@ -61,6 +61,12 @@ export function parseAiAnswer(protocol:AiProtocol,response:unknown):string{
  }catch{throw new AiError('invalid_response')}
 }
 
+export function returnedAiModel(response:unknown):string|undefined{
+ if(!object(response)||typeof response.model!=='string')return
+ const model=response.model
+ if(model&&model.length<=200&&model===model.trim()&&!/[\u0000-\u001f\u007f-\u009f]/u.test(model))return model
+}
+
 function parseDocument(raw:unknown,mode:AiMode):AiImportDocument{
  if(!object(raw))invalid()
  keys(raw,documentFields)

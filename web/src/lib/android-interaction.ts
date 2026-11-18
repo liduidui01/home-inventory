@@ -42,14 +42,14 @@ export function installAndroidInteraction(router: Router): () => void {
     const overlay=new Event('household-dismiss-overlay',{cancelable:true})
     if(!window.dispatchEvent(overlay))return
 
-    if (router.currentRoute.value.path === '/home') {
+    if (router.currentRoute.value.path === '/assistant') {
       // Returning an explicit action prevents native WebView history reopening tabs.
       if (nativeEvent.detail) nativeEvent.detail.action = 'exit'
       return
     }
     const back = router.options.history.state.back
     if (typeof back === 'string' && back.startsWith('/')) router.back()
-    else void router.replace('/home')
+    else void router.replace('/assistant')
   }
 
   window.addEventListener('household-back', handleBack)

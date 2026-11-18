@@ -50,7 +50,7 @@ internal class EncryptedPeerVault(context:Context,storageName:String="household-
             val data=Base64.decode(encoded,Base64.NO_WRAP);require(data.size>28)
             val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,data.copyOfRange(0,12)))
             return JSONObject(String(cipher.doFinal(data.copyOfRange(12,data.size)),Charsets.UTF_8))
-        }catch(e:Exception){throw IllegalStateException("本机设备凭据无法读取，请在电脑解绑后重新绑定；家庭物品数据保留")}
+        }catch(e:Exception){throw IllegalStateException("本机设备凭据无法读取，请在另一台设备解绑后重新绑定")}
     }
     @Synchronized override fun write(data:JSONObject) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key())
@@ -64,12 +64,53 @@ internal class HouseholdSync(
     private val context:Context,
     private val store:HouseholdStore,
     private val vault:PeerVault=EncryptedPeerVault(context),
-    private val allowLoopbackForTests:Boolean=false
+    private val allowLoopbackForTests:Boolean=false,
+    private val hostTls: () -> PhoneTls = ::phoneTls,
+    private val hostAddresses: () -> List<String> = ::phoneLanAddresses
 ) {
     private val sockets=ConcurrentHashMap.newKeySet<SSLSocket>()
     @Volatile private var closed=false
     private val pendingDirectory=File(context.cacheDir,"household-sync-pending").apply{mkdirs()}
     private val vaultLock=Any()
+    private val hostLock = Any()
+    @Volatile private var phoneHost: HouseholdPhoneHost? = null
+    private var mayHost = true
+    private var hostEpoch = 0
+
+    private fun startHost(body: JSONObject): JSONObject {
+        val name = body.optString("name").trim()
+        require(name.isNotEmpty() && name.toByteArray(Charsets.UTF_8).size <= 500) { "请填写手机名称" }
+        val epoch = synchronized(hostLock) {
+            check(!closed && mayHost) { "请在应用前台开启局域网连接" }
+            if (phoneHost != null) return HouseholdStore.json("enabled" to true)
+            hostEpoch
+        }
+        val addresses = hostAddresses()
+        require(addresses.isNotEmpty()) { "请先连接家庭 Wi-Fi" }
+        val candidate = HouseholdPhoneHost(store, installationId(), name, hostTls(), addresses, allowLoopbackForTests)
+        synchronized(hostLock) {
+            if (closed || !mayHost || epoch != hostEpoch) {
+                candidate.close()
+                error("连接已关闭，请返回应用重新开启")
+            }
+            phoneHost = candidate
+        }
+        return HouseholdStore.json("enabled" to true)
+    }
+
+    private fun stopHost(): JSONObject = synchronized(hostLock) {
+        hostEpoch++
+        phoneHost?.close()
+        phoneHost = null
+        HouseholdStore.json("enabled" to false)
+    }
+
+    internal fun foreground(active: Boolean) = synchronized(hostLock) {
+        mayHost = active
+        if (!active) stopHost()
+    }
+
+    private fun requireHost(): HouseholdPhoneHost = phoneHost ?: error("请先开启手机局域网连接")
     private fun readVault():JSONObject=synchronized(vaultLock){vault.read()}
     private fun updateVault(change:(JSONObject)->Unit){synchronized(vaultLock){val data=vault.read();change(data);vault.write(data)}}
     private fun installationId():String {
@@ -78,10 +119,16 @@ internal class HouseholdSync(
     }
     private fun peer(id:String):JSONObject {
         require(Regex("^[a-f0-9]{32}$").matches(id)){"设备标识不正确"}
-        return readVault().optJSONObject("peers")?.optJSONObject(id)?.let{JSONObject(it.toString())}?:throw IllegalArgumentException("电脑尚未绑定，请先扫码")
+        return readVault().optJSONObject("peers")?.optJSONObject(id)?.let{JSONObject(it.toString())}?:throw IllegalArgumentException("设备尚未绑定，请先扫码")
     }
     fun execute(action:String,body:JSONObject):JSONObject=when(action){
         "status"->status()
+        "start"->startHost(body)
+        "stop"->stopHost()
+        "refreshQr"->HouseholdStore.json("qr" to requireHost().qr(true))
+        "approve"->requireHost().decide(body.getString("id"),true)
+        "reject"->requireHost().decide(body.getString("id"),false)
+        "unbindIncoming"->store.unbindPhonePeer(body.getString("id"))
         "pair"->pair(body)
         "previewDownload"->previewDownload(body.getString("id"))
         "applyDownload"->applyDownload(body.getString("id"))
@@ -95,32 +142,58 @@ internal class HouseholdSync(
     private fun status():JSONObject {
         val peers=readVault().optJSONObject("peers")?:JSONObject()
         val array=JSONArray()
-        peers.keys().forEach { id -> val p=peers.getJSONObject(id);array.put(HouseholdStore.json("id" to id,"name" to p.optString("name","家庭电脑"),"pending_transfer" to p.value("pending_transfer"))) }
-        return HouseholdStore.json("peers" to array,"revision" to store.revision(),"recovery" to store.recoveryInfo())
+        peers.keys().forEach { id -> val p=peers.getJSONObject(id);array.put(HouseholdStore.json("id" to id,"name" to p.optString("name","家庭电脑"),"pending_transfer" to p.value("pending_transfer"),"kind" to p.optString("host_kind","computer"))) }
+        val host = synchronized(hostLock) {
+            val active = phoneHost
+            HouseholdStore.json("enabled" to (active != null), "qr" to active?.qr(), "pending" to (active?.offers() ?: JSONArray()))
+        }
+        return host.put("peers",array).put("incoming",store.phonePeers())
+            .put("revision",store.revision()).put("recovery",store.recoveryInfo() ?: JSONObject.NULL)
     }
     private fun pair(body:JSONObject):JSONObject {
         val text=body.optString("qr");require(text.toByteArray(Charsets.UTF_8).size<=16384){"二维码内容不正确"}
-        val qr=try{JSONObject(text)}catch(e:Exception){throw IllegalArgumentException("请扫描家中物品电脑端的设备联动二维码")}
+        val qr=try{JSONObject(text)}catch(e:Exception){throw IllegalArgumentException("请扫描家中物品的设备联动二维码")}
         require(qr.optString("format")=="home-inventory-pair"&&qr.optInt("version")==1){"二维码类型或版本不兼容"}
         val now=System.currentTimeMillis()/1000
-        require(qr.optLong("expires_at") in (now+1)..(now+600)){"二维码已过期，请在电脑刷新后重扫"}
+        require(qr.optLong("expires_at") in (now+1)..(now+600)){"二维码已过期，请在另一台设备刷新后重扫"}
         require(Regex("^[a-f0-9]{32}$").matches(qr.optString("computer_id"))&&Regex("^[a-f0-9]{64}$").matches(qr.optString("fingerprint"))&&Regex("^[a-f0-9]{64}$").matches(qr.optString("nonce"))){"二维码校验信息不正确"}
         validateAddresses(qr)
         val name=body.optString("name").trim();require(name.isNotEmpty()&&name.toByteArray(Charsets.UTF_8).size<=500){"请填写手机名称"}
         val install=installationId()
+        require(qr.optString("computer_id") != install) { "请扫描另一台设备上的二维码" }
+        val phone = qr.optString("host_kind") == "phone"
+
         val pairBody=HouseholdStore.json("nonce" to qr.getString("nonce"),"name" to name)
-        if(qr.value("invitation_token")!=null){val token=qr.getString("invitation_token");require(Regex("^[a-f0-9]{48}$").matches(token)){"邀请凭据不正确"};pairBody.put("invitation_token",token)}
+        require(qr.value("invitation_token")==null){"家庭邀请已停用，请扫描普通连接二维码"}
         val result=exchange(qr,"pair",pairBody,install,"",135000)
-        require(result.optString("computer_id")==qr.getString("computer_id")&&result.optString("device_id")==install&&Regex("^[a-f0-9]{64}$").matches(result.optString("secret"))&&result.optLong("member_id")>1){"电脑返回的绑定信息不完整"}
-        val record=HouseholdStore.json("host" to qr.getString("host"),"addresses" to qr.optJSONArray("addresses"),"port" to qr.getInt("port"),"fingerprint" to qr.getString("fingerprint"),"computer_id" to qr.getString("computer_id"),"name" to result.optString("name",qr.optString("name","家庭电脑")),"device_id" to install,"secret" to result.getString("secret"),"member_id" to result.getLong("member_id"),"member_name" to result.optString("member_name",name))
-        updateVault{data->val peers=data.optJSONObject("peers")?:JSONObject();peers.put(record.getString("computer_id"),record);data.put("peers",peers)}
-        store.setMemberIdentity(record.getLong("member_id"),record.getString("member_name"))
+        require(result.optString("computer_id") == qr.getString("computer_id") &&
+            result.optString("device_id") == install &&
+            Regex("^[a-f0-9]{64}$").matches(result.optString("secret")) &&
+            (if (phone) result.optString("host_kind") == "phone" else result.optLong("member_id") > 1)) {
+            "另一台设备返回的绑定信息不完整"
+        }
+        val id = qr.getString("computer_id")
+        val record = HouseholdStore.json("host" to qr.getString("host"),"addresses" to qr.optJSONArray("addresses"),
+            "port" to qr.getInt("port"),"fingerprint" to qr.getString("fingerprint"),"computer_id" to id,
+            "name" to result.optString("name",qr.optString("name","家庭设备")),"device_id" to install,
+            "secret" to result.getString("secret"),"host_kind" to (if(phone) "phone" else "computer"))
+        if (!phone) {
+            record.put("member_id",result.getLong("member_id")).put("member_name",result.optString("member_name",name))
+        }
+        updateVault { data ->
+            val peers = data.optJSONObject("peers") ?: JSONObject()
+            // A changed network address must not discard an unresolved transfer.
+            peers.optJSONObject(id)?.value("pending_transfer")?.let { record.put("pending_transfer", it) }
+            peers.put(id,record)
+            data.put("peers",peers)
+        }
+        if (!phone) store.setMemberIdentity(record.getLong("member_id"),record.getString("member_name"))
         return HouseholdStore.json("paired" to true,"id" to record.getString("computer_id"))
     }
     private fun previewDownload(id:String):JSONObject {
         val remote=peer(id);requireSnapshotFour(remote);val expected=store.revision()
         val received=authenticated(remote,"pull",HouseholdStore.json("snapshot_version" to 4))
-        val snapshot=received.optJSONObject("snapshot")?:throw IOException("电脑返回的快照不完整")
+        val snapshot=received.optJSONObject("snapshot")?:throw IOException("另一台设备返回的快照不完整")
         val information=store.validateSnapshot(snapshot)
         val proposal=HouseholdStore.randomId();val source=received.optString("source",remote.getString("name"))
         val record=HouseholdStore.json("id" to proposal,"expected_revision" to expected,"source" to source,"snapshot" to snapshot)
@@ -142,17 +215,17 @@ internal class HouseholdSync(
         val remote=peer(id)
         if(remote.has("pending_transfer")) {
             val previous=checkTransfer(id)
-            if(previous.optString("state")=="applied")return (previous.optJSONObject("result")?:HouseholdStore.json("applied" to true)).put("message","电脑已完成上次覆盖，未重新上传当前修改；如需发送新修改，请再次手动上传")
-            throw IllegalStateException(if(previous.optString("state")=="pending")"电脑还未确认上次上传，请在电脑处理后查询结果" else "上次上传结果尚未确认，未重复发送。请先在电脑核对数据，必要时在两端解绑后重新绑定")
+            if(previous.optString("state")=="applied")return (previous.optJSONObject("result")?:HouseholdStore.json("applied" to true)).put("message","接收设备已完成上次覆盖，未重新上传当前修改；如需发送新修改，请再次手动上传")
+            throw IllegalStateException(if(previous.optString("state")=="pending")"接收设备还未确认上次上传，请在对方设备处理后查询结果" else "上次上传结果尚未确认，未重复发送。请先在接收设备核对数据，必要时在两端解绑后重新绑定")
         }
         requireSnapshotFour(remote)
-        val transfer=HouseholdStore.randomId();val snapshot=store.backup()
+        val transfer=HouseholdStore.randomId();val snapshot=store.syncBackup()
         require(HouseholdStore.json("v" to 1,"op" to "push","id" to "0".repeat(32),"device" to remote.getString("device_id"),"secret" to remote.getString("secret"),"body" to HouseholdStore.json("transfer_id" to transfer,"snapshot" to snapshot)).toString().toByteArray(Charsets.UTF_8).size<=MAX_FRAME){"完整数据（含图片）超过40MiB，未发送或覆盖，请减少图片后重试"}
         // Persist before sending: process death or loss of the response can never trigger a blind resend.
         updateVault{it.getJSONObject("peers").getJSONObject(id).put("pending_transfer",transfer)}
         return try {
             val result=authenticated(remote,"push",HouseholdStore.json("transfer_id" to transfer,"snapshot" to snapshot),135000)
-            require(result.optBoolean("applied")){"电脑尚未确认覆盖，请查询上次上传结果"}
+            require(result.optBoolean("applied")){"接收设备尚未确认覆盖，请查询上次上传结果"}
             clearPending(id,transfer);result
         }catch(error:Exception){
             if(closed)throw error
@@ -167,19 +240,19 @@ internal class HouseholdSync(
         val response=authenticated(remote,"status",HouseholdStore.json("transfer_id" to transfer))
         if(response.optString("state")=="applied")clearPending(id,transfer)
         val state=response.optString("state")
-        require(state in setOf("applied","pending","unknown")){"电脑返回的传输状态不正确"}
+        require(state in setOf("applied","pending","unknown")){"接收设备返回的传输状态不正确"}
         response.put("can_clear",state=="unknown")
-        response.put("message",when(state){"applied"->"电脑已完成上次覆盖，未重复上传";"pending"->"电脑仍在等待确认，请在电脑处理后再核对";else->"电脑没有可确认的传输记录。请先在电脑核对当前数据，再决定是否清除本机未确认标记"})
+        response.put("message",when(state){"applied"->"接收设备已完成上次覆盖，未重复上传";"pending"->"接收设备仍在等待确认，请在对方设备处理后再核对";else->"接收设备没有可确认的传输记录。请先在对方设备核对当前数据，再决定是否清除本机未确认标记"})
         return response
     }
     private fun clearTransfer(id:String):JSONObject {
         val old=peer(id).optString("pending_transfer")
         if(old.isEmpty())return HouseholdStore.json("message" to "没有未确认的上传")
         val result=checkTransfer(id)
-        require(result.optString("state")!="pending"){"电脑仍有待确认的覆盖，请先在电脑接收或拒绝"}
+        require(result.optString("state")!="pending"){"对方设备仍有待确认的覆盖，请先接收或拒绝"}
         if(result.optString("state")=="applied")return result
         clearPending(id,old)
-        return HouseholdStore.json("state" to "cleared","message" to "已清除未确认标记，未发送新数据。下一次上传仍需电脑确认")
+        return HouseholdStore.json("state" to "cleared","message" to "已清除未确认标记，未发送新数据。下一次上传仍需对方确认")
     }
     private fun unbind(id:String):JSONObject {
         val remote=peer(id)
@@ -259,9 +332,9 @@ internal class HouseholdSync(
             // Never repeat a mutating request at another address after a connected socket failed.
             if(startedSending&&operation in setOf("pair","push","unbind"))break
         }
-        throw IOException(if(failure is javax.net.ssl.SSLException)"无法验证电脑证书，请在电脑刷新二维码后重新扫描" else "暂时无法连接电脑，请确认电脑已开启联动、处于同一局域网，并检查防火墙；未重复覆盖",failure)
+        throw IOException(if(failure is javax.net.ssl.SSLException)"无法验证设备证书，请在另一台设备刷新二维码后重新扫描" else "暂时无法连接另一台设备，请确认对方已开启连接、两台设备在同一局域网。电脑可检查防火墙",failure)
     }
-    fun close(){closed=true;sockets.forEach{try{it.close()}catch(ignored:Exception){}};sockets.clear()}
+    fun close(){closed=true;foreground(false);sockets.forEach{try{it.close()}catch(ignored:Exception){}};sockets.clear()}
     private class RemoteFailure(message:String):IOException(message)
     companion object {
         const val MAX_FRAME=40*1024*1024

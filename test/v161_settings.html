@@ -17,12 +17,12 @@ const dialogButton=text=>[...top().querySelectorAll('button')].find(el=>el.textC
 try{
  frame.src='/settings?section=family';await wait(()=>visible(d()?.querySelector('[name="family-name"]')),'家庭分组深链');
  check(active('family')&&d().querySelector('#settings-section-title').textContent==='家庭与成员','query 深链显示正确分组与标题');
- check(b('生成邀请链接')&&b('撤销邀请')&&d().querySelector('[name="current-member"]'),'管理者原有成员、署名与邀请功能保留');
- fill('family-name','未保存家庭草稿');fill('invite-name','未保存邀请草稿');
+ check(b('保存昵称')&&!b('生成邀请链接')&&!b('撤销邀请'),'家庭设置展示个人署名，移除邀请入口');
+ fill('family-name','未保存家庭草稿');fill('nickname','未保存昵称草稿');
  await select('storage');check(visible(d().querySelector('#storage-settings'))&&visible(d().querySelector('#unit-settings')),'收纳组保留资料、分类字段和单位');
  b('位置').click();await wait(()=>b('添加位置'),'位置类型切换');b('添加位置').click();await wait(()=>top(),'收纳资料弹窗');fill('value','不应保存的位置');dialogButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'放弃确认');dialogButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===1,'取消放弃');check(d().querySelector('[name="value"]').value==='不应保存的位置','取消关闭保留收纳弹窗草稿');dialogButton('取消').click();await wait(()=>d().querySelectorAll('dialog[open]').length===2,'再次放弃');dialogButton('放弃修改').click();await wait(()=>!top(),'关闭收纳弹窗');
  await select('devices');check(visible(d().querySelector('#device-sync')),'设备联动完整保留于设备组');
- await select('family');check(d().querySelector('[name="family-name"]').value==='未保存家庭草稿'&&d().querySelector('[name="invite-name"]').value==='未保存邀请草稿','切组不保存或丢失家庭与邀请草稿');
+ await select('family');check(d().querySelector('[name="family-name"]').value==='未保存家庭草稿'&&d().querySelector('[name="nickname"]').value==='未保存昵称草稿','切组保留未提交的家庭名称与昵称草稿');
  w().history.back();await wait(()=>active('devices'),'浏览器返回设备组');check(w().location.search.includes('section=devices'),'浏览器返回恢复 query 与当前分组');
  await select('data');check(visible(d().querySelector('#household-import'))&&visible(d().querySelector('#order-import'))&&visible(d().querySelector('#backup-settings')),'数据组保留 AI、电脑订单和备份功能');
  const originalFetch=w().fetch.bind(w());let release;

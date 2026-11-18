@@ -78,6 +78,7 @@ trait AiHousehold
     }
     public function householdPreview(array $d):array{
         require_once __DIR__.'/HouseholdImport.php';$plan=$this->householdPlan($d);
+        $this->requireManualDeletion($plan);
         return $this->transaction(function()use($d,$plan){$this->aiMember();return $this->householdPrepare($plan,$this->aiExpected($d['generation']??null));});
     }
     public function householdCommit(array $d,string $scope='ai'):array{
@@ -85,11 +86,16 @@ trait AiHousehold
         return $this->transaction(function()use($d,$plan,$id,$requestHash,$scope){$this->aiLock();$this->aiMember();$gen=$this->aiExpected($d['generation']??null);
             if($raw=$this->localValue($scope.':household:'.$id)){$old=json_decode($raw,true);if($old['generation']!==$gen||$old['request_hash']!==$requestHash)throw new AiActionException('AI_REQUEST_CONFLICT','请求编号已用于其他操作');return $this->householdReceipt($id,$gen,$scope);}
             if($this->localValue($scope.':household-cancel:'.$id))throw new AiActionException('AI_REQUEST_CANCELLED','这次操作已取消');
+            if($scope==='ai')$this->requireManualDeletion($plan);
             $p=$this->householdPrepare($plan,$gen);if(($d['preview_hash']??'')!==$p['hash'])throw new AiActionException('AI_TARGET_CHANGED','数据已变化，请重新预览并确认');if(!$p['can_commit'])throw new InvalidArgumentException('本次没有实际变化');if($p['irreversible']&&($d['confirmed_delete']??false)!==true)throw new InvalidArgumentException('请确认永久删除的目标和影响');
             $before=$this->householdSnapshot();$results=[];foreach($plan as $op)$results[]=$this->householdApply($op);$changes=$this->householdDiff($before,$this->householdSnapshot());
             $receipt=['version'=>4,'request_id'=>$id,'generation'=>$gen,'request_hash'=>$requestHash,'status'=>'committed','created_at'=>date(DATE_ATOM),'operations'=>$plan,'results'=>$results,'changes'=>$changes,'can_undo'=>!$p['irreversible']];
             $this->putLocal($scope.':household:'.$id,json_encode($receipt,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));$this->putLocal($scope.':household-latest',$id);if($scope==='ai')$this->run("DELETE FROM local_state WHERE key IN ('ai:latest','ai:undo')");$this->householdJournal('household',['request_id'=>$id,'operations'=>$plan]);return $receipt;
         });
+    }
+    private function requireManualDeletion(array $plan):void{
+        foreach($plan as $operation)if(($operation['action']??null)==='delete')
+            throw new InvalidArgumentException('永久删除请在对应页面核对并确认');
     }
     public function householdReceipt(string $id,string $generation,string $scope='ai'):array{
         $this->aiMember();$this->aiExpected($generation);$raw=$this->localValue($scope.':household:'.$this->aiId($id));if(!$raw)throw new AiActionException('AI_ACTION_NOT_FOUND','未找到本次操作回执',404);$r=json_decode($raw,true);if($r['generation']!==$generation)throw new AiActionException('AI_STALE_GENERATION','家庭数据已替换');$r['can_undo']=$r['can_undo']&&$r['status']==='committed'&&$this->localValue($scope.':household-latest')===$id;return $r;

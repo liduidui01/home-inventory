@@ -155,10 +155,15 @@ internal object AiData {
         if(provider !in setOf("openai","deepseek","qwen","custom")||protocol !in (if(version==3)setOf("responses","chat_completions","anthropic_messages")else setOf("responses","chat_completions"))||(provider=="qwen"&&protocol!="chat_completions"))throw AiFault("invalid_configuration")
         val model=text(value.opt("model"),200,true,false)
         if(model!=model.trim())throw AiFault("invalid_configuration")
+        val base = baseUrl(value.opt("base_url"))
+        val relayOpenAi = provider=="custom" && protocol=="responses" &&
+            value.optString("auth_type", "bearer")=="bearer" &&
+            (base=="https://ai.maok.shop/v1" || base=="https://gptch.cloud/v1")
         val capability=value(value,"capability_provider")?.let{text(it,30,false,false)}
+            ?: if(relayOpenAi) "openai" else null
         val reasoning=AiReasoning.validate(provider,capability,protocol,model,if(value.has("reasoning"))value.opt("reasoning")else json("mode" to "default"))
         val result=json("id" to id(value.opt("id")),"name" to text(value.opt("name"),80),"provider" to provider,"protocol" to protocol,
-            "base_url" to baseUrl(value.opt("base_url")),"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")),
+            "base_url" to base,"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")),
             "capability_provider" to capability,"reasoning" to reasoning,"model_catalog" to catalog(value(value,"model_catalog")),"models_fetched_at" to timestamp(value(value,"models_fetched_at")))
         if(version==3){
             val auth=text(value.opt("auth_type"),30,false,false);val catalogMode=text(value.opt("model_catalog_mode"),30,false,false)

@@ -284,7 +284,7 @@ input[readonly] { color: var(--muted); background: var(--surface-muted); }
 .order-import-files li + li { border-top: 1px solid var(--line); }
 .order-import-files span { min-width: 0; overflow-wrap: anywhere; }
 .order-import-files small { flex-shrink: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-.order-import > .order-import-policy { margin: 20px 0 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-muted); color: var(--muted); font-size: 13px; line-height: 24px; }
+.order-import > .order-import-policy { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
 .order-import-error { overflow-wrap: anywhere; }
 .import-preview { margin-top: 20px; }
 .import-result { margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--line); }

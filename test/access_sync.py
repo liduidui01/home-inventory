@@ -16,10 +16,9 @@ with api.server() as (url,directory):
     guest.call('/state',status=401)
     guest.call('/auth/owner',{'token':'bad'},status=403)
     check(owner.state()['can_manage_members'],'trusted local bootstrap grants management without a nickname role')
-    invite=owner.call('/family/invite',{'name':'家人甲'},status=201)
-    guest.call('/invitations/'+invite['token'],{})
-    check(not guest.state()['can_manage_members'],'invitation grants member access, never manager access')
-    guest.call('/family/invite',{'name':'越权'},status=403)
+    invite,guest=api.seed_legacy_member(url,'家人甲')
+    check(not guest.state()['can_manage_members'],'an existing member session keeps its access without management authority')
+    guest.call('/family/invite',{'name':'越权'},status=410)
     guest.call('/family/switch',{'member_id':1},status=403)
     guest.call('/family/members/1',method='DELETE',status=403)
     guest.call('/sync/status',status=403)
@@ -31,7 +30,7 @@ with api.server() as (url,directory):
     forged_creator=copy.deepcopy(creator_backup);creator_token=secrets.token_hex(24)
     next(m for m in forged_creator['data']['members'] if m['id']==1)['invite_token']=creator_token
     owner.call('/backup/restore',forged_creator)
-    stranger=api.Client(url,owner=False);stranger.call('/invitations/'+creator_token,{},status=422)
+    stranger=api.Client(url,owner=False);stranger.call('/invitations/'+creator_token,{},status=410)
     owner.call('/backup/restore',creator_backup)
     check(True,'a backup cannot turn the protected creator record into an invitation identity')
     item=guest.call('/items',{'name':'保留的家庭物品'},status=201)['id']
@@ -51,7 +50,7 @@ with api.server() as (url,directory):
     owner.call('/family/members/'+str(invite['member_id']),method='DELETE')
     guest.call('/state',status=403)
     guest.call('/items',{'name':'已移除成员的写入'},status=401)
-    guest.call('/invitations/'+invite['token'],{},status=422)
+    guest.call('/invitations/'+invite['token'],{},status=410)
     check(not cli('status')['devices'],'removing a member revokes every bound device')
     for d in devices:
         try:cli('authenticate',**d)
@@ -77,12 +76,12 @@ with api.server() as (url,directory):
         if row['member_id']==invite['member_id']:row['member_id']=900
     owner.call('/backup/restore',replay)
     stranger=api.Client(url,owner=False)
-    stranger.call('/invitations/'+invite['token'],{},status=422)
+    stranger.call('/invitations/'+invite['token'],{},status=410)
     check(True,'moving a revoked invitation token to another member id cannot restore access')
     owner.call('/backup/restore',original)
-    pending=owner.call('/family/invite',{'name':'未加入家人'},status=201)
+    pending=api.seed_legacy_invite(url,'未加入家人')
     owner.call('/family/members/'+str(pending['member_id']),method='DELETE')
-    guest.call('/invitations/'+pending['token'],status=422)
+    guest.call('/invitations/'+pending['token'],status=410)
     check(True,'pending invitation can be revoked before joining')
     def must_fail(operation,**body):
         try:cli(operation,**body)
@@ -91,11 +90,11 @@ with api.server() as (url,directory):
     fresh_device=dict(id=secrets.token_hex(16),secret=secrets.token_hex(32),name='待绑定手机')
     must_fail('approveDevice',**fresh_device,member_id=1)
     must_fail('approveDevice',**fresh_device,member_id=invite['member_id'])
-    pending_bind=owner.call('/family/invite',{'name':'通过电脑批准的家人'},status=201)
+    pending_bind=api.seed_legacy_invite(url,'通过电脑批准的家人')
     approved=cli('approveDevice',**fresh_device,member_id=pending_bind['member_id'])
     check(approved['member_name']=='通过电脑批准的家人' and cli('authenticate',**fresh_device)['member_id']==approved['member_id'],
           'approval activates a pending member and binds a device without granting creator authority')
-    another=owner.call('/family/invite',{'name':'另一位家人'},status=201)
+    another=api.seed_legacy_invite(url,'另一位家人')
     must_fail('approveDevice',**fresh_device,member_id=another['member_id'])
     check(next(m for m in owner.state()['members'] if m['id']==another['member_id'])['status']=='pending',
           'an active device cannot silently change members and failed approval rolls back pending activation')
@@ -157,11 +156,9 @@ with api.server() as (url,directory):
     check(owner.call('/backup')['data']==before and cli('status')['recovery'] is None,
           'late database failure rolls back both replaced family data and the new recovery point')
     # Invitation credentials are never sent to ordinary devices or members.
-    pending_local=owner.call('/family/invite',{'name':'只在电脑管理的待加入家人'},status=201)
-    ordinary_invite=owner.call('/family/invite',{'name':'可导出资料的普通家人'},status=201)
-    ordinary=api.Client(url,owner=False)
-    ordinary.call('/invitations/'+ordinary_invite['token'],{})
-    ordinary.call('/invitations/'+ordinary_invite['token'],{},status=422)
+    pending_local=api.seed_legacy_invite(url,'只在电脑管理的待加入家人')
+    ordinary_invite,ordinary=api.seed_legacy_member(url,'可导出资料的普通家人')
+    ordinary.call('/invitations/'+ordinary_invite['token'],{},status=410)
     check(all(m['invite_token'] is None for m in ordinary.call('/backup')['data']['members']),
           'ordinary member exports contain family data but no reusable invitation credentials')
     shared=cli('snapshot')
@@ -172,16 +169,16 @@ with api.server() as (url,directory):
     forged_token=secrets.token_hex(24)
     shared['data']['members'].append({'id':12345,'name':'远端不能创建电脑邀请','joined_at':None,'invite_token':forged_token,'created_at':'2026-01-01 00:00:00'})
     cli('apply',transfer_id=secrets.token_hex(16),expected_revision=cli('status')['revision'],snapshot=shared,source='合成手机',device_auth=created_device)
-    check(owner.call('/invitations/'+pending_local['token'])['member_id']==pending_local['member_id'] and
+    check(next(m for m in owner.call('/backup')['data']['members'] if m['id']==pending_local['member_id'])['invite_token']==pending_local['token'] and
           next(m for m in owner.state()['members'] if m['id']==pending_local['member_id'])['status']=='pending',
           'redacted snapshot missing pending row preserves this computer invitation and member identity')
-    ordinary.call('/invitations/'+forged_token,{},status=422)
+    ordinary.call('/invitations/'+forged_token,{},status=410)
     check(True,'a remote snapshot cannot install a new reusable computer invitation')
     consumed_replay=copy.deepcopy(owner.call('/backup'))
     replay_member=next(m for m in consumed_replay['data']['members'] if m['id']==ordinary_invite['member_id'])
     replay_member['invite_token']=ordinary_invite['token']
     owner.call('/backup/restore',consumed_replay)
-    ordinary.call('/invitations/'+ordinary_invite['token'],{},status=422)
+    ordinary.call('/invitations/'+ordinary_invite['token'],{},status=410)
     check(True,'consumed invitations remain unusable after manual private backup replay')
     restored_pending=copy.deepcopy(owner.call('/backup'));restored_token=secrets.token_hex(24)
     restored_pending['data']['members'].append({'id':23456,'name':'旧备份恢复的待加入邀请','joined_at':None,'invite_token':restored_token,'created_at':'2026-01-01 00:00:00'})
@@ -189,7 +186,7 @@ with api.server() as (url,directory):
     older_shared=cli('snapshot')
     older_shared['data']['members']=[m for m in older_shared['data']['members'] if m['id']!=23456]
     cli('apply',transfer_id=secrets.token_hex(16),expected_revision=cli('status')['revision'],snapshot=older_shared,source='旧手机快照',device_auth=created_device)
-    check(owner.call('/invitations/'+restored_token)['name']=='旧备份恢复的待加入邀请',
+    check(next(m for m in owner.call('/backup')['data']['members'] if m['id']==23456)['invite_token']==restored_token,
           'pending invitations imported from an old private backup also survive a later redacted phone snapshot')
     active_member_id=created['member_id']
     no_member_snapshot=copy.deepcopy(owner.call('/backup'))

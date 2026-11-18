@@ -211,6 +211,22 @@ class Store
     public function invitation(string $token):array{$m=$this->one('SELECT id,name FROM members WHERE invite_token=? AND id<>1',[$token]);$hash=hash('sha256',$token);if(!$m||$this->localValue('revoked:'.$m['id'])||$this->localValue('revoked-token:'.$hash)||$this->localValue('consumed-token:'.$hash))throw new InvalidArgumentException('邀请不存在、已使用或已撤销');return ['name'=>$m['name'],'family_name'=>$this->setting('family_name'),'member_id'=>$m['id']];}
     public function join(string $token):array{return $this->transaction(function()use($token){$this->putLocal('membership-write-lock','1');$m=$this->invitation($token);$this->run('UPDATE members SET joined_at=COALESCE(joined_at,CURRENT_TIMESTAMP),invite_token=NULL WHERE id=?',[$m['member_id']]);$this->putLocal('consumed-token:'.hash('sha256',$token),'1');$this->rememberMemberAccess((int)$m['member_id']);return ['member_id'=>$m['member_id']];});}
     public function switchMember(array $d):array{$id=(int)($d['member_id']??0);if(!$this->memberActive($id))throw new InvalidArgumentException('成员尚未加入或已移除');return ['member_id'=>$id];}
+    public function renameSelf(int $principal, array $body): array
+    {
+        if (array_keys($body) !== ['name'] || !is_string($body['name'])) {
+            throw new InvalidArgumentException('请填写昵称');
+        }
+        $name = $this->text($body, 'name', '昵称');
+        return $this->transaction(function () use ($principal, $name) {
+            $this->putLocal('membership-write-lock', '1');
+            if (!$this->memberActive($principal)) {
+                throw new InvalidArgumentException('成员身份已失效');
+            }
+            $this->run('UPDATE members SET name=? WHERE id=?', [$name, $principal]);
+            $this->rememberMemberAccess($principal);
+            return ['id' => $principal, 'name' => $name];
+        });
+    }
     public function memberActive(int $id):bool{return !$this->localValue('revoked:'.$id)&&!!$this->one('SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL',[$id]);}
     public function localValue(string $key):?string{return $this->one('SELECT value FROM local_state WHERE key=?',[$key])['value']??null;}
     public function putLocal(string $key,string $value):void{$this->run('INSERT INTO local_state(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',[$key,$value]);}

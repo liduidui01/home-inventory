@@ -39,8 +39,8 @@ class HouseholdPlugin:Plugin() {
     }
     @PluginMethod fun sync(call:PluginCall) = authorized(call) {
         val action=call.getString("action")?:"";val body=call.getObject("body")?:JSObject()
-        val executor=if(action in setOf("status","undo","applyDownload"))databaseExecutor else networkExecutor
-        executor.execute{try{val result=syncClient.execute(action,JSONObject(body.toString()));if(action in setOf("undo","applyDownload"))HouseholdNotifications.rebuild(context);call.resolve(JSObject().put("content",result.toString()))}catch(e:Exception){call.reject(e.message?:"设备联动失败，原数据保留",e)}}
+        val executor=if(action in setOf("status","undo","applyDownload","approve","reject","unbindIncoming"))databaseExecutor else networkExecutor
+        executor.execute{try{val result=syncClient.execute(action,JSONObject(body.toString()));if(action in setOf("undo","applyDownload") || (action=="approve" && result.optBoolean("applied")))HouseholdNotifications.rebuild(context);call.resolve(JSObject().put("content",result.toString()))}catch(e:Exception){call.reject(e.message?:"设备联动失败，原数据保留",e)}}
     }
     @PluginMethod fun notifications(call:PluginCall) = authorized(call) {
         when(call.getString("action","status")) {
@@ -69,7 +69,8 @@ class HouseholdPlugin:Plugin() {
         val route=preferences.getString("pending_route",null);preferences.edit().remove("pending_route").apply()
         call.resolve(JSObject().apply{if(route!=null)put("route",route)})
     }
-    override fun handleOnResume(){super.handleOnResume();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
+    override fun handleOnPause(){if(::syncClient.isInitialized)syncClient.foreground(false);super.handleOnPause()}
+    override fun handleOnResume(){if(::syncClient.isInitialized)syncClient.foreground(true);super.handleOnResume();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
     @PluginMethod fun saveFile(call:PluginCall) = authorized(call) {
         if(filePickerOpen){call.reject("请先完成当前文件保存");return@authorized}
         val name=(call.getString("name")?:"家庭完整备份.json").map{if(it=='/'||it=='\\'||it.code<32)'_' else it}.joinToString("").take(150)

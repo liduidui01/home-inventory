@@ -111,16 +111,20 @@ internal static class WindowsRelayProbe
         Check((int)AiData.Object(saved)["version"] == 2 && !PublicProfile(saved).ContainsKey("auth_type") && !PublicProfile(saved).ContainsKey("model_catalog_mode"), "v1 public shape stays v2 without relay-only fields");
         AiEndpoint old = store.Resolve("main"); Check(old.AuthType == "bearer" && old.ModelCatalogMode == "standard", "legacy native endpoint receives default modes");
         string key = Directory.GetFiles(Path.Combine(data, "ai"), "key-*.bin")[0]; byte[] blob = File.ReadAllBytes(key);
-        saved = store.SaveConfig(Config(Profile("keep")));
+        var migration = Profile("keep"); migration["protocol"] = "responses";
+        saved = store.SaveConfig(Config(migration));
         Check((int)AiData.Object(saved)["version"] == 3 && (string)PublicProfile(saved)["auth_type"] == "bearer" && (string)PublicProfile(saved)["model_catalog_mode"] == "standard", "v3 public config exposes both modes");
         Check(Convert.ToBase64String(blob) == Convert.ToBase64String(File.ReadAllBytes(key)) && store.Resolve("main").Key == Secret, "v3 migration keeps the immutable DPAPI blob");
         store.CacheModels(store.Resolve("main"), AiModels.NormalizeCatalog(AiData.Object(AiData.Array(fixtures["catalogs"])[0])["wire"]));
         var changed = Profile("keep"); changed["auth_type"] = "x_api_key";
+        Fault(() => store.SaveConfig(Config(changed)), "invalid_configuration", "auth mode changes require a new credential");
+        changed["key_action"] = "replace"; changed["api_key"] = Secret;
         saved = store.SaveConfig(Config(changed));
-        Check(AiData.Array(PublicProfile(saved)["model_catalog"]).Length == 0 && PublicProfile(saved)["models_fetched_at"] == null && store.Resolve("main").Key == Secret, "auth change invalidates catalog while preserving the key");
+        Check(AiData.Array(PublicProfile(saved)["model_catalog"]).Length == 0 && PublicProfile(saved)["models_fetched_at"] == null && store.Resolve("main").Key == Secret, "auth change invalidates catalog and stores the explicitly supplied key");
         store.CacheModels(store.Resolve("main"), AiModels.NormalizeCatalog(AiData.Object(AiData.Array(fixtures["catalogs"])[1])["wire"]));
-        changed["model_catalog_mode"] = "codex"; saved = store.SaveConfig(Config(changed));
+        changed["model_catalog_mode"] = "codex"; changed["key_action"] = "keep"; changed.Remove("api_key"); saved = store.SaveConfig(Config(changed));
         Check(AiData.Array(PublicProfile(saved)["model_catalog"]).Length == 0 && store.Resolve("main").ModelCatalogMode == "codex", "catalog mode change invalidates old cache");
+        key = Directory.GetFiles(Path.Combine(data, "ai"), "key-*.bin")[0]; blob = File.ReadAllBytes(key);
         string path = Path.Combine(data, "ai", "ai-config.json"), before = File.ReadAllText(path);
         Fault(() => store.SaveConfig(Config(legacy, 2)), "invalid_configuration", "older writer cannot discard stored v3 fields");
         foreach (string missing in new string[] { "auth_type", "model_catalog_mode" }) {

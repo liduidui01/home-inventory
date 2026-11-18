@@ -177,7 +177,7 @@ async function commit() {
       <label class="textarea-field"><span>导入内容</span><textarea v-model="content" name="import-content" rows="7" :placeholder="sample" :disabled="busy"/></label>
       <p class="muted small">支持选择文件或粘贴内容，最多 5 MB。完整 JSON 备份请使用上方“从完整备份恢复”。</p>
     </div>
-    <p class="order-import-policy small">衣物保留购买时间；日用品、食品等缺少包装上的保质期时标为“待补充”，可在导入后编辑。</p>
+    <p class="order-import-policy small">衣物会保留购买日期。日用品或食品缺少保质期时，导入后可补填。</p>
     <p class="muted small">订单数量按购买件数保留，不拆分包装。历史订单导入后标记为“待核对”，请按家中实际余量调整。</p>
     <p v-if="error" ref="errorElement" class="field-error order-import-error" role="alert" tabindex="-1">{{error}}</p>
     <button class="button primary import-preview" :disabled="busy||!canPreview" @click="makePreview">{{busy?busyText:'预览并自动分类'}}</button>

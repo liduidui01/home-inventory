@@ -159,10 +159,7 @@ def http_checks():
         check(True, 'HTTP rejects damaged query/list object structure')
         guest = api.Client(url, owner=False)
         check(guest.call('/ai/query', body, status=401)['code'] == 'AUTH_REQUIRED', 'HTTP unauthenticated request rejected')
-        invited = owner.call('/family/invite', {'name': 'HTTP查询成员'}, status=201)
-        token = invited['token']
-        member = api.Client(url, owner=False)
-        joined = member.call('/invitations/' + token, {})
+        joined,member = api.seed_legacy_member(url,'HTTP查询成员')
         member.call('/ai/query', body)
         owner.call('/family/members/' + str(joined['member_id']), method='DELETE')
         check(member.call('/ai/query', body, status=403)['code'] == 'MEMBER_REMOVED', 'HTTP revoked member cannot continue querying')

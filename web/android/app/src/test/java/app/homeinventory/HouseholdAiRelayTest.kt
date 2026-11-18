@@ -176,7 +176,8 @@ class HouseholdAiRelayTest {
         val old=profile(protocol="responses");old.remove("auth_type");old.remove("model_catalog_mode")
         val legacy=store.saveConfig(config(old,1));assertEquals(2,legacy.getInt("version"));assertFalse(legacy.getJSONArray("profiles").getJSONObject(0).has("auth_type"))
         assertEquals("bearer",store.resolve("relay").authType);assertEquals("standard",store.resolve("relay").modelCatalogMode)
-        val actual=store.saveConfig(config(profile("x_api_key","codex",action="keep")))
+        fault("invalid_configuration"){store.saveConfig(config(profile("x_api_key","codex",action="keep")))}
+        val actual=store.saveConfig(config(profile("x_api_key","codex")))
         assertEquals(3,actual.getInt("version"));assertFalse(actual.toString().contains("synthetic-relay-key"));assertFalse(actual.toString().contains("secret_ref"));assertFalse(file.readText().contains("synthetic-relay-key"))
         val saved=store.resolve("relay");assertEquals("x_api_key",saved.authType);assertEquals("codex",saved.modelCatalogMode);assertEquals("synthetic-relay-key",saved.key)
         val before=file.readBytes();val stale=profile(protocol="responses",action="keep");stale.remove("auth_type");stale.remove("model_catalog_mode")
@@ -189,6 +190,8 @@ class HouseholdAiRelayTest {
         val (store,_)=store();store.saveConfig(config(profile()))
         val first=store.resolve("relay");store.cacheModels(first,obj("data" to JSONArray().put(obj("id" to "Exact"))))
         val snapshot=store.resolve("relay");val input=profile("x_api_key","codex",action="keep").put("model_catalog",JSONArray().put(obj("id" to "Exact","name" to "Exact"))).put("models_fetched_at","2026-11-05T00:00:00Z")
+        fault("invalid_configuration"){store.saveConfig(config(input))}
+        input.put("key_action","replace").put("api_key","synthetic-relay-replacement")
         val changed=store.saveConfig(config(input)).getJSONArray("profiles").getJSONObject(0)
         assertEquals(0,changed.getJSONArray("model_catalog").length());assertTrue(changed.isNull("models_fetched_at"));fault("cancelled"){store.cacheModels(snapshot,obj("data" to JSONArray()))}
         val invalid=listOf(profile("x_api_key",protocol="responses",action="keep"),profile(mode="unknown",action="keep"),profile(action="keep").apply{remove("auth_type")})

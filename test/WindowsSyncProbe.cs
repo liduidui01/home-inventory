@@ -132,7 +132,7 @@ internal static class WindowsSyncProbe
                 Check(!(bool)Call(qr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", qr["nonce"], "name", "duplicate"))["ok"], "a used pairing QR cannot be replayed");
                 string secret = SyncJson.Text(first, "secret");
                 var capability = Result(Call(qr, "capabilities", firstId, secret, SyncJson.Map()));
-                Check(SyncJson.Number(capability, "schema") == 4 && SyncJson.Text(capability, "app_version") == "1.8.0", "authorized peers negotiate schema4 before transferring family data");
+                Check(SyncJson.Number(capability, "schema") == 4 && SyncJson.Text(capability, "app_version") == "1.12.0", "authorized peers negotiate schema4 before transferring family data");
                 Check(!(bool)Call(qr, "pull", firstId, secret, SyncJson.Map())["ok"], "old clients cannot download and silently discard reminder clocks or photographs");
                 var download = Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4)));
                 var snapshot = SyncJson.Object(download["snapshot"]);
@@ -184,19 +184,12 @@ internal static class WindowsSyncProbe
                 var second = Pair(restartedQr, secondId, SyncJson.Number(first, "member_id"));
                 Result(Call(restartedQr, "unbind", secondId, SyncJson.Text(second, "secret"), SyncJson.Map()));
                 Check(!(bool)Call(restartedQr, "pull", secondId, SyncJson.Text(second, "secret"), SyncJson.Map("snapshot_version", 4))["ok"] && (bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4))["ok"], "unbinding one device preserves the other device belonging to the same member");
-                var invite = SyncJson.Object(php.Call("invite", SyncJson.Map("name", "二维码受邀家人")));
-                var invitationQr = SyncJson.Decode(SyncJson.Text(Control("invitationQr", SyncJson.Map("token", invite["token"])), "qr"));
-                Check(SyncJson.Text(invitationQr, "invitation_token") == SyncJson.Text(invite, "token"), "a phone invitation QR retains its member-specific invitation token");
-                var invited = Pair(invitationQr, SyncJson.Random(16), 0, SyncJson.Text(invite, "token"));
-                Check(SyncJson.Number(invited, "member_id") == SyncJson.Number(invite, "member_id"), "an invitation pair activates its intended member instead of creating a duplicate");
-                var cancelledInvite = SyncJson.Object(php.Call("invite", SyncJson.Map("name", "待撤销的邀请")));
-                invitationQr = SyncJson.Decode(SyncJson.Text(Control("invitationQr", SyncJson.Map("token", cancelledInvite["token"])), "qr"));
-                var awaitingInvite = Task.Run(() => Call(invitationQr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", invitationQr["nonce"], "name", "待批准设备", "invitation_token", cancelledInvite["token"])));
-                var invitationOffer = Pending("pair"); Fixture("removeLatest");
-                bool inviteRejected = false;
-                try { Control("approve", SyncJson.Map("id", invitationOffer["id"], "member_id", 0)); } catch (InvalidOperationException) { inviteRejected = true; }
-                Check(inviteRejected && !(bool)awaitingInvite.GetAwaiter().GetResult()["ok"], "revoking an invitation while pairing is pending prevents approval");
-                Check(!(bool)Call(invitationQr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", invitationQr["nonce"], "name", "失效邀请设备", "invitation_token", cancelledInvite["token"]))["ok"], "a revoked invitation never falls back to generic device binding");
+                var oldInvite = SyncJson.Object(php.Call("invite", SyncJson.Map("name", "旧邀请夹具")));
+                bool invitationUnavailable = false;
+                try { Control("invitationQr", SyncJson.Map("token", oldInvite["token"])); } catch (InvalidOperationException) { invitationUnavailable = true; }
+                Check(invitationUnavailable, "the Windows bridge retires invitation QR generation");
+                var ordinaryQr = SyncJson.Decode(SyncJson.Text(Control("refreshQr"), "qr"));
+                Check(!(bool)Call(ordinaryQr, "pair", SyncJson.Random(16), "", SyncJson.Map("nonce", ordinaryQr["nonce"], "name", "旧邀请手机", "invitation_token", oldInvite["token"]))["ok"], "old invite credentials cannot create a new binding");
                 Fixture("remove");
                 Check(!(bool)Call(restartedQr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4))["ok"], "removing a member immediately rejects previously authorized TLS credentials");
                 var finalQr = SyncJson.Decode(SyncJson.Text(Control("refreshQr"), "qr"));

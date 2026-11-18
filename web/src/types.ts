@@ -10,4 +10,4 @@ export type OutfitSlot = 'upper'|'lower'|'shoes'|'accessory'
 export interface ListEntry { slot:OutfitSlot|null; id:number; item_id:number|null; title:string; quantity:number; checked:number; location:string|null; available:number|null; unit:string|null; archived_at:string|null }
 export interface Checklist { kind:ListKind; scene:OutingScene|null; id:number; name:string; note:string; entries:ListEntry[] }
 export interface Member { id:number; name:string; joined_at:string|null; status?:'active'|'pending'|'removed' }
-export interface State { items:Item[]; metadata:Metadata[]; reminders:Reminder[]; lists:Checklist[]; members:Member[]; current_member_id:number; family_name:string; reminder_days:number; units:string[]; demo:boolean; can_manage_members?:boolean }
+export interface State { items:Item[]; metadata:Metadata[]; reminders:Reminder[]; lists:Checklist[]; members:Member[]; current_member_id:number; self_member_id?:number; family_name:string; reminder_days:number; units:string[]; demo:boolean; can_manage_members?:boolean }

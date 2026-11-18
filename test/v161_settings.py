@@ -16,7 +16,6 @@ def main():
         with api.server(router) as (url, data):
             client = api.Client(url)
             client.call('/items', {'name': '设置回归物品', 'quantity': 2}, status=201)
-            client.call('/family/invite', {'name': '待加入测试成员'}, status=201)
             before = client.state()
             result = chrome_run(['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-sync', '--no-proxy-server', '--log-level=3', '--virtual-time-budget=100000', '--window-size=1440,1100', '--dump-dom', url+'/__v161_settings'], timeout=125)
             dom = result.stdout.decode(errors='replace')
