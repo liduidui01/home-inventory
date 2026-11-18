@@ -25,12 +25,13 @@
   if(phase==='first'){
    check((await command('config.get')).data.profiles.length===0,'first run begins with empty native configuration')
    button('添加连接').click();await wait(()=>document.querySelector('[name="ai-name"]'))
-   check(['gptch-gpt','gptch-claude','hx-gpt','hx-claude','hx-antigravity'].every(id=>[...document.querySelector('[name="ai-provider"]').options].some(option=>option.value===id)),'actual Vue form offers all five relay presets')
+   check(['gptch-gpt','gptch-claude','hx-chat','hx-gpt','hx-claude','hx-antigravity'].every(id=>[...document.querySelector('[name="ai-provider"]').options].some(option=>option.value===id)),'actual Vue form offers both HX interfaces and the other relay presets')
    field('ai-name','Windows 合成连接');field('ai-provider','custom');field('ai-protocol','responses');field('ai-base-url','https://example.invalid/v1');field('ai-model','gpt-5.5');field('ai-key-action','replace')
    await wait(()=>document.querySelector('[name="ai-api-key"]'));field('ai-api-key','synthetic-cef-key-only')
    document.querySelector('.ai-config-form').requestSubmit()
    await wait(()=>document.querySelector('.ai-connection-settings').innerText.includes('AI 连接配置已保存'))
-   check(document.querySelector('.ai-key-state')?.innerText.includes('密钥不会回显'),'actual Vue form saves native key without displaying it')
+   check(!document.querySelector('[name="ai-api-key"]')&&document.querySelector('[name="ai-key-action"]').value==='keep'&&
+    !document.querySelector('.ai-connection-settings').textContent.includes('synthetic-cef-key-only'),'actual Vue form saves native key without displaying it')
    const generationResponse=await fetch('/api/v1/ai/context');if(!generationResponse.ok)throw Error('AI context failed')
    const generation=(await generationResponse.json()).generation
    const setupDraft={version:1,action:'setup_draft',reply:'',document:{format:'household-import',version:1,metadata:['CEF单间','CEF单间 / 置物架','CEF单间 / 置物架 / 第1层','CEF单间 / 置物架 / 第2层'].map(value=>({kind:'location',value})),items:[]}}

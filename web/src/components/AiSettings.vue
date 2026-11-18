@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
-import {Bot,Plus,Trash2,RefreshCw,ArrowLeft,Check,Eye,EyeOff,PlugZap} from 'lucide-vue-next'
+import {computed,nextTick,onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {Bot,Plus,Trash2,RefreshCw,ArrowLeft,ArrowRight,Check,Eye,EyeOff,PlugZap,Info,TriangleAlert} from 'lucide-vue-next'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import AiHabitProfile from './AiHabitProfile.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
 import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,foregroundAiBusy} from '../ai/insights'
 import AiGuide from './AiGuide.vue'
 import {aiCommand,getAiSupport} from '../ai/native'
-import {AI_PRESETS,createAiProfile,draftAiProfile,normalizeAiBaseUrl,normalizeAiConfig,parseAiModels,prepareAiConfig,AI_RELAY_PRESETS,AI_PROTOCOL_LABELS,aiRequestUrl,inferredRelayPreset,preferredInitialModel,suggestAiBaseUrl} from '../ai/config'
+import {AI_PRESETS,canKeepAiKey,createAiProfile,draftAiProfile,normalizeAiBaseUrl,normalizeAiConfig,parseAiModels,prepareAiConfig,AI_RELAY_PRESETS,AI_PROTOCOL_LABELS,aiRequestUrl,inferredRelayPreset,preferredInitialModel,suggestAiBaseUrl} from '../ai/config'
 import {AiError,aiMessage} from '../ai/errors'
-import {AI_MODEL_RECOMMENDATIONS,AI_MODELS_VERIFIED_AT,aiReasoningOptions,effectiveAiVendor,getAiModelCapability,normalizeAiReasoning} from '../ai/models'
+import {AI_MODEL_RECOMMENDATIONS,AI_MODELS_VERIFIED_AT,aiReasoningOptions,effectiveAiVendor,normalizeAiReasoning} from '../ai/models'
 import type {AiConfig,AiModel,AiProfileDraft,AiProvider,AiRawResponse,AiSupport,AiProtocol} from '../ai/types'
 import {confirmAction} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
@@ -21,6 +21,7 @@ const insightsRouter=useRouter()
 const route=useRoute(),mobileDetail=ref(false),keyVisible=ref(false),presetChoice=ref<Record<string,string>>({}),protocolConfirmed=ref<Record<string,boolean>>({}),tested=ref<{id:string;signature:string}|null>(null)
 const connectionTester=useAiConnectionTest()
 const {result:connectionTest,controller:testing,elapsed:testElapsed,label:testLabel}=connectionTester
+const testButton=ref<HTMLButtonElement>()
 const profileTab=computed(()=>route.query.ai==='habits')
 function clearTest(){tested.value=null;connectionTester.clear()}
 async function selectAiTab(value:string){if(!busy.value)await insightsRouter.push({query:{...route.query,ai:value}})}
@@ -28,10 +29,18 @@ const supportsV3=computed(()=>support.value?.capabilities?.features?.includes('r
 const requestedUrl=computed(()=>{try{return selected.value?aiRequestUrl(selected.value):''}catch{return ''}})
 const suggestion=computed(()=>selected.value?suggestAiBaseUrl(selected.value.base_url,selected.value.protocol):null)
 const presetInfo=computed(()=>AI_RELAY_PRESETS.find(p=>p.id===presetChoice.value[selected.value?.id??'']))
+const codexRelay=computed(()=>{
+ const profile=selected.value
+ if(!profile||!['custom','openai'].includes(profile.provider))return false
+ const preset=inferredRelayPreset(profile)?.id
+ return preset==='hx-gpt'||preset==='gptch-gpt'
+})
+const canUseHxChat=computed(()=>selected.value&&codexRelay.value&&inferredRelayPreset(selected.value)?.id==='hx-gpt'&&
+ connectionTest.value?.state==='fail'&&['provider_rejected_request','endpoint_or_model_not_found','model_not_found','stream_unsupported','invalid_response'].includes(connectionTest.value.code??''))
 const simpleService=computed(()=>{
  const p=selected.value
  if(!p)return false
- return presetInfo.value?.id==='hx-gpt'||presetInfo.value?.id==='gptch-gpt'||p.provider==='openai'||p.provider==='deepseek'
+ return ['hx-chat','hx-gpt','gptch-gpt'].includes(presetInfo.value?.id??'')||p.provider==='openai'||p.provider==='deepseek'
 })
 const testedCurrent=computed(()=>!!selected.value&&!dirty.value&&tested.value?.id===selected.value.id&&tested.value.signature===JSON.stringify(selected.value))
 const protocolHelp=computed(()=>selected.value?{responses:'教程写 wire_api="responses" 或 /v1/responses 时选择。',chat_completions:'教程写 OpenAI 兼容聊天或 /chat/completions 时选择。',anthropic_messages:'教程写 ANTHROPIC_BASE_URL、Anthropic Messages 或 /v1/messages 时选择。'}[selected.value.protocol]:'')
@@ -39,7 +48,6 @@ const protocolHelp=computed(()=>selected.value?{responses:'教程写 wire_api="r
 const selected=computed(()=>profiles.value.find(p=>p.id===editingId.value))
 const supportsV2=computed(()=>support.value?.capabilities?.version===2&&support.value.capabilities.features?.includes('reasoning'))
 const reasoningOptions=computed(()=>selected.value?aiReasoningOptions(selected.value):[])
-const capability=computed(()=>selected.value?getAiModelCapability(selected.value):undefined)
 const reasoningChoice=computed({get(){const r=selected.value?.reasoning;return r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default'},set(value:string){if(selected.value)selected.value.reasoning=value.startsWith('effort:')?{mode:'effort',effort:value.slice(7)}:{mode:value as 'default'|'off'|'on'}}})
 const configurable=computed(()=>!!support.value?.available&&loaded.value)
 const signature=()=>JSON.stringify({active:activeId.value,profiles:profiles.value.map(({api_key:_secret,...fields})=>fields)})
@@ -97,15 +105,15 @@ async function addProfile(){
 function preset(event:Event){
  const p=selected.value,value=(event.target as HTMLSelectElement).value
  if(!p)return
- const previousAddress=p.base_url
+ const previous={base_url:p.base_url,provider:p.provider,protocol:p.protocol,auth_type:p.auth_type}
  presetChoice.value[p.id]=value
  const relay=AI_RELAY_PRESETS.find(r=>r.id===value)
  if(relay){p.provider='custom';p.base_url=relay.base_url;p.protocol=relay.protocol;p.auth_type='bearer';p.model_catalog_mode=relay.model_catalog_mode;p.name=relay.label;protocolConfirmed.value[p.id]=true}
  else if(Object.prototype.hasOwnProperty.call(AI_PRESETS,value)){
   const provider=value as AiProvider;p.name=AI_PRESETS[provider].label;p.provider=provider;p.base_url=AI_PRESETS[provider].base_url;p.protocol=AI_PRESETS[provider].protocol;p.auth_type='bearer';p.model_catalog_mode='standard';protocolConfirmed.value[p.id]=provider!=='custom'
  }
- if(previousAddress!==p.base_url){p.api_key='';p.key_action='replace';p.model=''}
- p.capability_provider=relay?.id==='hx-gpt'||relay?.id==='gptch-gpt'?'openai':null
+ if(!canKeepAiKey(previous,p)){p.api_key='';p.key_action='replace';p.model=''}
+ p.capability_provider=['hx-chat','hx-gpt','gptch-gpt'].includes(relay?.id??'')?'openai':null
  p.reasoning={mode:'default'};p.model_catalog=[];p.models_fetched_at=null
  models.value=[];modelNotice.value=''
 }
@@ -119,6 +127,20 @@ async function testConnection(){
  busy.value=true;error.value='';message.value='';tested.value=null
  const signature=JSON.stringify(p)
  try{if(await connectionTester.run(stored,signature)&&!closed&&selected.value?.id===p.id&&signature===JSON.stringify(selected.value)){tested.value={id:p.id,signature};void markInsightConnectionTested(stored).catch(()=>{})}}finally{busy.value=false}
+}
+async function useHxChat(){
+ const p=selected.value
+ if(!p||busy.value||dirty.value||!canUseHxChat.value)return
+ p.protocol='chat_completions'
+ p.model_catalog_mode='standard'
+ p.model_catalog=[]
+ p.models_fetched_at=null
+ presetChoice.value[p.id]='hx-chat'
+ if(await save()){
+  message.value='已切换到 HX 的 Chat Completions。可以重新测试连接。'
+  await nextTick()
+  testButton.value?.focus()
+ }
 }
 
 function dismissDetail(event:Event){if(route.query.section==='ai'&&!profileTab.value&&mobileDetail.value&&window.innerWidth<=760&&!document.querySelector('dialog[open]')){event.preventDefault();void backToConnections()}}
@@ -140,7 +162,7 @@ async function save(){
   body=prepareAiConfig(profiles.value,activeId.value,supportsV3.value?3:supportsV2.value?2:1)
   for(const p of body.profiles){
    const old=saved.value?.profiles.find(x=>x.id===p.id)
-   if(old?.has_key&&p.key_action==='keep'&&(p.base_url!==old.base_url||p.protocol!==old.protocol||(p.auth_type??'bearer')!==(old.auth_type??'bearer')))
+   if(old?.has_key&&p.key_action==='keep'&&!canKeepAiKey(old,p))
     throw new AiError('invalid_configuration','服务地址、协议或鉴权已更改，请为这条连接填写密钥。')
   }
  }catch(e){error.value=aiMessage(e);return false}
@@ -187,17 +209,19 @@ onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissDetail
 onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abort();window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
 </script>
 <template>
- <section class="ai-connection-settings" aria-labelledby="ai-settings-title" :aria-busy="busy">
-  <header class="relay-heading"><div><span class="relay-eyebrow">只在这台设备使用</span><h2 id="ai-settings-title" tabindex="-1"><PlugZap :size="23" aria-hidden="true"/>AI 设置</h2><p>连接你的模型，让助手记住你的家庭管理习惯。</p></div><div class="relay-heading-tools"><AiGuide/><button type="button" class="icon-button" :disabled="busy" aria-label="重新读取 AI 配置" @click="refresh"><RefreshCw :size="18" aria-hidden="true"/></button></div></header>
+ <section class="ai-connection-settings" aria-labelledby="ai-settings-title" :aria-busy="busy&&!testing">
+  <header class="relay-heading">
+   <h2 id="ai-settings-title" tabindex="-1">AI 设置</h2>
+   <div class="relay-heading-tools"><AiGuide/><button type="button" class="icon-button" :disabled="busy" aria-label="重新读取 AI 配置" title="重新读取 AI 配置" @click="refresh"><RefreshCw :size="18" aria-hidden="true"/></button></div>
+  </header>
   <nav class="ai-settings-tabs" aria-label="AI 设置内容"><button type="button" :aria-current="!profileTab?'page':undefined" :disabled="busy" @click="selectAiTab('connection')">连接配置</button><button type="button" :aria-current="profileTab?'page':undefined" :disabled="busy" @click="selectAiTab('habits')">习惯偏好</button></nav>
   <AiHabitProfile v-if="profileTab" @busy="busy=$event"/>
   <div v-show="!profileTab">
   <p v-if="support&&!support.available" class="ai-availability muted" role="status">{{support.message}}</p>
-  <p v-if="busy" class="muted small" role="status">{{testing?'正在测试固定内容请求…':'正在处理 AI 连接…'}}</p>
-  <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
+  <p v-if="error" class="relay-list-error action-message action-error" :class="{'has-form':selected,'has-detail':mobileDetail}" role="alert">{{error}}</p>
   <div v-if="configurable" class="relay-workspace" :class="{'has-detail':mobileDetail}">
    <aside class="relay-connections" aria-label="AI 连接列表">
-    <div class="relay-list-heading"><strong>我的连接 <small>{{profiles.length}}</small></strong><button type="button" class="icon-button" :disabled="busy||profiles.length>=50" aria-label="添加连接" @click="addProfile"><Plus :size="18" aria-hidden="true"/></button></div>
+    <h3 class="relay-list-heading">我的连接</h3>
     <button v-for="p in profiles" :key="p.id" type="button" class="relay-profile" :class="{'is-selected':p.id===editingId}" :aria-current="p.id===editingId?'true':undefined" :disabled="busy" @click="chooseProfile(p.id)"><span class="relay-avatar"><Bot :size="20" aria-hidden="true"/></span><span><strong>{{p.name||'未命名连接'}}</strong><small>{{p.id===activeId?'当前使用 · ':''}}{{p.has_key?'已保存密钥':'尚未设置密钥'}}</small></span></button>
     <div v-if="!profiles.length" class="relay-list-empty"><Bot :size="30" aria-hidden="true"/><h3>连接你的第一个模型</h3><p>密钥保存在本机。先选择你使用的站点，再按提示填写。</p></div>
     <button type="button" class="button secondary relay-add" :disabled="busy||profiles.length>=50" @click="addProfile"><Plus :size="16" aria-hidden="true"/>添加连接</button>
@@ -205,7 +229,10 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
    </aside>
    <form v-if="selected" class="ai-config-form relay-detail" @submit.prevent="save">
     <button type="button" class="relay-back" :disabled="busy" @click="backToConnections"><ArrowLeft :size="18" aria-hidden="true"/>连接列表</button>
-    <div class="relay-detail-heading"><div><h3>{{selected.name||'新的 AI 连接'}}</h3><span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'有未保存修改':selected.has_key&&selected.model?'已保存配置 · 尚未测试':selected.has_key?'已保存密钥 · 待选模型':'尚未设置密钥'}}</span></div></div>
+    <header class="relay-detail-heading">
+     <h3>{{selected.name||'新的 AI 连接'}}</h3>
+     <span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'未保存':selected.has_key&&selected.model?'尚未测试':selected.has_key?'待选模型':'待填密钥'}}</span>
+    </header>
     <fieldset class="plain-fieldset" :disabled="busy">
       <label class="standalone-field"><span>服务</span><select name="ai-provider" :value="presetChoice[selected.id]??selected.provider" @change="preset"><option disabled value="">选择服务</option><optgroup v-if="supportsV3" label="中转站预设"><option v-for="p in AI_RELAY_PRESETS" :key="p.id" :value="p.id">{{p.label}}</option></optgroup><optgroup label="其他服务"><option v-for="(p,key) in AI_PRESETS" :key="key" :value="key" :disabled="key==='qwen'&&!supportsV2">{{p.label}}</option></optgroup></select></label>
      <details class="relay-address" :open="!simpleService"><summary><strong>地址与协议</strong><span>{{selected.base_url}}</span></summary><div class="relay-section">
@@ -216,50 +243,334 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
       <div v-if="requestedUrl&&protocolConfirmed[selected.id]" class="relay-request-preview"><span>最终请求地址</span><code>{{requestedUrl}}</code></div>
       <p v-if="selected.provider==='qwen'" class="muted small">从百炼控制台复制所属地域与业务空间的完整兼容地址，保留 /compatible-mode/v1。</p>
      </div></details>
-     <div class="relay-section">
+     <div class="relay-section relay-key-fields">
       <label v-if="selected.has_key||!simpleService" class="standalone-field"><span>密钥处理</span><select v-model="selected.key_action" name="ai-key-action"><option value="keep">{{selected.has_key?'保留已保存的密钥':'暂不设置密钥'}}</option><option value="replace">填写或替换密钥</option><option value="clear">清除已保存的密钥</option></select></label>
-      <label v-if="selected.key_action==='replace'" class="standalone-field"><span>API 密钥</span><span class="relay-secret"><input v-model="selected.api_key" name="ai-api-key" :type="keyVisible?'text':'password'" maxlength="8192" autocomplete="new-password" spellcheck="false" placeholder="只粘贴完整密钥，不含 Bearer 前缀" required/><button type="button" class="icon-button" :aria-label="keyVisible?'隐藏新输入的密钥':'显示新输入的密钥'" @click="keyVisible=!keyVisible"><EyeOff v-if="keyVisible" :size="18" aria-hidden="true"/><Eye v-else :size="18" aria-hidden="true"/></button></span><small class="muted">在你选用的站点创建 API 令牌后复制，不填写登录密码或环境变量名称。</small></label>
-      <p v-else class="muted small ai-key-state">{{selected.key_action==='clear'?'保存后清除此连接的本机密钥。':selected.has_key?'已保存密钥，密钥不会回显。':'尚未设置密钥，填写后才能发送 AI 请求。'}}</p>
-      <button type="button" v-if="selected.key_action!=='keep'||!models.length" class="button primary relay-fetch" :disabled="!protocolConfirmed[selected.id]||(selected.key_action==='replace'&&!selected.api_key.trim())" @click="saveAndFetch"><RefreshCw :size="16" aria-hidden="true"/>连接并获取模型</button>
+      <div v-if="selected.key_action==='replace'" class="standalone-field">
+       <label class="relay-field-label" for="relay-api-key">API 密钥</label>
+       <div class="relay-input-action">
+        <input id="relay-api-key" v-model="selected.api_key" name="ai-api-key" :type="keyVisible?'text':'password'" maxlength="8192" autocomplete="new-password" spellcheck="false" autocapitalize="none" placeholder="粘贴 API 密钥" required/>
+        <button type="button" class="icon-button" :aria-label="keyVisible?'隐藏新输入的密钥':'显示新输入的密钥'" @click="keyVisible=!keyVisible"><EyeOff v-if="keyVisible" :size="18" aria-hidden="true"/><Eye v-else :size="18" aria-hidden="true"/></button>
+       </div>
+      </div>
+      <p v-else-if="selected.key_action==='clear'" class="relay-field-note">保存后清除此连接的本机密钥。</p>
+      <button type="button" v-if="selected.key_action==='replace'" class="button primary relay-fetch" :disabled="!protocolConfirmed[selected.id]||!selected.api_key.trim()" @click="saveAndFetch"><RefreshCw :size="16" aria-hidden="true"/>连接并获取模型</button>
 
      </div>
-     <div class="relay-section">
-      <div class="ai-model-tools"><label class="standalone-field"><span>服务返回的模型 · {{models.length}} 个</span><select v-model="selected.model" name="ai-model-choice" :title="selected.model"><option value="">选择模型</option><option v-if="selected.model&&!models.some(m=>m.id===selected?.model)" :value="selected.model">{{selected.model}}（当前选择）</option><option v-for="model in models" :key="model.id" :value="model.id">{{model.name===model.id?model.id:model.name+' · '+model.id}}</option></select></label><button type="button" class="icon-button" :disabled="!canFetchModels" aria-label="刷新模型" title="刷新服务返回的模型" @click="fetchModels"><RefreshCw :size="17" aria-hidden="true"/></button></div>
-      <p v-if="modelNotice" class="muted small" role="status">{{modelNotice}}</p><p class="muted small">没有目录时，可在高级设置手填精确编号。</p>
-      <label v-if="supportsV2" class="standalone-field"><span>思考与推理</span><select v-model="reasoningChoice" name="ai-reasoning"><option v-for="o in reasoningOptions" :key="o.value" :value="o.value">{{o.label}}</option></select><small class="muted">{{capability?'只显示此型号已核验的设置。':'此型号暂无已核验的参数配置，保持服务默认。'}}</small></label>
+     <div class="relay-section relay-model-fields">
+      <div class="standalone-field">
+       <label class="relay-field-label" for="relay-model-choice">模型 <small v-if="models.length">{{models.length}} 个可选</small></label>
+       <div class="relay-input-action">
+        <select id="relay-model-choice" v-model="selected.model" name="ai-model-choice" :title="selected.model"><option value="">选择模型</option><option v-if="selected.model&&!models.some(m=>m.id===selected?.model)" :value="selected.model">{{selected.model}}</option><option v-for="model in models" :key="model.id" :value="model.id">{{model.name===model.id?model.id:model.name+' · '+model.id}}</option></select>
+        <button type="button" class="icon-button" :disabled="!canFetchModels" aria-label="刷新模型" title="刷新模型" @click="fetchModels"><RefreshCw :size="17" aria-hidden="true"/></button>
+       </div>
+      </div>
+      <label v-if="supportsV2" class="standalone-field"><span>推理强度</span><select v-model="reasoningChoice" name="ai-reasoning"><option v-for="o in reasoningOptions" :key="o.value" :value="o.value">{{o.label}}</option></select></label>
+      <p v-if="modelNotice" class="relay-field-note" role="status">{{modelNotice}}</p>
+      <p v-else-if="selected.has_key&&!models.length" class="relay-field-note">如果服务未提供目录，可在高级设置填写模型编号。</p>
      </div>
      <details class="relay-advanced"><summary>高级设置</summary><div class="relay-section"><label class="standalone-field"><span>手填模型编号</span><input v-model="selected.model" name="ai-model" maxlength="200" autocomplete="off" spellcheck="false" placeholder="服务未返回目录时可手填精确模型 ID"/></label>
       <label v-if="supportsV3&&selected.protocol==='anthropic_messages'" class="standalone-field"><span>令牌鉴权方式</span><select v-model="selected.auth_type" name="ai-auth-type"><option value="bearer">Bearer（本站中转预设）</option><option value="x_api_key">x-api-key（文档明确要求时）</option></select></label>
       <label v-if="supportsV3" class="standalone-field"><span>模型目录模式</span><select v-model="selected.model_catalog_mode" name="ai-catalog-mode"><option value="standard">标准目录</option><option value="codex">Codex 目录（附客户端版本）</option></select></label>
       <label v-if="selected.provider==='custom'&&supportsV2" class="standalone-field"><span>兼容能力模板</span><select v-model="selected.capability_provider" name="ai-capability-provider"><option :value="null">服务默认（不猜测参数）</option><option value="openai">OpenAI</option><option value="qwen">千问</option><option value="deepseek">DeepSeek</option></select><small class="muted">仅在中转明确支持对应厂商参数时选择。</small></label>
-      <label class="ai-check"><input v-model="selected.compatibility_mode" name="ai-compatibility" type="checkbox"/><span>简化兼容模式<small>服务不接受 JSON 格式参数或流式回复时开启。完整接收，仍严格校验内容；不会转换协议。</small></span></label>
+      <label class="ai-check"><input v-model="selected.compatibility_mode" name="ai-compatibility" type="checkbox"/><span>简化兼容模式<small>{{codexRelay?'此预设默认使用 Codex 流式连接。服务要求一次返回完整回复时可开启。':'服务不接受 JSON 格式参数或流式回复时开启。'}}</small></span></label>
       <details class="relay-recommendations"><summary>日常整理参考模型</summary><p class="muted small">以账号实际开放为准，参数核验 {{AI_MODELS_VERIFIED_AT}}。</p><div v-for="r in AI_MODEL_RECOMMENDATIONS" :key="r.id"><span>{{r.label}}<code>{{r.id}}</code></span><button class="button secondary" type="button" :disabled="!canRecommend(r.provider)" :aria-label="'选用 '+r.id" @click="recommend(r.provider,r.id)">选用</button><a :href="r.source" target="_blank" rel="noopener noreferrer">官方说明</a></div></details>
       <p v-if="selected.models_fetched_at" class="muted small">目录获取时间：{{new Date(selected.models_fetched_at).toLocaleString()}}</p>
       <button type="button" class="button danger-quiet" @click="removeProfile"><Trash2 :size="16" aria-hidden="true"/>移除此连接</button>
      </div></details>
      <label class="ai-check"><input :key="selected.id" v-model="activeId" :value="selected.id" name="ai-active" type="radio"/><span>设为当前使用的连接</span></label>
-     <p v-if="error" class="field-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
-     <footer class="ai-save-actions"><button class="button primary" type="submit" :disabled="!dirty">保存 AI 配置</button><button type="button" class="button secondary" :disabled="dirty||!selected.has_key||!selected.model" @click="testConnection"><PlugZap :size="16" aria-hidden="true"/>测试连接</button><span v-if="dirty" class="muted small">有尚未保存的修改</span></footer>
+     <div class="ai-save-actions">
+      <button class="button" :class="dirty?'primary':'secondary'" type="submit" :disabled="!dirty">保存 AI 配置</button>
+      <button ref="testButton" class="button" :class="!dirty&&selected.has_key&&selected.model?'primary':'secondary'" type="button" :disabled="dirty||!selected.has_key||!selected.model" @click="testConnection" aria-describedby="relay-test-note"><PlugZap :size="16" aria-hidden="true"/>测试连接</button>
+     </div>
     </fieldset>
-    <div v-if="connectionTest" class="relay-test-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'" aria-live="polite"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" type="button" class="button secondary" @click="testing?.abort()">停止测试</button></div><p>{{connectionTest.detail}}</p></div>
-    <p class="relay-test-note">测试可能产生少量用量，只发送固定内容，不携带库存，不写入物品或聊天。</p>
-    <RouterLink v-if="selected.has_key&&!dirty" class="button secondary relay-return" to="/assistant">回到 AI 助手 →</RouterLink>
+    <p v-if="error" class="relay-field-error" role="alert"><TriangleAlert :size="16" aria-hidden="true"/>{{error}}</p>
+    <p v-if="message" class="relay-field-note relay-save-feedback" role="status">{{message}}</p>
+    <div v-if="connectionTest" class="relay-test-result" :class="'is-'+connectionTest.state">
+     <div class="relay-test-summary" role="status">
+      <Check v-if="connectionTest.state==='pass'" :size="17" aria-hidden="true"/>
+      <TriangleAlert v-else-if="connectionTest.state==='fail'" :size="17" aria-hidden="true"/>
+      <Info v-else :size="17" aria-hidden="true"/>
+      <div><strong>{{testLabel}}</strong><span class="relay-test-time" aria-hidden="true">{{testElapsed}}</span><p>{{connectionTest.detail}}</p></div>
+     </div>
+     <button v-if="testing" type="button" class="button secondary" @click="testing?.abort()">停止测试</button>
+     <button v-else-if="canUseHxChat" type="button" class="button secondary" @click="useHxChat">切换到 HX 兼容接口</button>
+    </div>
+    <footer class="relay-footer">
+     <p id="relay-test-note" class="relay-test-note">测试只发送固定内容，可能消耗少量模型额度。</p>
+     <RouterLink v-if="selected.has_key&&!dirty" class="relay-return" to="/assistant">回到 AI 助手<ArrowRight :size="16" aria-hidden="true"/></RouterLink>
+    </footer>
    </form>
-   <div v-else class="relay-no-selection"><PlugZap :size="38" aria-hidden="true"/><h3>从一个连接开始</h3><p>添加你使用的服务，选择服务后填写密钥。</p><AiGuide/></div>
+   <div v-else class="relay-no-selection"><PlugZap :size="28" aria-hidden="true"/><p>添加连接后可在这里测试模型。</p></div>
   </div>
  </div>
  </section>
 </template>
 <style scoped>
-.ai-settings-tabs{display:flex;gap:8px;margin:0 0 18px;border-bottom:1px solid var(--line);padding-bottom:10px}.ai-settings-tabs button{min-height:44px;padding:10px 18px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:14px}.ai-settings-tabs button[aria-current=page]{color:var(--green);background:var(--green-soft);border-color:var(--line-strong);font-weight:600}
-.relay-detail>fieldset{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 20px}.relay-detail>fieldset>.relay-section{align-content:start;gap:12px;padding:16px 0}.relay-detail>fieldset>.relay-address>.relay-section{grid-template-columns:repeat(2,minmax(0,1fr))}.relay-detail>fieldset>.relay-address>.relay-section>p,.relay-detail>fieldset>.relay-address>.relay-section>.relay-request-preview,.relay-detail>fieldset>.relay-address>.relay-section>.relay-address-suggestion{grid-column:1/-1}.relay-detail>fieldset>.relay-advanced,.relay-detail>fieldset>.ai-check,.relay-detail>fieldset>.field-error,.relay-detail>fieldset>.action-message,.relay-detail>fieldset>.ai-save-actions{grid-column:1/-1}.relay-detail .ai-save-actions{position:sticky;bottom:0;background:var(--surface);padding-bottom:10px;z-index:1}
-@media(max-width:1000px){.relay-detail>fieldset{display:block}.relay-detail>fieldset>.relay-address>.relay-section{display:grid;grid-template-columns:minmax(0,1fr)}}
+.ai-connection-settings {
+ --relay-control: var(--control-height);
+ --relay-control-type: .9375rem;
+ --relay-field-gap: 16px;
+ min-width: 0;
+}
+.relay-heading, .relay-heading-tools, .relay-detail-heading {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+ gap: 8px;
+}
+.relay-heading { margin-bottom: 12px; }
+.relay-heading h2 { margin: 0; font-size: 1.375rem; line-height: 1.3; }
+.ai-settings-tabs {
+ display: flex;
+ gap: 6px;
+ margin-bottom: 16px;
+ border-bottom: 1px solid var(--line);
+ padding-bottom: 8px;
+}
+.ai-settings-tabs button {
+ min-height: var(--relay-control);
+ padding: 6px 14px;
+ border: 0;
+ border-radius: var(--control-radius);
+ background: transparent;
+ color: var(--muted);
+ font-size: .875rem;
+}
+.ai-settings-tabs button[aria-current='page'] {
+ color: var(--green-dark);
+ background: var(--green-soft);
+ font-weight: 600;
+}
+.relay-workspace {
+ display: grid;
+ grid-template-columns: minmax(148px, 188px) minmax(0, 1fr);
+ border: 1px solid var(--line);
+ border-radius: var(--radius);
+ background: var(--surface);
+}
+.relay-connections {
+ padding: 16px 12px;
+ border-inline-end: 1px solid var(--line);
+ background: var(--canvas);
+ border-radius: calc(var(--radius) - 1px) 0 0 calc(var(--radius) - 1px);
+}
+.relay-list-heading { margin: 0 8px 10px; font-size: .875rem; font-weight: 650; }
+.relay-profile {
+ display: flex;
+ align-items: center;
+ gap: 8px;
+ width: 100%;
+ min-height: 58px;
+ padding: 8px;
+ border: 1px solid transparent;
+ border-radius: 12px;
+ background: transparent;
+ text-align: start;
+ color: var(--ink);
+}
+.relay-profile:hover, .relay-profile.is-selected { background: var(--surface); border-color: var(--line); }
+.relay-profile.is-selected { box-shadow: var(--shadow-soft); }
+.relay-profile > span:last-child { min-width: 0; }
+.relay-profile strong, .relay-profile small { display: block; overflow-wrap: anywhere; }
+.relay-profile strong { font-size: .875rem; font-weight: 650; line-height: 1.4; }
+.relay-profile small { margin-top: 2px; font-size: .75rem; line-height: 1.45; color: var(--muted); }
+.relay-avatar {
+ display: grid;
+ flex: none;
+ place-items: center;
+ width: 32px;
+ height: 32px;
+ border-radius: 9px;
+ background: var(--green-soft);
+ color: var(--green-dark);
+}
+.relay-add { width: 100%; margin-top: 12px; }
+.relay-local-note, .relay-list-empty p { margin: 12px 8px 0; font-size: .8125rem; line-height: 1.55; }
+.relay-list-empty { color: var(--muted); padding-top: 6px; }
+.relay-list-empty > svg { margin: 0 8px; color: var(--green); }
+.relay-list-empty h3 { margin: 8px 8px 0; color: var(--ink); font-size: .9375rem; }
+.relay-list-empty p { margin-top: 4px; }
+.relay-no-selection { padding: 40px 24px; text-align: center; align-content: center; color: var(--muted); }
+.relay-no-selection > svg { color: var(--green); }
+.relay-no-selection p { margin: 4px 0 0; font-size: .875rem; }
+.relay-detail {
+ min-width: 0;
+ padding: 20px clamp(16px, 2.3vw, 28px) 16px;
+ container-type: inline-size;
+}
+.relay-detail-heading {
+ flex-wrap: wrap;
+ column-gap: 12px;
+ margin-bottom: 16px;
+}
+.relay-detail-heading h3 { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: 1.25rem; line-height: 1.3; }
+.relay-state {
+ display: inline-flex;
+ align-items: center;
+ gap: 4px;
+ color: var(--muted);
+ font-size: .8125rem;
+}
+.relay-state.is-tested { color: var(--green-dark); }
+.relay-detail fieldset { display: grid; gap: var(--relay-field-gap); }
+.relay-section { display: grid; align-items: start; gap: var(--relay-field-gap); min-width: 0; }
+.relay-model-fields { padding-top: 16px; border-top: 1px solid var(--line); }
+.relay-detail .standalone-field { align-content: start; gap: 6px; min-width: 0; }
+.relay-detail .standalone-field > span:first-child, .relay-field-label {
+ color: var(--ink);
+ font-size: .875rem;
+ font-weight: 600;
+ line-height: 1.4;
+}
+.relay-field-label small { margin-inline-start: 5px; color: var(--muted); font-size: .75rem; font-weight: 400; }
+.relay-detail input:not([type='radio']):not([type='checkbox']), .relay-detail select {
+ display: block;
+ min-width: 0;
+ width: 100%;
+ min-height: var(--relay-control);
+ padding: 8px 12px;
+ border: 1px solid var(--line-strong);
+ border-radius: var(--control-radius);
+ background: var(--surface);
+ color: var(--ink);
+ font-family: inherit;
+ font-size: var(--relay-control-type);
+ font-weight: 400;
+ line-height: 1.4;
+}
+.relay-detail select { text-overflow: ellipsis; padding-inline-end: 6px; }
+.relay-input-action { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
+.relay-input-action > input, .relay-input-action > select { flex: 1; }
+.relay-input-action > .icon-button {
+ width: var(--relay-control);
+ height: var(--relay-control);
+ border: 1px solid var(--line);
+ border-radius: var(--control-radius);
+}
+.relay-section > p, .relay-field-note { margin: 0; }
+.relay-field-note, .relay-detail .standalone-field > small { color: var(--muted); font-size: .8125rem; line-height: 1.55; }
+.relay-field-note, .relay-request-preview, .relay-address-suggestion { grid-column: 1 / -1; }
+.relay-fetch { justify-self: start; }
+.relay-address, .relay-advanced { border-block: 1px solid var(--line); min-width: 0; }
+.relay-address[open] > .relay-section, .relay-advanced[open] > .relay-section { padding-bottom: 16px; }
+.relay-address > summary, .relay-advanced > summary, .relay-recommendations > summary {
+ display: flex;
+ align-items: center;
+ gap: 9px;
+ min-height: var(--relay-control);
+ cursor: pointer;
+ font-size: .875rem;
+ font-weight: 600;
+}
+.relay-address > summary::before, .relay-advanced > summary::before, .relay-recommendations > summary::before {
+ content: '';
+ flex: none;
+ width: 7px;
+ height: 7px;
+ margin: 0 3px;
+ border-right: 1.5px solid currentColor;
+ border-bottom: 1.5px solid currentColor;
+ transform: rotate(-45deg);
+}
+details[open] > summary::before { transform: rotate(45deg); }
+.relay-address > summary strong { flex: none; }
+.relay-address > summary span {
+ min-width: 0;
+ overflow: hidden;
+ text-overflow: ellipsis;
+ white-space: nowrap;
+ color: var(--muted);
+ font-size: .8125rem;
+ font-weight: 400;
+}
+.relay-request-preview, .relay-address-suggestion {
+ display: grid;
+ gap: 4px;
+ padding: 10px 12px;
+ border-radius: var(--control-radius);
+ background: var(--canvas);
+ color: var(--muted);
+ font-size: .8125rem;
+}
+.relay-request-preview code, .relay-address-suggestion code { color: var(--ink); overflow-wrap: anywhere; }
+.relay-address-suggestion p { margin: 0; }
+.relay-address-suggestion button, .relay-advanced .danger-quiet { justify-self: start; }
+.relay-recommendations > div {
+ display: flex;
+ align-items: center;
+ gap: 8px;
+ flex-wrap: wrap;
+ padding: 8px 0;
+ border-bottom: 1px solid var(--line);
+ font-size: .8125rem;
+}
+.relay-recommendations > div > span { flex: 1; min-width: 100px; }
+.relay-recommendations code { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.relay-recommendations a { color: var(--green-dark); min-height: var(--relay-control); align-content: center; }
+.ai-check {
+ display: flex;
+ align-items: center;
+ gap: 10px;
+ min-height: var(--relay-control);
+ font-size: .875rem;
+}
+.ai-check input { width: 18px; height: 18px; margin: 0 2px; flex: none; accent-color: var(--green); }
+.ai-check small { display: block; color: var(--muted); font-size: .8125rem; }
+.relay-detail fieldset > .ai-check { margin-top: -8px; }
+.ai-save-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.relay-detail .button { min-height: var(--relay-control); font-size: .875rem; }
+.relay-test-result, .relay-field-error {
+ display: flex;
+ align-items: flex-start;
+ gap: 10px;
+ margin: 12px 0 0;
+ padding: 12px;
+ border: 1px solid var(--line);
+ border-radius: var(--control-radius);
+ background: var(--canvas);
+ font-size: .875rem;
+ line-height: 1.5;
+ overflow-wrap: anywhere;
+}
+.relay-test-result { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.relay-test-summary { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.relay-test-summary > svg, .relay-field-error > svg { flex: none; margin-top: 2px; }
+.relay-test-summary p { margin: 3px 0 0; color: var(--ink); }
+.relay-test-time { margin-inline-start: 8px; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.relay-test-result.is-pass { color: var(--green-dark); background: var(--green-soft); }
+.relay-test-result.is-fail, .relay-field-error { color: var(--red); background: var(--red-soft); }
+.relay-save-feedback { margin-top: 8px; }
+.relay-footer { display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; margin-top: 12px; }
+.relay-test-note { margin: 0; color: var(--muted); font-size: .8125rem; }
+.relay-return { display: inline-flex; align-items: center; gap: 5px; min-height: var(--relay-control); color: var(--green-dark); font-size: .875rem; }
+.relay-return:hover { text-decoration: underline; text-underline-offset: 3px; }
+.relay-back, .relay-list-error.has-form { display: none; }
+.ai-availability { padding: 16px; border-radius: var(--control-radius); background: var(--canvas); }
 
-.relay-test-result{margin-top:16px;padding:14px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface-muted);font-size:13px;line-height:1.8;overflow-wrap:anywhere}.relay-test-result>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.relay-test-result>div>span{color:var(--muted)}.relay-test-result button{margin-left:auto;min-height:44px}.relay-test-result p{margin:6px 0 0}.relay-test-result.is-pass strong{color:var(--green)}.relay-test-result.is-fail strong{color:var(--red)}
-.relay-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}.relay-eyebrow{font-size:12px;color:var(--green);letter-spacing:.06em}.relay-heading h2{display:flex;align-items:center;gap:9px;margin:5px 0;font-size:25px}.relay-heading p{margin:0;color:var(--muted);font-size:14px;line-height:1.8}.relay-heading-tools{display:flex;gap:8px;align-items:center}.relay-workspace{display:grid;grid-template-columns:200px minmax(0,1fr);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface)}.relay-connections{padding:16px 12px;background:var(--surface-muted);border-right:1px solid var(--line);min-width:0}.relay-list-heading{display:flex;align-items:center;justify-content:space-between;padding-left:8px;margin-bottom:12px;font-size:14px}.relay-list-heading small{color:var(--muted);font-weight:400;margin-left:5px}.relay-profile{display:flex;align-items:center;gap:10px;width:100%;padding:13px 10px;margin:5px 0;border:1px solid transparent;border-radius:10px;background:transparent;text-align:left;color:var(--ink)}.relay-profile:hover{background:var(--green-soft)}.relay-profile.is-selected{border-color:var(--line-strong);background:var(--surface)}.relay-avatar{display:grid;place-items:center;flex-shrink:0;width:34px;height:34px;border-radius:10px;background:var(--green-soft);color:var(--green)}.relay-profile>span:last-child{min-width:0}.relay-profile strong,.relay-profile small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.relay-profile strong{font-size:13px;font-weight:600}.relay-profile small{font-size:11px;color:var(--muted);margin-top:5px}.relay-add{width:100%;margin-top:14px}.relay-local-note{padding:0 8px;margin-top:20px;line-height:1.9;font-size:12px}.relay-detail{padding:28px 32px;min-width:0;max-width:none}.relay-detail-heading h3{font-size:20px;margin:0 0 8px;overflow-wrap:anywhere}.relay-state{display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:12px}.relay-state.is-tested{color:var(--green)}.relay-steps{display:flex;gap:18px;padding:0;margin:24px 0;list-style:none;color:var(--muted);font-size:12px}.relay-steps li{display:flex;gap:7px;align-items:center}.relay-steps li>span{display:grid;place-items:center;width:23px;height:23px;border:1px solid var(--line-strong);border-radius:50%;font-size:11px}.relay-steps li.is-done{color:var(--green)}.relay-steps li.is-done>span{background:var(--green-soft);border-color:var(--green)}.relay-section{display:grid;gap:18px;padding:22px 0;border-top:1px solid var(--line)}.relay-section:first-child{padding-top:0;border:0}.relay-section .standalone-field{margin:0}.relay-detail input:not([type=radio]):not([type=checkbox]),.relay-detail select{display:block;width:100%;min-width:0;min-height:46px;padding:11px 12px;border:1px solid var(--line-strong);border-radius:8px;color:var(--ink);background:var(--surface);font:inherit;font-size:14px}.relay-detail .standalone-field>span:first-child{font-size:13px;font-weight:600}.relay-detail small{line-height:1.8}.relay-section p{margin:0;line-height:1.8}.relay-hint{font-size:13px;padding:12px 14px;background:var(--green-soft);border-radius:8px;color:var(--green-dark)}.relay-hint a{color:inherit;display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}.relay-request-preview{display:grid;gap:6px;background:var(--surface-muted);padding:12px 14px;border-radius:8px;font-size:12px;color:var(--muted)}.relay-request-preview code,.relay-address-suggestion code{font-size:13px;color:var(--ink);overflow-wrap:anywhere}.relay-address-suggestion{display:grid;justify-items:start;gap:10px;border:1px solid var(--line-strong);padding:14px;border-radius:10px;font-size:13px}.relay-secret{display:flex;gap:6px;align-items:center}.relay-secret>input{flex:1}.relay-secret>.icon-button{flex-shrink:0}.relay-fetch{justify-self:start}.ai-model-tools{display:flex;align-items:flex-end;gap:10px}.ai-model-tools>.standalone-field{flex:1;min-width:0}.ai-check{display:flex;align-items:center;gap:10px;min-height:48px;font-size:14px}.ai-check input{width:19px;height:19px;flex-shrink:0;accent-color:var(--green)}.ai-check small{display:block;color:var(--muted);font-size:12px}.relay-advanced,.relay-recommendations{border-top:1px solid var(--line);margin-bottom:12px}.relay-advanced>summary,.relay-recommendations>summary{padding:16px 0;min-height:48px;cursor:pointer;font-size:13px;font-weight:600}.relay-advanced .relay-section{padding-top:4px;border:0}.relay-recommendations>div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);font-size:13px}.relay-recommendations>div>span{flex:1;min-width:0}.relay-recommendations code{display:block;font-size:12px;overflow-wrap:anywhere;color:var(--muted);margin-top:4px}.relay-recommendations a{color:var(--green);min-height:44px;align-content:center}.ai-save-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding-top:18px}.relay-test-note{font-size:12px;color:var(--muted);line-height:1.9;margin:14px 0 0}.relay-return{margin-top:16px}.relay-back{display:none}.relay-list-empty{padding:24px 10px 12px;color:var(--muted);font-size:13px;line-height:1.8}.relay-list-empty>svg{color:var(--green)}.relay-list-empty h3{color:var(--ink);font-size:16px}.relay-no-selection{padding:70px 32px;text-align:center;color:var(--muted);align-content:center}.relay-no-selection>svg{color:var(--green);margin:auto}.relay-no-selection h3{color:var(--ink);font-size:22px}.relay-no-selection p{font-size:14px;line-height:1.8}.ai-availability{padding:18px;background:var(--surface-muted);border-radius:10px;line-height:1.8}.relay-detail button:disabled{cursor:not-allowed;opacity:.55}
-@media(max-width:1100px){.relay-workspace{grid-template-columns:170px minmax(0,1fr)}.relay-detail{padding:24px}.relay-steps{gap:10px}}
-@media(max-width:760px){.relay-heading{gap:10px;margin-bottom:18px;align-items:flex-start}.relay-heading h2{font-size:22px}.relay-heading p{font-size:13px}.relay-heading-tools{gap:2px}.relay-heading-tools :deep(.button){font-size:12px;padding:8px}.relay-workspace{display:block;border-radius:12px}.relay-connections{border:0;padding:14px}.relay-workspace.has-detail>.relay-connections{display:none}.relay-workspace:not(.has-detail)>.relay-detail,.relay-no-selection{display:none}.relay-detail{padding:18px 16px}.relay-back{display:flex;align-items:center;gap:7px;min-height:44px;border:0;background:transparent;color:var(--green);padding:0;margin-bottom:12px;font-size:13px}.relay-profile{padding:15px 10px;min-height:72px;border-bottom-color:var(--line)}.relay-avatar{width:40px;height:40px}.relay-profile strong{font-size:15px}.relay-profile small{font-size:12px}.relay-steps{justify-content:space-between;gap:5px;font-size:11px}.relay-steps li{gap:5px}.relay-detail-heading h3{font-size:19px}.relay-section{gap:16px;padding:20px 0}.ai-save-actions>.button{flex:1;min-height:48px;font-size:13px}.relay-detail input:not([type=radio]):not([type=checkbox]),.relay-detail select{font-size:16px;min-height:48px}.ai-model-tools{align-items:stretch;flex-direction:column}.relay-fetch{width:100%}.relay-local-note{margin-bottom:4px}}
-.relay-address{grid-column:1/-1;border-top:1px solid var(--line);min-width:0}.relay-address>summary{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;font-size:13px}.relay-address>summary:before{content:'›';color:var(--green)}.relay-address[open]>summary:before{transform:rotate(90deg)}.relay-address>summary span{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}.relay-address>.relay-section{border-top:0;padding-top:8px}.relay-detail .relay-steps{margin:14px 0}.relay-detail .ai-save-actions{padding-top:12px}.relay-detail .relay-advanced>summary{padding:10px 0;min-height:44px}.relay-heading{margin-bottom:14px}
-@media(min-width:761px){.relay-detail{padding:20px 24px}}
-@media(max-width:550px){.relay-heading p{display:none}.relay-heading h2{font-size:20px}.relay-heading{margin-bottom:12px}.ai-settings-tabs{margin-bottom:12px}.relay-address>summary span{max-width:180px}}
+@container (min-width: 29rem) {
+ .relay-model-fields, .relay-address > .relay-section { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 760px) {
+ .ai-connection-settings { --relay-control: 48px; --relay-control-type: 1rem; }
+ .relay-workspace { display: block; border-radius: 14px; }
+ .relay-connections { border: 0; border-radius: inherit; }
+ .relay-list-error.has-form:not(.has-detail) { display: block; }
+ .relay-workspace.has-detail > .relay-connections { display: none; }
+ .relay-workspace:not(.has-detail) > .relay-detail, .relay-no-selection { display: none; }
+ .relay-detail { padding: 12px 14px 14px; }
+ .relay-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--relay-control);
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--green-dark);
+  font-size: .875rem;
+ }
+ .relay-heading h2 { font-size: 1.25rem; }
+ .relay-test-result { align-items: start; }
+ .ai-save-actions > .button { flex: 1 1 max-content; justify-content: center; }
+}
 </style>

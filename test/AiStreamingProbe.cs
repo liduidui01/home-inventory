@@ -79,7 +79,7 @@ internal static class AiStreamingProbe
                 handler.Media = "text/event-stream";
                 foreach (int status in new int[] { 400, 415, 422 }) {
                     handler.Status = status;
-                    await Fault(() => http.Generate(Endpoint(protocol), "rejected", Request(protocol), CancellationToken.None, "answer"), "request_failed", protocol + " HTTP " + status + " does not misdiagnose model or parameter errors as unsupported streaming");
+                    await Fault(() => http.Generate(Endpoint(protocol), "rejected", Request(protocol), CancellationToken.None, "answer"), "provider_rejected_request", protocol + " HTTP " + status + " does not misdiagnose model or parameter errors as unsupported streaming");
                 }
                 handler.Status = 200;
                 await Fault(() => http.Generate(Endpoint(protocol), "intent_stream", Request(protocol), CancellationToken.None), "invalid_configuration", protocol + " intent cannot stream partial plans");

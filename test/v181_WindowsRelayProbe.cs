@@ -77,7 +77,85 @@ internal static class WindowsRelayProbe
     }
     private static async Task Run(string root)
     {
-        await Catalogs(); Store(root); await Messages(); await Streaming(); await Bridge(root);
+        await HxLegacy(root); await CodexPresets(); await Catalogs(); Store(root); await Messages(); await Streaming(); await Bridge(root);
+    }
+    private static async Task HxLegacy(string root)
+    {
+        string data = Path.Combine(root, "hx-legacy");
+        var store = new AiStore(data);
+        var profile = Profile();
+        profile["base_url"] = "https://ai.maok.shop/v1"; profile["provider"] = "openai";
+        profile["model"] = "gpt-6.1-sol"; profile["protocol"] = "chat_completions";
+        profile.Remove("auth_type"); profile.Remove("model_catalog_mode");
+        store.SaveConfig(Config(profile, 2));
+        var keyPath = Directory.GetFiles(Path.Combine(data, "ai"), "key-*.bin")[0];
+        string keyBits = Convert.ToBase64String(File.ReadAllBytes(keyPath));
+        var endpoint = new AiStore(data).Resolve("main");
+        Check(endpoint.Protocol == "chat_completions" && endpoint.Key == Secret && endpoint.Model == "gpt-6.1-sol", "v1.8.0-style HX opens with the original encrypted key, protocol and model");
+        var handler = new Handler { Source = "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"连接正常\"}}]}" };
+        using (var http = new AiHttp(handler, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2))) {
+            var request = SyncJson.Map("path", "/chat/completions", "body", SyncJson.Map("model", endpoint.Model, "messages",
+                new object[] { SyncJson.Map("role", "system", "content", "合成测试"), SyncJson.Map("role", "user", "content", "你好") },
+                "stream", false, "response_format", SyncJson.Map("type", "json_object")));
+            var reply = await http.Generate(endpoint, "legacy_hx", request, CancellationToken.None);
+            Check(handler.Url == "https://ai.maok.shop/v1/chat/completions" && handler.Auth == "Bearer " + Secret &&
+                SyncJson.Encode(reply).Contains("连接正常"), "saved v1.8.0-style HX generates through the old endpoint");
+        }
+        profile["auth_type"] = "bearer"; profile["model_catalog_mode"] = "codex";
+        profile["protocol"] = "responses"; profile["key_action"] = "keep"; profile.Remove("api_key");
+        store.SaveConfig(Config(profile));
+        profile["protocol"] = "chat_completions"; profile["model_catalog_mode"] = "standard";
+        store.SaveConfig(Config(profile));
+        Check(store.Resolve("main").Protocol == "chat_completions" && keyBits == Convert.ToBase64String(File.ReadAllBytes(keyPath)), "explicit HX protocol recovery keeps the original encrypted key");
+        profile["protocol"] = "anthropic_messages";
+        Fault(() => store.SaveConfig(Config(profile)), "invalid_configuration", "HX Claude cannot inherit a saved GPT key on protocol change");
+        profile["base_url"] = "https://other.invalid/v1"; profile["protocol"] = "responses";
+        Fault(() => store.SaveConfig(Config(profile)), "invalid_configuration", "another host cannot inherit an HX credential");
+    }
+    private static async Task CodexPresets()
+    {
+        const string model = "gpt-6.1-sol", returnedModel = "gpt-6.1-sol-synthetic";
+        const string plan = "{\"version\":1,\"action\":\"ask\",\"reply\":\"连接正常\",\"document\":null}";
+        foreach (string prefix in new[] { "https://ai.maok.shop/v1", "https://gptch.cloud/v1" }) {
+            var handler = new Handler { RequiresCodex = true, Chunk = 3 };
+            using (var http = new AiHttp(handler, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2))) {
+                var endpoint = new AiEndpoint("main", prefix, model, "responses", Secret, false, "custom", "openai",
+                    SyncJson.Map("mode", "effort", "effort", "high"), null, "bearer", prefix.Contains("maok") ? "codex" : "standard");
+                handler.Source = "{\"data\":[{\"id\":\"gpt-6.1-sol\"}]}";
+                var models = AiData.Object(await http.Models(endpoint, CancellationToken.None));
+                Check(AiData.Array(AiData.Object(models["response"])["data"]).Length == 1, "Codex fixture returns the model catalog");
+                var body = SyncJson.Map("model", model, "instructions", "只输出固定 JSON。", "input", new object[] { SyncJson.Map("role", "user", "content", "合成请求") },
+                    "store", false, "stream", false, "text", SyncJson.Map("format", SyncJson.Map("type", "json_object")));
+                var request = SyncJson.Map("path", "/responses", "body", body);
+                Func<string, Dictionary<string, object>> response = value => SyncJson.Map("model", returnedModel, "status", "completed", "output", new object[] {
+                    SyncJson.Map("type", "message", "role", "assistant", "status", "completed", "content", new object[] { SyncJson.Map("type", "output_text", "text", value) }) });
+                handler.Media = "text/event-stream";
+                handler.Source = Frame("response.output_text.delta", "delta", plan) + Frame("response.completed", "response", response(plan));
+                string partial = "";
+                var intent = AiData.Object(await http.Generate(endpoint, "codex_intent", request, CancellationToken.None, "intent", value => partial += value));
+                Check(partial == "" && !intent.ContainsKey("text") && AiData.Object(intent["timing"])["first_text_ms"] == null &&
+                    SyncJson.Encode(intent).Contains("连接正常"), "complete Codex intent is returned without emitting partial action data or text timing");
+                Check(Object.Equals(AiData.Object(intent["response"])["model"], returnedModel), "Codex intent keeps the actual returned model");
+                var sent = SyncJson.Decode(handler.Body);
+                Check(handler.Url == prefix + "/responses" && Object.Equals(AiData.Object(sent["reasoning"])["effort"], "high") &&
+                    handler.Auth == "Bearer " + Secret && Object.Equals(body["stream"], false) && body.ContainsKey("text"), "Codex transport preserves saved endpoint, key and reasoning without mutating bridge input");
+                handler.Source = Frame("response.output_text.delta", "delta", plan);
+                await Fault(() => http.Generate(endpoint, "codex_cut", request, CancellationToken.None), "invalid_response", "truncated Codex intent never completes");
+                body.Remove("text"); body["stream"] = true;
+                handler.Source = Frame("response.output_text.delta", "delta", "合成答复") + Frame("response.completed", "response", response("合成答复"));
+                var answer = AiData.Object(await http.Generate(endpoint, "codex_answer", request, CancellationToken.None, "answer", value => partial += value));
+                Check((string)answer["text"] == "合成答复" && partial == "合成答复" && Object.Equals(AiData.Object(answer["response"])["model"], returnedModel), "Codex answer streams and keeps the returned model");
+                handler.Media = "application/json"; handler.Source = SyncJson.Encode(response("合成答复"));
+                int before = handler.Calls;
+                answer = AiData.Object(await http.Generate(endpoint, "codex_json", request, CancellationToken.None, "answer"));
+                Check((string)answer["text"] == "合成答复" && handler.Calls == before + 1, "complete relay JSON can answer without replaying the request");
+                handler.RequiresCodex = false; body["stream"] = false;
+                var nonStreaming = new AiEndpoint(endpoint.Id, endpoint.BaseUrl, endpoint.Model, endpoint.Protocol, endpoint.Key, true,
+                    endpoint.Provider, endpoint.CapabilityProvider, endpoint.Reasoning, null, endpoint.AuthType, endpoint.ModelCatalogMode);
+                await http.Generate(nonStreaming, "codex_compatible", request, CancellationToken.None, "answer");
+                Check(Object.Equals(SyncJson.Decode(handler.Body)["stream"], false), "existing explicit nonstream preference is respected");
+            }
+        }
     }
     private static async Task Catalogs()
     {
@@ -249,13 +327,19 @@ internal static class WindowsRelayProbe
     private sealed class Handler : HttpMessageHandler
     {
         internal string Source = "{}", Media = "application/json", Url, Method, Auth, ApiKey, Version, Body;
-        internal int Status = 200, Chunk = 1024, Calls; internal bool Stalled, StreamDisposed;
+        internal int Status = 200, Chunk = 1024, Calls; internal bool Stalled, StreamDisposed, RequiresCodex;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             Calls++; Url = request.RequestUri.AbsoluteUri; Method = request.Method.Method;
             Auth = request.Headers.Authorization == null ? "" : request.Headers.Authorization.ToString();
             ApiKey = Header(request, "x-api-key"); Version = Header(request, "anthropic-version"); Body = request.Content == null ? "" : await request.Content.ReadAsStringAsync();
-            var result = new HttpResponseMessage((HttpStatusCode)Status) { Content = new StreamContent(new Bytes(SyncJson.Utf8.GetBytes(Source), Chunk, Stalled, () => StreamDisposed = true)) };
+            int status = Status;
+            if (RequiresCodex && Method == "POST") {
+                var body = SyncJson.Decode(Body);
+                if (!Object.Equals(body["stream"], true) || !Object.Equals(body["store"], false) || body.ContainsKey("text") || Header(request, "Accept") != "text/event-stream")
+                    status = 400;
+            }
+            var result = new HttpResponseMessage((HttpStatusCode)status) { Content = new StreamContent(new Bytes(SyncJson.Utf8.GetBytes(Source), Chunk, Stalled, () => StreamDisposed = true)) };
             result.Content.Headers.ContentType = new MediaTypeHeaderValue(Media); return result;
         }
         private static string Header(HttpRequestMessage request, string name)

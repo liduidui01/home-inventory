@@ -123,6 +123,93 @@ class HouseholdAiRelayTest {
     }
 
     private fun event(type:String,vararg values:Pair<String,Any?>)="event: $type\ndata: ${obj("type" to type,*values)}\n\n"
+    @Test fun legacyHxUsesChatCompletionsAndCanRestoreThatProtocolWithItsOriginalKey(){
+        val (store,path)=store()
+        val profile=profile(protocol="chat_completions").apply{
+            put("provider","openai");put("base_url","https://ai.maok.shop/v1");put("model","gpt-6.1-sol")
+            remove("auth_type");remove("model_catalog_mode")
+        }
+        store.saveConfig(config(profile,2))
+        val key=path.parentFile!!.listFiles()!!.single{it.name.startsWith("key-")}
+        val original=key.readBytes()
+        val endpoint=store.resolve("relay")
+        assertEquals("gpt-6.1-sol",endpoint.model);assertEquals("chat_completions",endpoint.protocol)
+        val request=obj("path" to "/chat/completions","body" to obj("model" to endpoint.model,"stream" to false,
+            "response_format" to obj("type" to "json_object"),"messages" to JSONArray().put(obj("role" to "system","content" to "合成测试"))
+                .put(obj("role" to "user","content" to "你好"))))
+        val reply="""{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"连接正常"}}]}"""
+        client(reply){sent->
+            assertEquals("https://ai.maok.shop/v1/chat/completions",sent.url.toString())
+            assertEquals("Bearer synthetic-relay-key",sent.header("Authorization"))
+        }.use{http->assertEquals("连接正常",AiAnswers.text("chat_completions",http.generate(endpoint,"legacy_hx",request,AiCancellation()).getJSONObject("response")))}
+        profile.put("auth_type","bearer");profile.put("model_catalog_mode","codex");profile.put("protocol","responses")
+        profile.put("key_action","keep");profile.remove("api_key")
+        store.saveConfig(config(profile))
+        profile.put("protocol","chat_completions");profile.put("model_catalog_mode","standard")
+        store.saveConfig(config(profile))
+        assertEquals("chat_completions",store.resolve("relay").protocol);assertArrayEquals(original,key.readBytes())
+        profile.put("protocol","anthropic_messages")
+        fault("invalid_configuration"){store.saveConfig(config(profile))}
+        profile.put("base_url","https://other.invalid/v1");profile.put("protocol","responses")
+        fault("invalid_configuration"){store.saveConfig(config(profile))}
+    }
+    @Test fun codexPresetsCanGenerateWhenTheCatalogAlreadyWorks(){
+        val model="gpt-6.1-sol"
+        val returned="gpt-6.1-sol-synthetic"
+        val plan="""{"version":1,"action":"ask","reply":"连接正常","document":null}"""
+        fun complete(text:String)=obj("status" to "completed","model" to returned,"output" to JSONArray().put(
+            obj("type" to "message","role" to "assistant","status" to "completed","content" to JSONArray().put(obj("type" to "output_text","text" to text)))))
+        fun sse(text:String)=event("response.output_text.delta","delta" to text)+event("response.completed","response" to complete(text))
+        for(prefix in listOf("https://ai.maok.shop/v1","https://gptch.cloud/v1")){
+            var wire=sse(plan)
+            var type="text/event-stream"
+            var requiresStream=true
+            val sends=AtomicInteger()
+            val endpoint=endpoint(mode=if(prefix.contains("maok"))"codex" else "standard").copy(
+                baseUrl=prefix,model=model,protocol="responses",capabilityProvider="openai",reasoning=obj("mode" to "effort","effort" to "high"))
+            val body=obj("model" to model,"instructions" to "只输出固定 JSON。","input" to JSONArray().put(obj("role" to "user","content" to "合成请求")),
+                "store" to false,"stream" to false,"text" to obj("format" to obj("type" to "json_object")))
+            val request=obj("path" to "/responses","body" to body)
+            val client=OkHttpClient.Builder().addInterceptor{
+                val sent=it.request();sends.incrementAndGet()
+                val models=sent.method=="GET"
+                val data=if(models)null else parse(sent)
+                val acceptsRequest=models||data!!.opt("stream")==requiresStream&&data.opt("store")==false&&!data.has("text")&&
+                    sent.header("Accept")==if(requiresStream)"text/event-stream" else "application/json"
+                if(!models&&acceptsRequest){
+                    assertEquals(prefix+"/responses",sent.url.toString())
+                    assertEquals("high",data!!.getJSONObject("reasoning").getString("effort"))
+                    assertEquals("Bearer synthetic-relay-key",sent.header("Authorization"))
+                }
+                val media=if(models)"application/json" else type
+                val reply=if(models)"""{"data":[{"id":"${model}"}]}""" else wire
+                Response.Builder().request(sent).protocol(Protocol.HTTP_1_1).code(if(acceptsRequest)200 else 400)
+                    .message("synthetic").header("Content-Type",media).body(reply.toResponseBody(media.toMediaType())).build()
+            }.build()
+            AiHttp(client).use{http->
+                assertEquals(model,http.models(endpoint,AiCancellation()).getJSONObject("response").getJSONArray("data").getJSONObject(0).getString("id"))
+                val parts=mutableListOf<String>()
+                val intent=http.generate(endpoint,"codex_intent",request,AiCancellation()){parts.add(it)}
+                assertTrue(parts.isEmpty());assertFalse(intent.has("text"));assertTrue(intent.getJSONObject("timing").isNull("first_text_ms"))
+                assertEquals(plan,AiAnswers.text("responses",intent.getJSONObject("response")))
+                assertEquals(returned,intent.getJSONObject("response").getString("model"))
+                assertFalse(body.getBoolean("stream"));assertTrue(body.has("text"))
+                wire=event("response.output_text.delta","delta" to plan)
+                fault("invalid_response"){http.generate(endpoint,"codex_cut",request,AiCancellation())}
+                body.remove("text");body.put("stream",true)
+                wire=sse("合成答复")
+                val answer=http.generate(endpoint,"codex_answer",request,AiCancellation(),"answer"){parts.add(it)}
+                assertEquals(listOf("合成答复"),parts);assertEquals(returned,answer.getJSONObject("response").getString("model"))
+                type="application/json";wire=complete("合成答复").toString()
+                val before=sends.get()
+                val json=http.generate(endpoint,"codex_json",request,AiCancellation(),"answer")
+                assertEquals("合成答复",json.getString("text"));assertEquals(before+1,sends.get())
+                requiresStream=false;body.put("stream",false)
+                val compatible=http.generate(endpoint.copy(compatibilityMode=true),"codex_compatible",request,AiCancellation(),"answer")
+                assertEquals("合成答复",compatible.getString("text"))
+            }
+        }
+    }
     private fun stream():String=event("message_start","message" to obj("type" to "message","role" to "assistant","content" to JSONArray(),"stop_reason" to null))+
         event("content_block_start","index" to 0,"content_block" to obj("type" to "thinking","thinking" to ""))+
         event("content_block_delta","index" to 0,"delta" to obj("type" to "thinking_delta","thinking" to "private-thinking"))+

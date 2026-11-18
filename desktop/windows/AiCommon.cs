@@ -97,8 +97,8 @@ namespace HomeInventory.Desktop
             if (model != model.Trim()) throw new AiFault("invalid_configuration");
             string baseUrl = BaseUrl(Get(value, "base_url"));
             object capability = Get(value, "capability_provider");
-            if (capability == null && provider == "custom" && protocol == "responses" && authType == "bearer" &&
-                (baseUrl == "https://ai.maok.shop/v1" || baseUrl == "https://gptch.cloud/v1"))
+            if (capability == null && provider == "custom" &&
+                (IsHxGpt(provider, protocol, authType, baseUrl) || IsCodexRelay(provider, protocol, authType, baseUrl)))
                 capability = "openai";
             if (capability != null && (provider != "custom" || !(capability is string) ||
                 ((string)capability != "openai" && (string)capability != "qwen" && (string)capability != "deepseek"))) throw new AiFault("invalid_configuration");
@@ -117,6 +117,27 @@ namespace HomeInventory.Desktop
                 "compatibility_mode", Bool(Get(value, "compatibility_mode")), "reasoning", reasoning,
                 "capability_provider", capability, "model_catalog", catalog, "models_fetched_at", fetched,
                 "auth_type", authType, "model_catalog_mode", catalogMode);
+        }
+        internal static bool IsCodexRelay(string provider, string protocol, string authType, string baseUrl)
+        {
+            return (provider == "custom" || provider == "openai") && protocol == "responses" && authType == "bearer" &&
+                (baseUrl == "https://ai.maok.shop/v1" || baseUrl == "https://gptch.cloud/v1");
+        }
+        private static bool IsHxGpt(string provider, string protocol, string authType, string baseUrl)
+        {
+            return (provider == "custom" || provider == "openai") && (protocol == "responses" || protocol == "chat_completions") &&
+                authType == "bearer" && baseUrl == "https://ai.maok.shop/v1";
+        }
+        internal static bool CanKeepKey(Dictionary<string, object> prior, Dictionary<string, object> profile)
+        {
+            var baseUrl = (string)profile["base_url"];
+            var authType = (string)profile["auth_type"];
+            var protocol = (string)profile["protocol"];
+            var formerProtocol = (string)prior["protocol"];
+            if ((string)prior["base_url"] != baseUrl || (string)prior["auth_type"] != authType) return false;
+            // Both HX GPT endpoints share the same HTTPS host and Bearer credential scope.
+            return formerProtocol == protocol || (IsHxGpt((string)prior["provider"], formerProtocol, authType, baseUrl) &&
+                IsHxGpt((string)profile["provider"], protocol, authType, baseUrl));
         }
         internal static void RelayModes(string protocol, string authType, string catalogMode)
         {

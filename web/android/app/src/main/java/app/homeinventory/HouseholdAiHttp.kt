@@ -222,7 +222,7 @@ internal object AiAnswers {
                     val completed=frame.opt("response") as? JSONObject?:invalid()
                     val final=text(protocol,completed)
                     if(text.isEmpty())append(final)else if(text.toString()!=final)invalid()
-                    return response(protocol,final)
+                    return response(protocol,final).apply{put("model",completed.opt("model") as? String)}
                 }
                 "response.output_item.added","response.output_item.done"->partialItem(frame.opt("item") as? JSONObject?:invalid())
                 "response.content_part.added","response.content_part.done"->{
@@ -279,17 +279,28 @@ internal open class AiHttp(
         if(AiData.id(requestId)!=requestId)throw AiFault("invalid_configuration")
         if(purpose !in setOf("intent","answer"))throw AiFault("invalid_configuration")
         val path=when(endpoint.protocol){"responses"->"/responses";"anthropic_messages"->"/messages";else->"/chat/completions"}
-        val bytes=generationBody(endpoint,request,path,purpose)
-        val streaming=request.getJSONObject("body").getBoolean("stream")
+        val codex=!endpoint.compatibilityMode&&AiData.isCodexRelay(endpoint.provider,endpoint.protocol,endpoint.authType,prefix)
+        val body=generationBody(endpoint,request,path,purpose)
+        val live=body.getBoolean("stream")
+        // Codex streams the response over HTTP; structured intents still reach
+        // the WebView only after completion and subsequent JSON validation.
+        if(codex){body.put("stream",true);body.remove("text")}
+        val bytes=body.toString().toByteArray(Charsets.UTF_8)
+        if(bytes.size>AiData.LIMIT)throw AiFault("invalid_configuration")
         val timing=AiTiming(bytes.size,clock)
         try{
+            var displayed=false
             val emit:(String)->Unit={text->if(text.isNotEmpty()){timing.text();onText?.invoke(text)}}
-            var response=send(endpoint,prefix+path,bytes,generationTimeoutMs,false,cancel,timing,streaming,if(purpose=="answer")emit else null)
+            val publish=if(purpose=="answer"&&live) ({text:String->displayed=true;emit(text)}) else null
+            var response=send(endpoint,prefix+path,bytes,generationTimeoutMs,false,cancel,timing,live||codex,publish,codex)
             var answer:String?=null
-            if(purpose=="answer"||endpoint.protocol=="anthropic_messages"){
+            if(purpose=="answer"||endpoint.protocol=="anthropic_messages"||codex){
                 val text=AiAnswers.text(endpoint.protocol,response)
-                if(purpose=="answer"){answer=text;if(!streaming)emit(text)}
-                response=AiAnswers.response(endpoint.protocol,text)
+                val model=(response.opt("model") as? String)?.takeIf{
+                    it.isNotEmpty()&&it.length<=200&&it.trim()==it&&!it.contains(endpoint.key)&&it.none(Char::isISOControl)
+                }
+                if(purpose=="answer"){answer=text;if(!displayed)emit(text)}
+                response=AiAnswers.response(endpoint.protocol,text).apply{put("model",model)}
             }
             cancel.check()
             return AiData.json("request_id" to requestId,"response" to response,"timing" to timing.snapshot()).apply{if(answer!=null)put("text",answer)}
@@ -306,7 +317,7 @@ internal open class AiHttp(
         if(model!=model.trim()||AiData.secret(endpoint.key)!=endpoint.key)throw AiFault("invalid_configuration")
         return AiData.baseUrl(endpoint.baseUrl)
     }
-    private fun generationBody(endpoint:AiEndpoint,request:JSONObject,path:String,purpose:String):ByteArray {
+    private fun generationBody(endpoint:AiEndpoint,request:JSONObject,path:String,purpose:String):JSONObject {
         try{
             AiData.keys(request,"path","body")
             if(request.opt("path")!=path)throw AiFault("invalid_configuration")
@@ -337,7 +348,7 @@ internal open class AiHttp(
                 else if(AiReasoning.promptJsonOnly(endpoint)){if(body.has("response_format")){jsonFormat(body.opt("response_format"));body.remove("response_format")}}
                 else jsonFormat(body.opt("response_format"))
             }
-            return body.toString().toByteArray(Charsets.UTF_8).also{if(it.size>AiData.LIMIT)throw AiFault("invalid_configuration")}
+            return body
         }catch(e:AiFault){throw e}catch(_:Exception){throw AiFault("invalid_configuration")}
     }
     private fun jsonFormat(value:Any?){
@@ -354,7 +365,7 @@ internal open class AiHttp(
         }
     }
 
-    private fun send(endpoint:AiEndpoint,url:String,body:ByteArray?,timeoutMs:Long,models:Boolean,cancel:AiCancellation,timing:AiTiming?=null,streaming:Boolean=false,onText:((String)->Unit)?=null):JSONObject {
+    private fun send(endpoint:AiEndpoint,url:String,body:ByteArray?,timeoutMs:Long,models:Boolean,cancel:AiCancellation,timing:AiTiming?=null,streaming:Boolean=false,onText:((String)->Unit)?=null,acceptCompleteJson:Boolean=false):JSONObject {
         if(closed.get())throw AiFault("unavailable")
         cancel.check()
         var call:okhttp3.Call?=null
@@ -376,15 +387,20 @@ internal open class AiHttp(
                 timing?.headers()
                 cancel.check()
                 when(response.code){
+                    400,415,422->throw AiFault("provider_rejected_request")
                     401,403->throw AiFault("unauthorized")
+                    402->throw AiFault("quota_exceeded")
                     429->throw AiFault("rate_limited")
                     404->throw AiFault("endpoint_or_model_not_found")
+                    in 500..599->throw AiFault("provider_unavailable")
                 }
                 if(response.code !in 200..299)throw AiFault("request_failed")
                 val content=response.body?:throw AiFault("invalid_response")
                 if(content.contentLength()>AiData.LIMIT)throw AiFault("invalid_response")
-                if(streaming&&response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()!="text/event-stream")throw AiFault("stream_unsupported")
-                if(streaming){
+                val media=response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                val isEventStream=media=="text/event-stream"
+                if(streaming&&!isEventStream&&!(acceptCompleteJson&&media=="application/json"))throw AiFault("stream_unsupported")
+                if(streaming&&isEventStream){
                     val tracked=AiTrackedInput(content.byteStream(),timing,cancel)
                     val result=try{tracked.use{AiAnswers.stream(endpoint.protocol,it,cancel,onText?:{})}}catch(_:CharacterCodingException){throw AiFault("invalid_response")}
                     cancel.check();if(closed.get())throw AiFault("cancelled");if(call.isCanceled())throw AiFault("network_error")

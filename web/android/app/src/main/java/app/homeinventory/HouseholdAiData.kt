@@ -156,11 +156,9 @@ internal object AiData {
         val model=text(value.opt("model"),200,true,false)
         if(model!=model.trim())throw AiFault("invalid_configuration")
         val base = baseUrl(value.opt("base_url"))
-        val relayOpenAi = provider=="custom" && protocol=="responses" &&
-            value.optString("auth_type", "bearer")=="bearer" &&
-            (base=="https://ai.maok.shop/v1" || base=="https://gptch.cloud/v1")
+        val authType=value.optString("auth_type","bearer")
         val capability=value(value,"capability_provider")?.let{text(it,30,false,false)}
-            ?: if(relayOpenAi) "openai" else null
+            ?: if(provider=="custom"&&(isHxGpt(provider,protocol,authType,base)||isCodexRelay(provider,protocol,authType,base))) "openai" else null
         val reasoning=AiReasoning.validate(provider,capability,protocol,model,if(value.has("reasoning"))value.opt("reasoning")else json("mode" to "default"))
         val result=json("id" to id(value.opt("id")),"name" to text(value.opt("name"),80),"provider" to provider,"protocol" to protocol,
             "base_url" to base,"model" to model,"compatibility_mode" to bool(value.opt("compatibility_mode")),
@@ -170,6 +168,20 @@ internal object AiData {
             relay(protocol,auth,catalogMode);result.put("auth_type",auth);result.put("model_catalog_mode",catalogMode)
         }
         return result
+    }
+    fun isCodexRelay(provider:String,protocol:String,authType:String,baseUrl:String):Boolean =
+        (provider=="custom"||provider=="openai")&&protocol=="responses"&&authType=="bearer"&&
+            (baseUrl=="https://ai.maok.shop/v1"||baseUrl=="https://gptch.cloud/v1")
+    private fun isHxGpt(provider:String,protocol:String,authType:String,baseUrl:String):Boolean =
+        (provider=="custom"||provider=="openai")&&(protocol=="responses"||protocol=="chat_completions")&&
+            authType=="bearer"&&baseUrl=="https://ai.maok.shop/v1"
+    fun canKeepKey(prior:JSONObject,profile:JSONObject):Boolean{
+        val base=profile.getString("base_url")
+        val auth=profile.optString("auth_type","bearer")
+        if(prior.getString("base_url")!=base||prior.optString("auth_type","bearer")!=auth)return false
+        val protocol=profile.getString("protocol")
+        val former=prior.getString("protocol")
+        return former==protocol||isHxGpt(prior.getString("provider"),former,auth,base)&&isHxGpt(profile.getString("provider"),protocol,auth,base)
     }
     fun utf8(bytes:ByteArray):String=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
     fun decode(text:String,code:String="invalid_configuration"):JSONObject {

@@ -2,7 +2,7 @@ import {computed,ref,watch} from 'vue'
 import {api,state,ready,pendingWrites,today} from '../store'
 import {aiCommand,getAiSupport} from './native'
 import {normalizeAiConfig,normalizeAiProfile} from './config'
-import {buildStructuredRequest} from './query'
+import {buildStructuredRequest} from './protocol'
 import {parseAiAnswer} from './protocol'
 import {queryHousehold} from './household'
 import {newAiId,readDailyHistory} from './history'
@@ -29,7 +29,7 @@ function readResult(raw:unknown):InsightResult|null{
 function reportError(error:unknown,stage:'analysis'|'storage'='analysis'){
  if(error instanceof AiError&&error.code==='cancelled')return
  const code=error instanceof AiError?error.code:''
- insightErrorTitle.value=stage==='storage'||code==='storage_error'?'本机分析设置保存或读取失败':['unauthorized','network_error','rate_limited','model_not_found','endpoint_or_model_not_found','invalid_configuration','request_failed'].includes(code)?'AI 连接有问题':'AI 分析未完成'
+ insightErrorTitle.value=stage==='storage'||code==='storage_error'?'本机分析设置保存或读取失败':['unauthorized','network_error','rate_limited','model_not_found','endpoint_or_model_not_found','invalid_configuration','request_failed','provider_rejected_request','quota_exceeded','provider_unavailable'].includes(code)?'AI 连接有问题':'AI 分析未完成'
  insightError.value=error instanceof SyntaxError?'AI 返回的分析格式不正确，请重试。':aiMessage(error)
 }
 export function dismissInsightError(){insightError.value=''}

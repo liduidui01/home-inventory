@@ -220,6 +220,7 @@ namespace HomeInventory.Desktop
             {
                 case "unavailable": case "unsupported": case "invalid_configuration": case "invalid_native_response": case "invalid_response":
                 case "cancelled": case "unauthorized": case "rate_limited": case "model_not_found": case "endpoint_or_model_not_found": case "network_error": case "storage_error": case "busy": case "stream_unsupported": break;
+                case "provider_rejected_request": case "quota_exceeded": case "provider_unavailable": break;
                 default: code = "request_failed"; break;
             }
             return code;

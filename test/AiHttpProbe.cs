@@ -183,7 +183,7 @@ internal static class AiHttpProbe
         using (var http = new AiHttp(handler, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(3)))
         {
             var endpoint = Endpoint("responses");
-            int[] statuses = { 401, 403, 429, 404, 400, 500, 301, 302, 303, 307, 308 };
+            int[] statuses = { 401, 403, 429, 404, 402, 400, 500, 301, 302, 303, 307, 308 };
             foreach (int status in statuses)
             {
                 handler.Reply = delegate
@@ -192,7 +192,16 @@ internal static class AiHttpProbe
                     response.Headers.Location = new Uri("https://different.invalid/credential-target");
                     return Task.FromResult(response);
                 };
-                string code = status == 401 || status == 403 ? "unauthorized" : status == 429 ? "rate_limited" : status == 404 ? "endpoint_or_model_not_found" : "request_failed";
+                string code;
+                switch (status) {
+                    case 401: case 403: code = "unauthorized"; break;
+                    case 429: code = "rate_limited"; break;
+                    case 402: code = "quota_exceeded"; break;
+                    case 404: code = "endpoint_or_model_not_found"; break;
+                    case 400: code = "provider_rejected_request"; break;
+                    case 500: code = "provider_unavailable"; break;
+                    default: code = "request_failed"; break;
+                }
                 int before = handler.Requests.Count;
                 await Fault(delegate { return http.Models(endpoint, None); }, code, "models HTTP " + status + " has a sanitized error").ConfigureAwait(false);
                 if (status >= 300 && status < 400)

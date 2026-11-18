@@ -8,8 +8,12 @@
   config={version:3,active_profile_id:'seeded',profiles:[{id:'seeded',name:'合成 Claude 连接',provider:'custom',protocol:'anthropic_messages',base_url:'https://ai.maok.shop/antigravity/v1',model:'claude-exact:2026',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:'standard',reasoning:{mode:'default'},capability_provider:null,model_catalog:copy(catalog),models_fetched_at:'2026-11-13T00:00:00.000Z'}]}
   vault.set('seeded','synthetic-stored-secret-never-public')
  }
+ if(scenario==='hx-legacy'){
+  config={version:2,active_profile_id:'hx-legacy',profiles:[{id:'hx-legacy',name:'HX',provider:'openai',protocol:'chat_completions',base_url:'https://ai.maok.shop/v1',model:'gpt-6.1-sol',compatibility_mode:false,has_key:true,reasoning:{mode:'default'},model_catalog:[]}]}
+  vault.set('hx-legacy','synthetic-hx-legacy')
+ }
  if(['hx-present','assistant'].includes(scenario))catalog.unshift({id:'gpt-5.5',name:'GPT-5.5'},{id:'gpt-6.1-sol',name:'GPT-6.1 Sol'})
- if(scenario==='assistant'){
+ if(scenario==='assistant'||scenario==='hx-recovery'){
   const pair=(id,name,base_url,mode,model)=>({id,name,base_url,model,provider:'custom',protocol:'responses',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:mode,reasoning:{mode:'default'},capability_provider:'openai',model_catalog:copy(catalog),models_fetched_at:null})
   config={version:3,active_profile_id:'hx',profiles:[pair('hx','HX','https://ai.maok.shop/v1','codex','gpt-6.1-sol'),pair('cherry','Cherry','https://gptch.cloud/v1','standard','gpt-5.5')]}
   vault.set('hx','synthetic-hx');vault.set('cherry','synthetic-cherry')
@@ -66,6 +70,7 @@
    case 'chat.generate':{
     if(mock.mode==='hold')await new Promise(resolve=>{mock.release=resolve})
     mock.release=null
+    if(mock.mode==='provider-rejected')return JSON.stringify({ok:false,error:{code:'provider_rejected_request',message:'synthetic-private-provider-body'}})
     const text=JSON.stringify(mock.reply??{version:1,action:'ask',reply:'连接正常',document:null})
     const response=body.request.path==='/messages'?{type:'message',role:'assistant',stop_reason:'end_turn',content:[{type:'text',text}]}:body.request.path==='/responses'?{model:'returned/synthetic-model',status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}:{choices:[{finish_reason:'stop',message:{role:'assistant',content:text}}]}
     return ok({request_id:body.request_id,response})

@@ -138,7 +138,7 @@ class HouseholdAiHttpTest {
         }
     }
     @Test fun httpErrorsMapToSafeCodesWithoutReadingSensitiveServerBody(){
-        for((status,code) in listOf(401 to "unauthorized",403 to "unauthorized",429 to "rate_limited",404 to "endpoint_or_model_not_found",301 to "request_failed",302 to "request_failed",307 to "request_failed",500 to "request_failed",204 to "invalid_response")){
+        for((status,code) in listOf(401 to "unauthorized",403 to "unauthorized",429 to "rate_limited",404 to "endpoint_or_model_not_found",301 to "request_failed",302 to "request_failed",307 to "request_failed",500 to "provider_unavailable",402 to "quota_exceeded",400 to "provider_rejected_request",204 to "invalid_response")){
             http{sent->response(sent,status,if(status==204)byteArrayOf() else "synthetic-private-server-detail".toByteArray())}.use{client->fault(code){client.models(endpoint(),AiCancellation())}}
         }
         val endpoint=endpoint("chat_completions")

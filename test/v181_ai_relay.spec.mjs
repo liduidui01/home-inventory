@@ -20,6 +20,15 @@ export default function check(ai,fixture){
  test('full endpoint suggestion is visible and protocol-specific',()=>assert.deepEqual(ai.suggestAiBaseUrl('https://provider.invalid/custom/v1/messages','responses'),{base_url:profile.base_url,protocol:'anthropic_messages',reason:'这是完整接口端点。应用只保存它前面的 API 前缀，并选择对应接口。'}))
  test('unknown custom prefix never gets rewritten',()=>{assert.equal(ai.suggestAiBaseUrl('https://provider.invalid/special','responses'),null);assert.equal(ai.aiRequestUrl({...profile,base_url:'https://provider.invalid/special'}),'https://provider.invalid/special/messages')})
  test('known station roots suggest v1, docs and credential URLs fail',()=>{assert.equal(ai.suggestAiBaseUrl('https://gptch.cloud','responses').base_url,'https://gptch.cloud/v1');for(const url of ['https://does.gptch.cloud/cherry.html','https://ai.maok.shop/home','https://key:secret@provider.invalid','https://provider.invalid/v1?api_key=private'])fail(()=>ai.normalizeAiBaseUrl(url))})
- test('five presets route to documented prefixes and exact protocol',()=>{assert.equal(ai.AI_RELAY_PRESETS.length,5);for(const p of ai.AI_RELAY_PRESETS){assert.equal(ai.normalizeAiBaseUrl(p.base_url),p.base_url);assert.ok(ai.aiRequestUrl(p).endsWith(p.protocol==='responses'?'/responses':'/messages'))}assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.id==='hx-gpt').model_catalog_mode,'codex')})
+ test('six presets route to documented prefixes and exact protocol',()=>{assert.equal(ai.AI_RELAY_PRESETS.length,6);const suffix={responses:'/responses',anthropic_messages:'/messages',chat_completions:'/chat/completions'};for(const p of ai.AI_RELAY_PRESETS){assert.equal(ai.normalizeAiBaseUrl(p.base_url),p.base_url);assert.ok(ai.aiRequestUrl(p).endsWith(suffix[p.protocol]))}assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.id==='hx-gpt').model_catalog_mode,'codex');assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.label==='HX').protocol,'chat_completions')})
+ test('legacy HX keeps its model and exact protocol, with a scoped key-preserving switch',()=>{
+  const old=ai.normalizeAiProfile({...profile,provider:'openai',base_url:'https://ai.maok.shop/v1',protocol:'chat_completions',model:'gpt-6.1-sol'})
+  assert.equal(ai.inferredRelayPreset(old).id,'hx-chat');assert.equal(ai.preferredInitialModel(old,[{id:'gpt-6.1-sol'}]),undefined)
+  const codex={...old,protocol:'responses',model_catalog_mode:'codex'}
+  assert.ok(ai.canKeepAiKey(old,codex));assert.ok(ai.canKeepAiKey(codex,old))
+  for(const changed of [{...old,protocol:'anthropic_messages'},{...old,base_url:'https://relay.invalid/v1'},{...old,provider:'deepseek'}]){
+   assert.equal(ai.canKeepAiKey(codex,changed),false)
+  }
+ })
  return checks
 }

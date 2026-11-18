@@ -163,7 +163,7 @@ internal class AiEngine(
     }
     companion object {
         val ACTIONS=listOf("capabilities","config.get","config.save","config.select","models.list","chat.generate","chat.cancel","history.load","history.save","history.clear","state.load","state.save")
-        fun safeCode(code:String)=if(code in setOf("unavailable","unsupported","stream_unsupported","invalid_configuration","invalid_native_response","invalid_response","cancelled","unauthorized","rate_limited","model_not_found","endpoint_or_model_not_found","network_error","storage_error","busy"))code else "request_failed"
+        fun safeCode(code:String)=if(code in setOf("unavailable","unsupported","stream_unsupported","invalid_configuration","invalid_native_response","invalid_response","cancelled","unauthorized","rate_limited","model_not_found","endpoint_or_model_not_found","network_error","storage_error","busy","provider_rejected_request","quota_exceeded","provider_unavailable"))code else "request_failed"
         fun failure(code:String):JSONObject=AiData.json("ok" to false,"error" to AiData.json("code" to safeCode(code)))
     }
 }

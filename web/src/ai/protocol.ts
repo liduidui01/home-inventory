@@ -24,17 +24,22 @@ function organizerRow(row:Record<string,unknown>,nested:string[]=[]){for(const [
 
 /** Build transport-neutral JSON. Credentials and headers belong to the native bridge. */
 export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],context:AiOrganizerContext):AiHttpRequest{
+ const [instructions,...conversation]=buildOrganizerMessages(messages,context)
+ return buildStructuredRequest(profile,conversation,instructions.content)
+}
+
+export function buildStructuredRequest(profile:AiProfile,messages:AiMessage[],instructions:string):AiHttpRequest{
  if(!text(profile.model))throw new AiError('invalid_configuration','请先选择或填写模型编号。')
- const organized=buildOrganizerMessages(messages,context)
- if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:organized[0]!.content,messages:organized.slice(1),max_tokens:4096,stream:false}}
+ const conversation=messages.map(m=>({role:m.role,content:m.content}))
+ if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:instructions,messages:conversation,max_tokens:4096,stream:false}}
  if(profile.protocol==='responses'){
-  const body:Record<string,unknown>={model:profile.model,instructions:organized[0]!.content,input:organized.slice(1),store:false,stream:false}
+  const body:Record<string,unknown>={model:profile.model,instructions,input:conversation,store:false,stream:false}
   Object.assign(body,aiReasoningParameters(profile))
   if(aiUsesJsonMode(profile))body.text={format:{type:'json_object'}}
   return {path:'/responses',body}
  }
  if(profile.protocol==='chat_completions'){
-  const body:Record<string,unknown>={model:profile.model,messages:organized,stream:false}
+  const body:Record<string,unknown>={model:profile.model,messages:[{role:'system',content:instructions},...conversation],stream:false}
   Object.assign(body,aiReasoningParameters(profile))
   if(aiUsesJsonMode(profile))body.response_format={type:'json_object'}
   return {path:'/chat/completions',body}

@@ -3,10 +3,8 @@ import type {AiMessage,AiOrganizerContext} from './types'
 import organizerSkill from '../../../skills/household-organizer/SKILL.md?raw'
 import organizerFields from '../../../skills/household-organizer/references/fields.md?raw'
 
-export interface AiOrganizerMessage {role:'system'|'user'|'assistant';content:string}
-
 /** Only the explicit organizer context crosses the model boundary, never State. */
-export function buildOrganizerMessages(messages:AiMessage[],context:AiOrganizerContext):AiOrganizerMessage[]{
+export function buildOrganizerMessages(messages:AiMessage[],context:AiOrganizerContext):[{role:'system';content:string},...AiMessage[]]{
  if(!['daily','setup','organize'].includes(context.mode))throw new AiError('invalid_configuration')
  const minimal={
   mode:context.mode,local_date:context.local_date,user_preferences:context.preferences??'',

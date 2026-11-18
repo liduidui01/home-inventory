@@ -8,20 +8,31 @@ export const AI_PRESETS={
  custom:{label:'自定义中转站',base_url:'',protocol:'responses'},
 } as const
 export const AI_PROTOCOL_LABELS={responses:'Responses',chat_completions:'Chat Completions',anthropic_messages:'Anthropic Messages'} as const
+const HX_BASE_URL='https://ai.maok.shop/v1'
 export const AI_RELAY_PRESETS=[
- {id:'hx-gpt',label:'HX',base_url:'https://ai.maok.shop/v1',protocol:'responses',hint:'使用 HX 的 GPT / Codex 分组密钥。',source:'https://ai.maok.shop/keys',model_catalog_mode:'codex'},
+ {id:'hx-chat',label:'HX',base_url:HX_BASE_URL,protocol:'chat_completions',hint:'使用 HX 的 GPT 密钥，采用 Chat Completions。',source:'https://ai.maok.shop/keys',model_catalog_mode:'standard'},
  {id:'gptch-gpt',label:'Cherry',base_url:'https://gptch.cloud/v1',protocol:'responses',hint:'使用 Cherry 的 GPT / Codex 分组密钥。',source:'https://does.gptch.cloud/cherry.html',model_catalog_mode:'standard'},
+ {id:'hx-gpt',label:'HX · Codex',base_url:HX_BASE_URL,protocol:'responses',hint:'使用明确开放 Codex Responses 的 HX 密钥。',source:'https://ai.maok.shop/keys',model_catalog_mode:'codex'},
  {id:'gptch-claude',label:'GPTCH · Claude',base_url:'https://gptch.cloud/v1',protocol:'anthropic_messages',hint:'使用 Claude 分组令牌，不能与 GPT 专用令牌混用。',source:'https://does.gptch.cloud/cherry.html',model_catalog_mode:'standard'},
  {id:'hx-claude',label:'HX · Claude',base_url:'https://ai.maok.shop/v1',protocol:'anthropic_messages',hint:'使用 Claude 分组令牌；以“使用”窗口显示的地址为准。',source:'https://ai.maok.shop/keys',model_catalog_mode:'standard'},
  {id:'hx-antigravity',label:'HX · Antigravity Claude',base_url:'https://ai.maok.shop/antigravity/v1',protocol:'anthropic_messages',hint:'仅用于明确开放 Antigravity Claude 的分组，保留专用路径。',source:'https://ai.maok.shop/keys',model_catalog_mode:'standard'},
 ] as const
+type ConnectionAddress=Pick<AiProfile,'provider'|'base_url'|'protocol'|'auth_type'>
+function isHxGpt(profile:ConnectionAddress):boolean{
+ return profile.base_url===HX_BASE_URL&&(profile.provider==='custom'||profile.provider==='openai')&&
+  (profile.auth_type??'bearer')==='bearer'&&(profile.protocol==='responses'||profile.protocol==='chat_completions')
+}
+export function canKeepAiKey(previous:ConnectionAddress,next:ConnectionAddress):boolean{
+ return previous.base_url===next.base_url&&(previous.auth_type??'bearer')===(next.auth_type??'bearer')&&
+  (previous.protocol===next.protocol||isHxGpt(previous)&&isHxGpt(next))
+}
 export function inferredRelayPreset(profile:Pick<AiProfile,'base_url'|'protocol'|'auth_type'|'model_catalog_mode'>){
  if((profile.auth_type??'bearer')!=='bearer')return
  return AI_RELAY_PRESETS.find(p=>p.base_url===profile.base_url&&p.protocol===profile.protocol&&
-  (p.id==='hx-gpt'||p.model_catalog_mode===(profile.model_catalog_mode??'standard')))
+  (p.id==='hx-gpt'||p.id==='hx-chat'||p.model_catalog_mode===(profile.model_catalog_mode??'standard')))
 }
 export function preferredInitialModel(profile:AiProfile,models:AiModel[]):string|undefined{
- if(profile.model||inferredRelayPreset(profile)?.id!=='hx-gpt')return
+ if(profile.model||!isHxGpt(profile))return
  return models.find(model=>model.id==='gpt-6.1-sol')?.id
 }
 export function aiRequestUrl(profile:Pick<AiProfile,'base_url'|'protocol'>):string{
@@ -56,12 +67,14 @@ export function normalizeAiProfile(value:unknown):AiProfile{
  if(!['openai','deepseek','qwen','custom'].includes(String(value.provider))||!['responses','chat_completions','anthropic_messages'].includes(String(value.protocol))||typeof value.has_key!=='boolean'||typeof value.compatibility_mode!=='boolean')throw new AiError('invalid_native_response')
  if(typeof value.model!=='string'||value.model!==value.model.trim())return fail('模型编号首尾不能包含空白，请核对后重新填写。')
  const id=text(value.id,'连接编号',80);if(!/^[a-zA-Z0-9_-]+$/u.test(id))return fail('连接编号格式不正确。')
- const relayOpenAi=value.provider==='custom'&&value.protocol==='responses'&&(value.auth_type??'bearer')==='bearer'&&
-  ['https://ai.maok.shop/v1','https://gptch.cloud/v1'].includes(normalizeAiBaseUrl(text(value.base_url,'服务地址',2048)))
+ const base_url=normalizeAiBaseUrl(text(value.base_url,'服务地址',2048))
+ const relayOpenAi=value.provider==='custom'&&(value.auth_type??'bearer')==='bearer'&&
+  (base_url===HX_BASE_URL&&(value.protocol==='responses'||value.protocol==='chat_completions')||
+   base_url==='https://gptch.cloud/v1'&&value.protocol==='responses')
  const capability_provider=value.capability_provider??(relayOpenAi?'openai':null)
  if(capability_provider!==null&&(!['openai','qwen','deepseek'].includes(String(capability_provider))||value.provider!=='custom'))throw new AiError('invalid_native_response')
  if(value.provider==='qwen'&&value.protocol!=='chat_completions')return fail('千问预设使用 Chat Completions 接口。')
- const profile:AiProfile={id,name:text(value.name,'连接名称',80),provider:value.provider as AiProfile['provider'],protocol:value.protocol as AiProfile['protocol'],base_url:normalizeAiBaseUrl(text(value.base_url,'服务地址',2048)),model:text(value.model,'模型编号',200,true),compatibility_mode:value.compatibility_mode,has_key:value.has_key,capability_provider:capability_provider as AiProfile['capability_provider']}
+ const profile:AiProfile={id,name:text(value.name,'连接名称',80),provider:value.provider as AiProfile['provider'],protocol:value.protocol as AiProfile['protocol'],base_url,model:text(value.model,'模型编号',200,true),compatibility_mode:value.compatibility_mode,has_key:value.has_key,capability_provider:capability_provider as AiProfile['capability_provider']}
  if(value.auth_type!==undefined){if(!['bearer','x_api_key'].includes(String(value.auth_type))||(value.auth_type==='x_api_key'&&profile.protocol!=='anthropic_messages'))return fail('x-api-key 鉴权只用于 Anthropic Messages。');profile.auth_type=value.auth_type as AiProfile['auth_type']}
  if(value.model_catalog_mode!==undefined){if(!['standard','codex'].includes(String(value.model_catalog_mode)))return fail('请选择有效的模型目录格式。');profile.model_catalog_mode=value.model_catalog_mode as AiProfile['model_catalog_mode']}
  profile.reasoning=normalizeAiReasoning(value.reasoning,profile)

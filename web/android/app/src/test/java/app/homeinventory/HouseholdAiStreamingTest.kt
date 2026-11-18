@@ -146,7 +146,7 @@ class HouseholdAiStreamingTest {
         for(protocol in listOf("responses","chat_completions"))client(chat().toByteArray()).use{val endpoint=endpoint(protocol);fault("invalid_configuration"){it.generate(endpoint,"format",request(endpoint,true,true),AiCancellation(),"answer")};val compatible=endpoint.copy(compatibilityMode=true);fault("invalid_configuration"){it.generate(compatible,"compatible_stream",request(compatible),AiCancellation(),"answer")}}
     }
     @Test fun unsupportedStreamingNeverRetriesOrLeaksAnErrorBody(){
-        for((status,type,code) in listOf(Triple(200,"application/json","stream_unsupported"),Triple(400,"application/json","request_failed"),Triple(415,"application/json","request_failed"),Triple(422,"application/json","request_failed"),Triple(401,"text/event-stream","unauthorized"),Triple(429,"text/event-stream","rate_limited"))){
+        for((status,type,code) in listOf(Triple(200,"application/json","stream_unsupported"),Triple(400,"application/json","provider_rejected_request"),Triple(415,"application/json","provider_rejected_request"),Triple(422,"application/json","provider_rejected_request"),Triple(401,"text/event-stream","unauthorized"),Triple(429,"text/event-stream","rate_limited"))){
             val sends=AtomicInteger();client("private-server-body".toByteArray(),type=type,status=status,sends=sends).use{val endpoint=endpoint();val error=fault(code){it.generate(endpoint,"unsupported",request(endpoint),AiCancellation(),"answer")};assertFalse(error.message.orEmpty().contains("private"));assertEquals(0,error.timing!!.getInt("response_bytes"));assertTrue(error.timing!!.isNull("first_text_ms"))};assertEquals(1,sends.get())
         }
     }
