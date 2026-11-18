@@ -6,9 +6,11 @@
   color: var(--ink);
   background: var(--canvas);
   font-synthesis: weight;
-  --canvas: #f5f6f8;
+  --canvas: #f6f7f8;
   --surface: #ffffff;
   --surface-muted: #f0f3f6;
+  --illustration-surface: #f1f5fa;
+  --illustration-radius: 16px;
   --ink: #1d242e;
   --muted: #586373;
   --line: #e0e5ed;

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--android-web', type=Path, help='Test the web assets built for Android')
+    parser.add_argument('--empty-states', action='store_true', help='Exercise illustrated empty states in a new household')
     options = parser.parse_args()
     build = (options.android_web or ROOT / 'public/app').resolve()
     os.environ['HOME_INVENTORY_TEST_WEB'] = str(build)
@@ -44,19 +45,23 @@ def main():
         router.write_text(code + 'return require ' + json.dumps(str(ROOT / 'router.php')) + ';')
         with api.server(router) as (url, _):
             owner = api.Client(url)
-            for name, category, location, quantity in [('厨房纸巾', '日用品', '厨房', 2), ('燕麦片', '食品', '食物柜', 1)]:
-                owner.call('/items', dict(name=name, category=category, location=location,
-                                          quantity=quantity, min_quantity=2), status=201)
-            reminder = owner.call('/reminders', {'name':'换滤芯', 'due_date':'2026-11-18'}, status=201)
-            owner.call(f'/reminders/{reminder["id"]}/complete', {})
-            owner.call('/lists', {'name':'出门准备', 'entries':[{'title':'钥匙','quantity':1}]}, status=201)
+            if not options.empty_states:
+                for name, category, location, quantity in [('厨房纸巾', '日用品', '厨房', 2), ('燕麦片', '食品', '食物柜', 1)]:
+                    owner.call('/items', dict(name=name, category=category, location=location,
+                                              quantity=quantity, min_quantity=2), status=201)
+                reminder = owner.call('/reminders', {'name':'换滤芯', 'due_date':'2026-11-18'}, status=201)
+                owner.call(f'/reminders/{reminder["id"]}/complete', {})
+                owner.call('/lists', {'name':'出门准备', 'entries':[{'title':'钥匙','quantity':1}]}, status=201)
             before = owner.call('/backup')['data']
+            empty_query = '?empty=1' if options.empty_states else ''
             result = chrome_run(['--headless=new', '--disable-gpu', '--disable-background-networking',
                                  '--no-proxy-server', '--log-level=3', '--virtual-time-budget=110000',
-                                 '--window-size=1440,950', '--dump-dom', url + '/__v121_ui'], timeout=130)
+                                 '--window-size=1440,950', '--dump-dom', url + '/__v121_ui' + empty_query], timeout=130)
             dom = result.stdout.decode(errors='replace')
             report = re.search(r'<pre id="result"[^>]*>(.*?)</pre>', dom, re.S)
-            evidence = ROOT / '.release' / ('v121-android-ui.html' if options.android_web else 'v121-desktop-ui.html')
+            platform = 'android' if options.android_web else 'desktop'
+            suite = 'empty' if options.empty_states else 'ui'
+            evidence = ROOT / '.release' / f'v121-{platform}-{suite}.html'
             evidence.write_text(dom)
             if report:
                 print(unescape(report[1]))

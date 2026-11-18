@@ -8,7 +8,7 @@ import {isAndroid} from './platform'
 import {installAndroidInteraction} from './lib/android-interaction'
 import ConfirmationHost from './components/ConfirmationHost.vue'
 import ActionFeedback from './components/ActionFeedback.vue'
-import appIcon from './assets/home-inventory.svg'
+import appIcon from './assets/home-inventory-icon.png'
 const route=useRoute(),router=useRouter()
 const assistantPage=computed(()=>route.path==='/assistant')
 const nav=[{to:'/assistant',label:'AI 助手',icon:MessageSquareText},{to:'/home',label:'概览',icon:Home},{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'待办',icon:CalendarCheck2},{to:'/lists',label:'清单',icon:ListChecks}]

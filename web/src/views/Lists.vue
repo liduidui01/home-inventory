@@ -9,6 +9,8 @@ import type {Checklist,ListEntry,ListKind,OutfitSlot,OutingScene,Item} from '../
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
 import ItemPhoto from '../components/ItemPhoto.vue'
+import IllustratedEmpty from '../components/IllustratedEmpty.vue'
+import checklistArt from '../assets/checklist-line-art.webp'
 import {confirmAction as askConfirm} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
 import {preparePhoto} from '../lib/photos'
@@ -129,7 +131,9 @@ async function reset(){
    </template>
   </section>
  </div>
- <div v-else class="empty-state"><span class="empty-icon"><ListChecks :size="28" aria-hidden="true"/></span><h2>{{state.lists.length?'还没有这种清单':'从出门准备或一套穿搭开始'}}</h2><p>旅游、上班、运动可以直接使用场景模板；穿搭按部位选择衣物。</p><button class="button primary" @click="open()">新建第一张清单</button></div>
+ <IllustratedEmpty v-else :art="checklistArt" :title="state.lists.length?'还没有这种清单':'从出门准备或一套穿搭开始'" description="旅游、上班或运动可用场景模板。也可以按部位选衣物，存成一套穿搭。">
+  <button class="button primary" type="button" @click="open()">{{state.lists.length?'新建清单':'新建第一张清单'}}</button>
+ </IllustratedEmpty>
  <Modal v-if="show" :title="editing?'编辑清单':'新建清单'" :busy="processing" @close="close"><form @submit.prevent="save"><p v-if="draft.restored.value" class="draft-notice">已恢复本机草稿，尚未保存。<button type="button" @click="draft.discard(true)">清空草稿</button></p><p v-if="draft.conflict.value" class="draft-notice">{{draft.conflictMessage.value}}<button type="button" @click="draft.restoreConflict">恢复旧草稿并核对</button></p><p v-if="draft.error.value" class="field-error">{{draft.error.value}}</p><fieldset class="plain-fieldset" :disabled="processing">
   <div v-if="!editing" class="list-kind-options" role="group" aria-label="新建清单类型"><button type="button" aria-label="新建出门清单" :aria-pressed="form.kind==='outing'" @click="changeKind('outing')"><strong>出门清单</strong><small>按场景准备，逐项勾选。</small></button><button type="button" aria-label="新建衣物穿搭" :aria-pressed="form.kind==='outfit'" @click="changeKind('outfit')"><strong>衣物穿搭</strong><small>按部位选衣物，保存整套搭配。</small></button></div>
   <div class="form-grid"><label v-if="form.kind==='outing'"><span>出门场景</span><select name="list-scene" :value="form.scene" @change="chooseScene"><option v-for="(scene,key) in scenes" :key="key" :value="key">{{scene.label}}</option></select></label><label :class="{full:form.kind==='outfit'}"><span>清单名称 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：周末出游、周一通勤"/></label><label class="full"><span>备注</span><textarea v-model="form.note" name="list-note" rows="2"/></label></div>

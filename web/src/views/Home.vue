@@ -72,7 +72,7 @@ const groups=computed(()=>{
 .home-welcome-copy{flex:1;min-width:0;padding:16px 22px}
 .home-welcome p{margin:0 0 2px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
 .home-welcome-copy>strong{display:block;font-size:clamp(1.125rem,2.6vw,1.65rem);line-height:1.35;font-weight:660;font-variant-numeric:tabular-nums}
-.home-welcome img{display:block;align-self:stretch;width:38%;max-width:360px;height:auto;min-width:0;object-fit:contain;aspect-ratio:2.4;padding:6px;background:var(--surface-muted)}
+.home-welcome img{display:block;align-self:stretch;width:38%;max-width:360px;height:auto;min-width:0;object-fit:contain;aspect-ratio:2.4;padding:6px;background:var(--illustration-surface)}
 .home-welcome .overview-link{width:fit-content;margin-bottom:-6px}
 .home-welcome a,.overview-heading>a,.home-group-heading>a{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--green-dark);text-decoration:none;font-size:13px;flex-shrink:0}
 .home-shortcuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:var(--radius)}

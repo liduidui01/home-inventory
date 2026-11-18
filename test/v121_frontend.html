@@ -29,7 +29,32 @@ function fill(el,value){
  el.value=value
  for(const type of ['input','change'])el.dispatchEvent(new (win().Event)(type,{bubbles:true}))
 }
-try{
+async function emptyStateChecks(){
+ await boot('empty')
+ await wait(()=>find('.brand-mark img')?.naturalWidth===256,'new brand icon loads')
+ check(find('.brand-mark img').src===find('link[rel=icon]').href,'sidebar and favicon use the same icon')
+ const pages=[['/items','storage-bin','先登记家里的一件物品'],['/lists','checklist','从出门准备或一套穿搭开始'],['/reminders','reminder-clock','暂无待处理事项']]
+ for(const width of [1440,390,320]){
+  frame.width=width
+  await wait(()=>win().innerWidth===width,'viewport resized')
+  for(const [path,asset,title] of pages){
+   await go(path,'.illustrated-empty')
+   const art=find('.illustrated-empty img'),heading=find('.illustrated-empty h2'),action=find('.illustrated-empty .button')
+   await wait(()=>art.naturalWidth===720,'the '+asset+' illustration loads')
+   const artBox=art.getBoundingClientRect(),headingBox=heading.getBoundingClientRect()
+   check(art.src.includes(asset)&&art.alt===''&&heading.textContent===title,width+'px pairs '+path+' with its own decorative art')
+   check(width>600?artBox.left>headingBox.left:artBox.bottom<=headingBox.top,width+'px positions the image beside or above its copy')
+   check(doc().documentElement.scrollWidth<=width+1&&action.getBoundingClientRect().height>=44,width+'px keeps the empty state and its action usable')
+   if(width===390){
+    action.click()
+    await wait(()=>find('dialog[open]'),'original '+path+' form opens')
+    find('dialog[open] .dialog header button, dialog[open] header button').click()
+    await wait(()=>!find('dialog[open]'),'original form closes')
+   }
+  }
+ }
+}
+async function populatedChecks(){
  await boot('empty')
  await wait(()=>visible(find('[data-assistant-connect]')),'unconfigured assistant')
  check(!find('#ai-message')&&find('[data-assistant-connect]').textContent.trim()==='连接 AI 服务','first run presents one usable connection action')
@@ -100,6 +125,10 @@ try{
  const editor=find('#ai-message')
  const send=button('发送')
  check(editor.getBoundingClientRect().height>0&&send.getBoundingClientRect().bottom<=win().innerHeight,'composer and send are reachable in a short viewport')
+}
+try{
+ if(new URL(location.href).searchParams.has('empty'))await emptyStateChecks()
+ else await populatedChecks()
  result.dataset.status='passed';result.textContent=checks.join('\n')
 }catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+error.stack}
 </script></html>

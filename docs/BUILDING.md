@@ -98,6 +98,10 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
 
+## v1.12.6 应用标志与前端验收
+
+修改 `web/src/assets/home-inventory-mark.png` 后，运行 `python3 scripts/build-icons.py`，由 Pillow 导出网页标志、Windows ICO 与 Android 启动及单色图标。生成文件随源码提供，常规构建直接使用它们。网页回归使用 `python3 test/v121_frontend.py`，插画空状态加 `--empty-states`，Android 网页资源加 `--android-web .release/android-web`。
+
 ## v1.12.4 小范围测试版
 
 测试包在常规构建命令上添加 `--private-ai-defaults`，参数指向 `.private/` 中仅含 `hx_api_key` 和 `cherry_api_key` 两个字段的本机 JSON 文件。Windows 同时添加 `--no-archive`，然后把 `.release/windows-private-test/家中物品` 传给安装器构建脚本的 `--payload`。Android 沿用已有签名。构建输出在 `dist/v1.12.4/`，文件名标有“小范围测试”。

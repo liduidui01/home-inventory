@@ -60,6 +60,14 @@ function Check([bool]$condition,[string]$message) {
  if(-not $condition){throw ('FAILED '+$message)}
  $script:count++;Write-Output ('PASS '+$message)
 }
+function Test-ShortcutIcons($shell) {
+ foreach($shortcut in @($desktop,$menuLink)){
+  $location=$shell.CreateShortcut($shortcut).IconLocation
+  $iconPath=($location -replace ',\s*-?\d+$','').Trim('"')
+  if((Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedIconHash){return $false}
+ }
+ return $true
+}
 function Msi([string[]]$arguments,[string]$log) {
  if($isolated -and $review){
   $review.installer_invoked=$true;$review.last_msi_operation=[string]$arguments[0]
@@ -199,12 +207,7 @@ try {
  Check ((Test-Path -LiteralPath $desktop) -and (Test-Path -LiteralPath $menuLink)) 'desktop and Start-menu shortcuts are installed'
  $shell=New-Object -ComObject WScript.Shell
  Check ($shell.CreateShortcut($desktop).TargetPath -eq (Join-Path $target '家中物品.exe')) 'desktop shortcut points to the installed EXE'
- $shortcutIconHashes=@($desktop,$menuLink)|ForEach-Object {
-  $location=$shell.CreateShortcut($_).IconLocation
-  $iconPath=($location -replace ',\s*-?\d+$','').Trim('"')
-  (Get-FileHash -LiteralPath $iconPath -Algorithm SHA256).Hash.ToLowerInvariant()
- }
- Check (@($shortcutIconHashes|Where-Object {$_ -ne $expectedIconHash}).Count -eq 0) 'installed desktop and Start-menu shortcuts use the exact shared ICO'
+ Check (Test-ShortcutIcons $shell) 'installed desktop and Start-menu shortcuts use the exact shared ICO'
  $iconInstaller=New-Object -ComObject WindowsInstaller.Installer
  try{$displayIcon=[Environment]::ExpandEnvironmentVariables([string]$iconInstaller.ProductInfo($product,'ProductIcon'))}
  finally{$null=[Runtime.InteropServices.Marshal]::FinalReleaseComObject($iconInstaller)}
@@ -287,6 +290,7 @@ try {
   $installedProduct=$product
   $upgraded=Get-Content -LiteralPath (Join-Path $target 'package-manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
   Check ($upgraded.version -eq $newVersion -and (Product-State $oldProduct) -ne 5 -and (Product-State $product) -eq 5) ('major upgrade replaces the v'+$oldVersion+' product with v'+$newVersion)
+  Check (Test-ShortcutIcons $shell) 'upgraded shortcuts use the new shared ICO'
   Check ((Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash -eq $upgradeHash) 'major upgrade preserves the existing household database byte-for-byte'
   Start-App
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'

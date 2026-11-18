@@ -3,4 +3,5 @@
     <color name="colorPrimary">#0066cc</color>
     <color name="colorPrimaryDark">#004eaa</color>
     <color name="colorAccent">#0066cc</color>
+    <color name="householdIconBackground">#e8f1f9</color>
 </resources>
