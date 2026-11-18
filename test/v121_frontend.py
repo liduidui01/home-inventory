@@ -27,10 +27,7 @@ def main():
         if options.android_web:
             native_scripts = '<base href="/app/">' + native_scripts + '<script src="/__v121_native.js"></script>'
         app.write_text((build / 'index.html').read_text().replace('<head>', '<head>' + native_scripts))
-        bridge = temp / 'bridge.js'
-        bridge.write_text((ROOT / 'test/v181_relay_ui.mock.js').read_text().replace(
-            "scenario==='assistant'?'/':'/settings?section=ai'",
-            "new URL(location.href).searchParams.get('route')||(scenario==='assistant'?'/':'/assistant')"))
+        bridge = ROOT / 'test/v181_relay_ui.mock.js'
         android = temp / 'android.js'
         android.write_text((ROOT / 'test/v182_android_shell_ui.mock.js').read_text().replace(
             "'/__v182_android_shell_mock#/assistant'", "'/__v121_app#'+location.pathname+location.search"))

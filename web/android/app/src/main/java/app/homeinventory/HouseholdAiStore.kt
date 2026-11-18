@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
@@ -74,12 +75,49 @@ internal class AiAtomicFiles:AiFiles {
 }
 
 /** Config, immutable credentials and history live outside household DB and backups. */
-internal class AiStore internal constructor(private val directory:File,private val cipher:AiCipher=AiKeystoreCipher(),private val files:AiFiles=AiAtomicFiles()) {
-    constructor(context:Context):this(File(context.noBackupFilesDir,"ai"))
+internal class AiStore internal constructor(private val directory:File,private val cipher:AiCipher=AiKeystoreCipher(),private val files:AiFiles=AiAtomicFiles(),private val openInitialKeys:()->InputStream?={null}) {
+    constructor(context:Context):this(File(context.noBackupFilesDir,"ai"),openInitialKeys={
+        val resource=context.resources.getIdentifier("home_inventory_private_ai_defaults","raw",context.packageName)
+        if(resource==0)null else context.resources.openRawResource(resource)
+    })
     companion object { private const val HISTORY_LIMIT=5*1024*1024;private val gate=Any() }
     private val configFile=File(directory,"ai-config.json")
     private val historyFile=File(directory,"history.bin")
-    fun readConfig():JSONObject=synchronized(gate){publicConfig(readStoredConfig())}
+    fun readConfig():JSONObject=synchronized(gate){
+        val config=readStoredConfig()
+        val marker=File(directory,"ai-defaults-v1.applied")
+        try {
+            if(exists(marker))return@synchronized publicConfig(config)
+            val keys=openInitialKeys()?.use { input ->
+                val bytes=input.readBytes()
+                try{if(bytes.size>20000)throw IOException();AiData.decode(AiData.utf8(bytes),"storage_error")}finally{bytes.fill(0)}
+            }?:return@synchronized publicConfig(config)
+            AiData.keys(keys,"hx_api_key","cherry_api_key")
+            val profiles=objects(config.getJSONArray("profiles")).map { profile ->
+                profile.remove("secret_ref")
+                profile.put("auth_type",profile.optString("auth_type","bearer"))
+                profile.put("model_catalog_mode",profile.optString("model_catalog_mode","standard"))
+                profile.put("key_action","keep")
+            }.toMutableList()
+            val cherry=addInitialProfile(profiles,"builtin_cherry","Cherry","https://gptch.cloud/v1","deepseek-v4.1-flash",null,AiData.secret(keys.opt("cherry_api_key")))
+            addInitialProfile(profiles,"builtin_hx","HX","https://ai.maok.shop/v1","gpt-6.1-sol","openai",AiData.secret(keys.opt("hx_api_key")))
+            val result=saveConfig(AiData.json("version" to 3,"active_profile_id" to (AiData.value(config,"active_profile_id")?:cherry),
+                "profiles" to JSONArray(profiles)))
+            files.write(marker,byteArrayOf(1))
+            result
+        }catch(_:Exception){throw AiFault("storage_error")}
+    }
+    private fun addInitialProfile(profiles:MutableList<JSONObject>,id:String,name:String,url:String,model:String,vendor:String?,key:String):String? {
+        val match=profiles.firstOrNull { profile -> profile.getString("id")==id ||
+            (profile.getString("base_url")==url&&profile.getString("protocol")=="chat_completions"&&profile.optString("auth_type","bearer")=="bearer") }
+        if(match!=null)return match.getString("id")
+        if(profiles.size==50)return null
+        val reasoning=if(vendor=="openai")AiData.json("mode" to "effort","effort" to "low")else AiData.json("mode" to "default")
+        profiles.add(AiData.json("id" to id,"name" to name,"provider" to "custom","base_url" to url,"protocol" to "chat_completions",
+            "model" to model,"compatibility_mode" to false,"capability_provider" to vendor,"reasoning" to reasoning,
+            "auth_type" to "bearer","model_catalog_mode" to "standard","key_action" to "replace","api_key" to key))
+        return id
+    }
     fun saveConfig(body:JSONObject):JSONObject=synchronized(gate){
         val old=readStoredConfig();val previous=objects(old.getJSONArray("profiles")).associateBy{it.getString("id")}
         AiData.keys(body,"version","active_profile_id","profiles");val version=AiData.configVersion(body)

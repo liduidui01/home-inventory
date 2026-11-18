@@ -22,6 +22,7 @@ internal static class AiStoreProbe
         Check(!Directory.Exists(data), "store construction creates no files");
         Check(Profiles(store.ReadConfig()).Length == 0 && !Directory.Exists(data), "initial config read is empty without creating files");
         Check(Conversations(store.LoadHistory()).Length == 0 && !Directory.Exists(data), "initial history read is empty without creating files");
+        VerifyInitialConnections(data);
         Directory.CreateDirectory(data);
         string household = Path.Combine(data, "household.db"), recovery = Path.Combine(data, "sync-recovery.json");
         File.WriteAllText(household, "synthetic-household-sentinel", SyncJson.Utf8);
@@ -200,6 +201,35 @@ internal static class AiStoreProbe
         VersionTwo(tempDataRoot);
         Console.WriteLine("PASS AiStoreProbe " + count + " checks");
         return count;
+    }
+
+    private static void VerifyInitialConnections(string root)
+    {
+        Func<Stream> initialKeys = () => new MemoryStream(SyncJson.Utf8.GetBytes(SyncJson.Encode(
+            SyncJson.Map("hx_api_key", FirstKey, "cherry_api_key", SecondKey))));
+        var path = Path.Combine(root, "private-new");
+        var fresh = new AiStore(path, initialKeys);
+        var config = AiData.Object(fresh.ReadConfig());
+        Check(Profiles(config).Length == 2 && Equals(config["active_profile_id"], "builtin_cherry"), "fresh test install starts on Cherry with two connections");
+        Check(fresh.Resolve("builtin_cherry").Key == SecondKey && fresh.Resolve("builtin_cherry").Model == "deepseek-v4.1-flash", "Cherry resolves its own initial key and DeepSeek model");
+        Check(fresh.Resolve("builtin_hx").Key == FirstKey && fresh.Resolve("builtin_hx").Model == "gpt-6.1-sol" &&
+            Equals(AiData.Object(AiData.Object(Profiles(config)[1])["reasoning"])["effort"], "low"), "HX resolves its key and the lowest supported GPT-6.1 Sol effort");
+        PublicOnly(config);
+        var cherry = ProfileResult(config);
+        cherry.Remove("has_key"); cherry["key_action"] = "replace"; cherry["api_key"] = FirstKey;
+        fresh.SaveConfig(SyncJson.Map("version", 3, "active_profile_id", "builtin_cherry", "profiles", new object[] { cherry }));
+        var reopened = new AiStore(path, initialKeys);
+        Check(Profiles(reopened.ReadConfig()).Length == 1 && reopened.Resolve("builtin_cherry").Key == FirstKey,
+            "reopening preserves the replacement and does not restore a deleted default");
+
+        var upgraded = new AiStore(Path.Combine(root, "private-upgrade"), initialKeys);
+        var existingHx = Profile("replace", SecondKey);
+        existingHx["base_url"] = "https://ai.maok.shop/v1"; existingHx["protocol"] = "chat_completions";
+        upgraded.SaveConfig(Config(existingHx));
+        var afterUpgrade = AiData.Object(upgraded.ReadConfig());
+        Check(Profiles(afterUpgrade).Length == 2 && Equals(afterUpgrade["active_profile_id"], "main") &&
+            upgraded.Resolve("main").Key == SecondKey && upgraded.Resolve("main").Model == "gpt-5.5",
+            "test upgrade adds missing Cherry and keeps the configured HX choice");
     }
 
     private static void VersionTwo(string root)

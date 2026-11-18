@@ -1,14 +1,14 @@
 # 家中物品 · AI 连接配置指南
 
-适用版本 v1.12.3
+适用版本 v1.12.4
 
-## 1. 选服务，填密钥
+## 1. 选连接，开始对话
 
-1. 打开“设置 → AI 连接 → 添加连接”，选择 HX、Cherry、Cherry · DeepSeek、OpenAI 官方或 DeepSeek 官方。
-2. 粘贴服务提供的 API 密钥，点“连接并获取模型”。使用各自服务提供的密钥。HX 默认使用 Chat Completions，需要 Responses 的分组可选 HX · Codex。
-3. 回到助手，从输入框旁选连接、模型、推理强度并点“应用选择”。HX 初次连接时，目录返回 GPT‑6.1 Sol 就自动选中。也可以手动选择目录里的其他模型。
+小范围测试版已配好 Cherry 和 HX。初次安装默认使用 Cherry 的 DeepSeek。想用 HX 时，在助手输入框旁选择连接并点击“应用选择”。HX 默认使用 GPT‑6.1 Sol，推理强度为低。打开选择器可获取对应密钥的模型目录。
 
-密钥只在这台设备加密保存。密钥栏填写密钥本身，略去 Bearer 前缀、引号和配置片段。
+要换密钥，进入“设置 → AI 设置 → 连接配置”，选择连接，再点“填写或替换密钥”和“连接并获取模型”。新增连接有 DeepSeek 官方、ChatGPT（OpenAI API）和自定义中转站。普通构建也通过这里配置第一条连接。
+
+运行时的密钥加密保存在当前设备。密钥栏填写密钥本身，略去 Bearer 前缀、引号和配置片段。
 
 ## 2. 接口类型怎么选
 
@@ -24,11 +24,11 @@
 
 普通自定义连接需要你明确选择接口。暂时判断不出时，查看站点“使用”说明，或向站点确认支持的路径，再填写；不要逐个接口反复付费尝试。
 
-## 3. 两个中转站照着填
+## 3. 自定义中转站怎么填
 
-在“添加连接 → 服务”中选择预设，应用会填入对应地址、协议、鉴权与目录格式。模型由你选择，预设不保证你的令牌有权限调用所有模型。
+若要用独立的 GPT／Codex 或 Claude 令牌，可选择“自定义中转站”，在“地址与协议”和“高级设置”中填写对应参数。既有连接仍按已保存的参数运行。
 
-| 选择的预设 | API 前缀 | 接口类型 | 使用的令牌 |
+| 服务与分组 | API 前缀 | 接口类型 | 使用的令牌 |
 | --- | --- | --- | --- |
 | Cherry（GPTCH） | `https://gptch.cloud/v1` | Responses | GPT／Codex 分组 |
 | Cherry · DeepSeek | `https://gptch.cloud/v1` | Chat Completions | Cherry 的 DeepSeek 分组 |
@@ -38,9 +38,9 @@
 | HX · Claude | `https://ai.maok.shop/v1` | Anthropic Messages | Claude 分组 |
 | HX · Antigravity Claude | `https://ai.maok.shop/antigravity/v1` | Anthropic Messages | 明确开放 Antigravity Claude 的分组 |
 
-这些预设使用 Bearer 鉴权，由应用添加请求头；密钥栏仍只填密钥。只有服务文档明确要求 `x-api-key` 时，才在 Anthropic Messages 的高级设置中改选它。
+表中这些线路使用 Bearer 鉴权，应用会添加请求头。只有服务文档明确要求 `x-api-key` 时，才在 Anthropic Messages 的高级设置中改选它。
 
-Cherry · DeepSeek 的验证使用模型 `deepseek-v4.1-flash`。填该分组密钥，点“连接并获取模型”。如果只返回一个 DeepSeek 模型，会直接选中它。可在测试通过后回到助手。
+预置 Cherry 使用 Cherry 的 DeepSeek 分组，初始模型为 `deepseek-v4.1-flash`。更换该分组的密钥后，可从新目录选择模型。
 
 ### 教程填根地址，为什么应用里有 /v1
 

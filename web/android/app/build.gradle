@@ -14,8 +14,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 17
-        versionName "1.12.3"
+        versionCode 18
+        versionName "1.12.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -80,6 +80,26 @@ tasks.register('copyHouseholdSchema', Copy) {
     into layout.buildDirectory.dir('generated/householdAssets')
 }
 tasks.named('preBuild').configure { dependsOn 'copyHouseholdSchema' }
+
+def privateAiDefaults = providers.environmentVariable('HOUSEHOLD_PRIVATE_AI_DEFAULTS')
+def privateAiResources = layout.buildDirectory.dir('generated/privateAiResources')
+android.sourceSets.release.res.srcDir(privateAiResources)
+tasks.register('copyPrivateAiDefaults') {
+    inputs.files(privateAiDefaults.map { [file(it)] }.orElse([]))
+    outputs.dir(privateAiResources)
+    doLast {
+        def destination = privateAiResources.get().asFile
+        delete(destination)
+        if (privateAiDefaults.isPresent()) {
+            copy {
+                from(file(privateAiDefaults.get()))
+                into(new File(destination, 'raw'))
+                rename { 'home_inventory_private_ai_defaults.json' }
+            }
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'copyPrivateAiDefaults' }
 
 // Disposable public test identity, unrelated to the APK signing key or user device keys.
 def syntheticTlsKey = layout.buildDirectory.file('generated/testTls/synthetic-only.p12')

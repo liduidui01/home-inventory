@@ -1,7 +1,8 @@
 // Test-router-only CEF v3 bridge. Credentials and responses are synthetic.
 (() => {
- const scenario=new URL(location.href).searchParams.get('scenario')||'empty'
- history.replaceState(null,'',scenario==='assistant'?'/':'/settings?section=ai')
+ const parameters=new URL(location.href).searchParams
+ const scenario=parameters.get('scenario')||'empty'
+ history.replaceState(null,'',parameters.get('route')||(['assistant','private-defaults'].includes(scenario)?'/':'/settings?section=ai'))
  const copy=value=>JSON.parse(JSON.stringify(value)),vault=new Map(),catalog=[{id:'relay/gpt-exact:2026',name:'家庭 GPT 精确型号'},{id:'claude-exact:2026',name:'家庭 Claude 精确型号'},{id:'claude-antigravity:exact',name:'Antigravity 精确型号'}]
  let config={version:3,active_profile_id:null,profiles:[]},chat={version:4,conversations:[]}
  if(scenario==='seeded'){
@@ -12,6 +13,14 @@
   config={version:2,active_profile_id:'hx-legacy',profiles:[{id:'hx-legacy',name:'HX',provider:'openai',protocol:'chat_completions',base_url:'https://ai.maok.shop/v1',model:'gpt-6.1-sol',compatibility_mode:false,has_key:true,reasoning:{mode:'default'},model_catalog:[]}]}
   vault.set('hx-legacy','synthetic-hx-legacy')
  }
+ if(scenario==='private-defaults'||scenario==='cherry-deepseek'){
+  const profile=(id,name,base_url,model,capability_provider,reasoning)=>({id,name,base_url,model,provider:'custom',protocol:'chat_completions',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:'standard',capability_provider,reasoning,model_catalog:[],models_fetched_at:null})
+  config={version:3,active_profile_id:'builtin_cherry',profiles:[profile('builtin_cherry','Cherry','https://gptch.cloud/v1','deepseek-v4.1-flash',null,{mode:'default'}),profile('builtin_hx','HX','https://ai.maok.shop/v1','gpt-6.1-sol','openai',{mode:'effort',effort:'low'})]}
+  vault.set('builtin_hx','synthetic-hx');vault.set('builtin_cherry','synthetic-cherry')
+  if(scenario==='private-defaults')chat=JSON.parse(sessionStorage.getItem('synthetic-private-chat')||'null')??{
+   version:4,conversations:['早餐','午餐','晚餐'].map((title,i)=>({id:'chat_'+i,mode:'daily',title,updated_at:'2026-11-18T00:00:0'+i+'.000Z',messages:[]}))
+  }
+ }
  if(['hx-present','assistant'].includes(scenario))catalog.unshift({id:'gpt-5.5',name:'GPT-5.5'},{id:'gpt-6.1-sol',name:'GPT-6.1 Sol'})
  if(scenario==='cherry-deepseek')catalog.splice(0,catalog.length,{id:'deepseek-v4.1-flash',name:'DeepSeek V4.1 Flash'})
  if(scenario==='assistant'||scenario==='hx-recovery'){
@@ -19,7 +28,7 @@
   config={version:3,active_profile_id:'hx',profiles:[pair('hx','HX','https://ai.maok.shop/v1','codex','gpt-6.1-sol'),pair('cherry','Cherry','https://gptch.cloud/v1','standard','gpt-5.5')]}
   vault.set('hx','synthetic-hx');vault.set('cherry','synthetic-cherry')
  }
- const mock=window.__relayMock={calls:[],foreignFetches:0,writes:[],downloads:[],mode:'normal',release:null,getConfig:()=>copy(config),hasKey:id=>vault.has(id)}
+ const mock=window.__relayMock={calls:[],foreignFetches:0,writes:[],downloads:[],mode:'normal',release:null,getConfig:()=>copy(config),getChat:()=>copy(chat),hasKey:id=>vault.has(id)}
  const originalFetch=window.fetch.bind(window)
  window.fetch=(input,init)=>{
   const url=new URL(typeof input==='string'?input:input.url,location.href),method=(init?.method||'GET').toUpperCase()
@@ -50,7 +59,12 @@
     return ok(copy(config))
    }
    case 'history.load':return ok(copy(chat))
-   case 'history.save':chat=copy(body);return ok({saved:true})
+   case 'history.save':{
+    if(mock.failHistorySave)return JSON.stringify({ok:false,error:{code:'storage_error'}})
+    chat=copy(body.document)
+    if(scenario==='private-defaults')sessionStorage.setItem('synthetic-private-chat',JSON.stringify(chat))
+    return ok(copy(chat))
+   }
    case 'config.save':{
     if(body.version!==3)throw Error('Relay-capable UI must write schema v3')
     const profiles=body.profiles.map(p=>{
@@ -65,8 +79,9 @@
    }
    case 'models.list':{
     const p=config.profiles.find(p=>p.id===body.profile_id);if(!p||!vault.has(p.id))throw Error('Models require a saved credential')
-    p.model_catalog=copy(catalog);p.models_fetched_at='2026-11-13T01:02:03.000Z'
-    return ok({response:{data:copy(catalog)},config:copy(config)})
+    const models=scenario==='private-defaults'?(body.profile_id==='builtin_cherry'?[{id:'deepseek-v4.1-flash',name:'DeepSeek'}]:[{id:'gpt-6.1-sol',name:'GPT-6.1 Sol'},{id:'gpt-5.5',name:'GPT-5.5'}]):catalog
+    p.model_catalog=copy(models);p.models_fetched_at='2026-11-13T01:02:03.000Z'
+    return ok({response:{data:copy(models)},config:copy(config)})
    }
    case 'chat.generate':{
     if(mock.mode==='hold')await new Promise(resolve=>{mock.release=resolve})

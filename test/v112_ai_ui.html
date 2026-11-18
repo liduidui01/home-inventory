@@ -26,31 +26,20 @@ async function boot(scenario){
  await loaded
  await wait(()=>mock()&&calls('config.get').length,'native configuration')
 }
-async function connect(scenario,preset,model){
- await boot(scenario)
+try{
+ await boot('empty')
  await wait(()=>button('添加连接'),'settings ready')
  button('添加连接').click()
  await wait(()=>find('[name=ai-provider]'),'new connection')
- set('ai-provider',preset)
- await wait(()=>find('[name=ai-api-key]')?.getClientRects().length,'password input')
- check(!find('.relay-address').open,'built-in transport fields are collapsed')
- set('ai-api-key','synthetic-test-only')
- await wait(()=>button('连接并获取模型')&&!button('连接并获取模型').disabled,'ready to connect')
- button('连接并获取模型').click()
- await wait(()=>calls('models.list').length&&find('.relay-return')?.getClientRects().length&&mock().getConfig().profiles[0].model===model,'models loaded')
- const p=mock().getConfig().profiles[0]
- check(p.model===model&&p.protocol===(['hx-chat','gptch-deepseek'].includes(preset)?'chat_completions':'responses')&&p.has_key&&p.auth_type==='bearer','preset and default model: '+preset+'/'+scenario)
- check(!doc().body.textContent.includes('synthetic-test-only'),'saved credential does not display')
-}
-try{
- await connect('hx-present','hx-chat','gpt-6.1-sol')
- check(mock().getConfig().profiles[0].model_catalog_mode==='standard','HX default uses the original Chat Completions model catalog')
- await connect('hx-present','hx-gpt','gpt-6.1-sol')
- check(mock().getConfig().profiles[0].model_catalog_mode==='codex','HX reads Codex catalog')
- await connect('empty','hx-gpt','')
- await connect('empty','gptch-gpt','')
- check(mock().getConfig().profiles[0].base_url==='https://gptch.cloud/v1','Cherry uses its own endpoint')
- await connect('cherry-deepseek','gptch-deepseek','deepseek-v4.1-flash')
+ check([...find('[name=ai-provider]').options].filter(o=>!o.disabled).map(o=>o.value).join(',')==='deepseek,openai,custom','only the three requested services are offered for new connections')
+ await boot('cherry-deepseek')
+ await wait(()=>find('.relay-profile')?.textContent.includes('Cherry'),'test connections available')
+ check(mock().getConfig().active_profile_id==='builtin_cherry'&&mock().getConfig().profiles.every(profile=>profile.has_key),'test build uses the preconfigured Cherry by default')
+ const address=find('.relay-address'),addressSummary=address.querySelector('summary')
+ check(!address.open&&win().getComputedStyle(addressSummary.querySelector('.disclosure-expand')).display!=='none','collapsed setting displays its expand hint')
+ addressSummary.focus();addressSummary.click()
+ check(address.open&&doc().activeElement===addressSummary&&win().getComputedStyle(addressSummary.querySelector('.disclosure-collapse')).display!=='none','open setting displays its collapse hint and keeps focus')
+ addressSummary.click()
  await wait(()=>button('测试连接')&&!button('测试连接').disabled,'Cherry DeepSeek is ready for generation')
  button('测试连接').click()
  await wait(()=>find('.relay-test-result.is-pass'),'Cherry DeepSeek connection test passed')
@@ -150,6 +139,44 @@ try{
  const rect=find('#ai-model-panel').getBoundingClientRect()
  check(rect.left>=0&&rect.right<=win().innerWidth+1,'model picker fits 375px')
  check(!mock().foreignFetches&&!mock().writes.length,'no real provider charges or writes')
+ frame.width=1200;frame.height=780
+ await boot('private-defaults')
+ await wait(()=>find('#ai-message:not(:disabled)')&&find('.ai-model-toggle').textContent.includes('Cherry'),'assistant starts with Cherry ready')
+ find('.ai-model-toggle').click()
+ await wait(()=>calls('models.list').some(call=>call.body.profile_id==='builtin_cherry')&&!find('[name=ai-chat-profile]').disabled,'Cherry catalog fetched when opening picker')
+ set('ai-chat-profile','builtin_hx')
+ await wait(()=>[...find('[name=ai-chat-model]').options].some(o=>o.value==='gpt-5.5'),'HX returned catalog displayed')
+ check(find('[name=ai-chat-model]').value==='gpt-6.1-sol'&&find('[name=ai-chat-reasoning]').value==='effort:low','HX opens with GPT-6.1 Sol at lowest effort')
+ button('应用选择').click()
+ await wait(()=>!find('#ai-model-panel'),'HX applied')
+ const rows=()=>[...doc().querySelectorAll('.ai-history-delete')]
+ const current=()=>find('.ai-history-select[aria-current=true]')?.textContent
+ async function deleteRow(index){
+  rows()[index].click()
+  await wait(()=>button('删除对话'),'single conversation confirmation')
+  button('删除对话').click()
+ }
+ mock().failHistorySave=true
+ await deleteRow(2)
+ await wait(()=>doc().body.textContent.includes('删除对话失败'),'save failure feedback')
+ check(rows().length===3&&mock().getChat().conversations.length===3,'save failure preserves all conversations')
+ mock().failHistorySave=false
+ await deleteRow(2)
+ await wait(()=>rows().length===2&&current()?.includes('午餐'),'delete active conversation')
+ check(mock().getChat().conversations.map(row=>row.title).join(',')==='早餐,午餐','desktop delete saves only the selected conversation')
+ frame.width=375;frame.height=667
+ await wait(()=>win().innerWidth===375&&find('.ai-history-toggle').getClientRects().length,'narrow history control ready')
+ find('.ai-history-toggle').click()
+ await wait(()=>rows()[0]?.getClientRects().length,'narrow history actions visible')
+ check(rows()[0].getBoundingClientRect().width>=44,'conversation delete has a touch target')
+ await deleteRow(0)
+ await wait(()=>rows().length===1,'mobile delete saved')
+ await boot('private-defaults')
+ await wait(()=>rows().length===1&&current()?.includes('午餐'),'history reloaded after deletion')
+ find('.ai-history-toggle').click()
+ await deleteRow(0)
+ await wait(()=>rows().length===0&&!find('.ai-history.is-open')&&find('#ai-message:not(:disabled)'),'deleting final chat returns to blank composer')
+ check(!mock().getChat().conversations.length&&!mock().writes.length,'individual deletion persists with no household writes')
  result.dataset.status='passed';result.textContent=checks.join('\n')
 }catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+error.stack}
 </script></html>

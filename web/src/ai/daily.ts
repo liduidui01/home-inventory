@@ -81,13 +81,17 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  let disposed=false,epoch=0,work=0,requestId='',activeConversation:DailyConversation|null=null
  let saveTail:Promise<unknown>=Promise.resolve(),contextRead:Promise<void>|undefined,receiptRead:Promise<void>|undefined
  let refreshTimer:ReturnType<typeof setTimeout>|undefined
+ let deletingConversation=false
+ function unresolvedAction(marker:DailyMessage){
+  if(!marker.action_id||!marker.content||(generation.value&&marker.generation!==generation.value))return false
+  const state=receipts.value[marker.action_id]?.state
+  return state!=='ready'&&state!=='stale'&&state!=='cancelled'
+ }
  const pending=computed(()=>{
   for(const conversation of history.value.conversations){
    for(const marker of conversation.messages){
     // Keep the original request locked until a successful context read can prove it stale.
-    if(!marker.action_id||!marker.content||(generation.value&&marker.generation!==generation.value))continue
-    const result=receipts.value[marker.action_id]
-    if(result?.state==='ready'||result?.state==='stale'||result?.state==='cancelled')continue
+    if(!marker.action_id||!unresolvedAction(marker))continue
     const operation=operationPendingDraft(marker)?.operation
     return {id:marker.action_id,generation:marker.generation||'',conversation_id:conversation.id,...(operation?{operation}:{})}
    }
@@ -105,10 +109,10 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  const alive=(token:number)=>!disposed&&token===epoch
  function result(id:string,value:AiReceiptState){receipts.value={...receipts.value,[id]:value}}
  function touch(conversation:DailyConversation){conversation.updated_at=new Date().toISOString()}
- function persist():Promise<void>{
+ function persist(value=history.value):Promise<void>{
   // Capture before enqueueing; later operations cannot mutate an in-flight save.
   let document:DailyHistory
-  try{document=dailyHistoryForHost(JSON.parse(JSON.stringify(history.value)),support.value?.capabilities?.features?.includes('history_v4')?4:support.value?.capabilities?.features?.includes('history_v3')?3:support.value?.capabilities?.features?.includes('history_v2')?2:1)}catch(error){return Promise.reject(error)}
+  try{document=dailyHistoryForHost(JSON.parse(JSON.stringify(value)),support.value?.capabilities?.features?.includes('history_v4')?4:support.value?.capabilities?.features?.includes('history_v3')?3:support.value?.capabilities?.features?.includes('history_v2')?2:1)}catch(error){return Promise.reject(error)}
   const saved=historyCommand('history.save',{document})
   saveTail=saved
   return saved.then(()=>{})
@@ -231,7 +235,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   }
  }
  async function refreshReceipts(){
-  if(disposed||!generation.value)return
+  if(disposed||!generation.value||deletingConversation)return
   if(receiptRead)return receiptRead
   receiptRead=(async()=>{
    const wanted=new Map<string,string>()
@@ -247,7 +251,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   try{await receiptRead}finally{receiptRead=undefined}
  }
  function createConversation(chosen:AiMode=taskMode.value):DailyConversation|null{
-  if(history.value.conversations.length>=100){error.value='本机最多保留 100 个对话。请先清空不再需要的聊天记录。';return null}
+  if(history.value.conversations.length>=100){error.value='本机最多保留 100 个对话。请先删除不再需要的对话。';return null}
   const conversation:DailyConversation={id:newAiId(chosen),mode:chosen,title:'新对话',updated_at:new Date().toISOString(),messages:[]}
   taskMode.value=chosen
   if(chosen==='organize'&&history.value.version<3)history.value.version=3
@@ -272,9 +276,47 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
  async function selectConversation(id:string){
   if(disposed||busy.value||householdPending.value||!conversations.value.some(value=>value.id===id))return
   const target=conversations.value.find(value=>value.id===id);if(!target)return
+  adoptConversation(target)
+  await refreshSelectedConversation()
+ }
+ function adoptConversation(target:DailyConversation|null){
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
   answerMessageId.value='';queryTiming.value=null
-  taskMode.value=target.mode;currentId.value=id;error.value='';notice.value='';setupPreview.value=null;setupReview.value=null;await refreshReceipts();await refreshHouseholdResults();if(taskMode.value!=='daily')await inspectDraft();if(operationDraft.value&&!pending.value)await inspectOperation()
+  taskMode.value=target?.mode??'daily';currentId.value=target?.id??''
+  error.value='';notice.value='';setupPreview.value=null;setupReview.value=null
+ }
+ async function refreshSelectedConversation(){
+  await refreshReceipts();await refreshHouseholdResults()
+  if(taskMode.value!=='daily')await inspectDraft()
+  if(operationDraft.value&&!pending.value)await inspectOperation()
+ }
+ function deletionBlocked(conversation:DailyConversation){
+  return conversation.messages.some(marker=>unresolvedAction(marker)||
+   (marker.id.startsWith('householdpending_')&&!!marker.content&&(!generation.value||marker.generation===generation.value)))
+ }
+ async function deleteConversation(id:string){
+  const target=conversations.value.find(conversation=>conversation.id===id)
+  if(disposed||busy.value||!historyReady.value||!target||deletionBlocked(target))return false
+  const wasCurrent=currentId.value===id
+  deletingConversation=true;phase.value='saving';error.value='';notice.value=''
+  try{
+   await receiptRead
+   if(disposed)return false
+   const next={...history.value,conversations:history.value.conversations.filter(conversation=>conversation.id!==id)}
+   await persist(next)
+   if(disposed)return false
+   history.value=next
+   if(wasCurrent){
+    const latest=[...conversations.value].reverse().sort((a,b)=>(b.updated_at??'').localeCompare(a.updated_at??''))[0]
+    adoptConversation(latest??null)
+   }
+  }catch(failure){
+   if(!disposed)error.value='删除对话失败，请重试。'+aiMessage(failure)
+   return false
+  }finally{deletingConversation=false;if(!disposed)phase.value='idle'}
+  notice.value='已删除本机对话。'
+  if(wasCurrent)void refreshSelectedConversation().catch(()=>{})
+  return true
  }
  async function clearHistory(){
   if(disposed||busy.value)return false
@@ -846,5 +888,5 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean}
   window.removeEventListener('focus',scheduledRefresh);document.removeEventListener('visibilitychange',hidden)
   window.removeEventListener('household-ai-paused',stop);window.removeEventListener('pagehide',stop)
  }
- return {householdPending,householdReceipts,confirmHousehold,cancelHouseholdDraft,retryHousehold,undoHouseholdResult,loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,refreshModels,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),organizerAvailable,operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
+ return {householdPending,householdReceipts,confirmHousehold,cancelHouseholdDraft,retryHousehold,undoHouseholdResult,loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,refreshModels,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),organizerAvailable,operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,deleteConversation,deletionBlocked,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
 }

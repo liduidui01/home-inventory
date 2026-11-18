@@ -64,6 +64,38 @@ class HouseholdAiStoreTest {
         assertFalse(keyFile().readBytes().toString(Charsets.UTF_8).contains(keyOne));assertEquals(keyOne,store.resolve("main").key)
         assertEquals("https://example.invalid/v1",store.resolve("main").baseUrl);assertEquals("gpt-5.5",store.resolve("main").model)
     }
+    private fun testInstall()=AiStore(directory,cipher,files){
+        obj("hx_api_key" to keyOne,"cherry_api_key" to keyTwo).toString().byteInputStream()
+    }
+    @Test fun testInstallStartsOnCherryAndKeepsLaterEdits(){
+        val seeded=testInstall()
+        val initial=seeded.readConfig()
+        assertEquals("builtin_cherry",initial.getString("active_profile_id"))
+        assertEquals(2,initial.getJSONArray("profiles").length())
+        assertEquals("deepseek-v4.1-flash",seeded.resolve("builtin_cherry").model)
+        assertEquals(keyTwo,seeded.resolve("builtin_cherry").key)
+        assertEquals("gpt-6.1-sol",seeded.resolve("builtin_hx").model)
+        assertEquals(keyOne,seeded.resolve("builtin_hx").key)
+        assertEquals("low",initial.getJSONArray("profiles").getJSONObject(1).getJSONObject("reasoning").getString("effort"))
+        assertFalse(initial.toString().contains(keyOne));assertFalse(configFile.readText().contains(keyTwo))
+        val cherry=initial.getJSONArray("profiles").getJSONObject(0).apply{
+            remove("has_key");put("key_action","replace");put("api_key",keyOne)
+        }
+        seeded.saveConfig(obj("version" to 3,"active_profile_id" to "builtin_cherry","profiles" to JSONArray(listOf(cherry))))
+        val reopened=testInstall()
+        assertEquals(1,reopened.readConfig().getJSONArray("profiles").length())
+        assertEquals(keyOne,reopened.resolve("builtin_cherry").key)
+    }
+    @Test fun testUpgradeAddsMissingDefaultsAndKeepsTheExistingSelection(){
+        store.saveConfig(config(profile(key=keyTwo).put("base_url","https://ai.maok.shop/v1").put("protocol","chat_completions")))
+        val upgraded=testInstall()
+        val settings=upgraded.readConfig()
+        assertEquals("main",settings.getString("active_profile_id"))
+        assertEquals(2,settings.getJSONArray("profiles").length())
+        assertEquals(keyTwo,upgraded.resolve("main").key)
+        assertEquals("gpt-5.5",upgraded.resolve("main").model)
+        assertEquals(keyTwo,upgraded.resolve("builtin_cherry").key)
+    }
     @Test fun publicReadsDoNotDecryptTheSavedKey(){
         store.saveConfig(config(profile()));cipher.failDecrypt=true
         assertTrue(savedProfile().getBoolean("has_key"));fault("storage_error"){store.resolve("main")}

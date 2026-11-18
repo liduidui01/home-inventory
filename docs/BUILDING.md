@@ -98,6 +98,12 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
 
+## v1.12.4 小范围测试版
+
+测试包在常规构建命令上添加 `--private-ai-defaults`，参数指向 `.private/` 中仅含 `hx_api_key` 和 `cherry_api_key` 两个字段的本机 JSON 文件。Windows 同时添加 `--no-archive`，然后把 `.release/windows-private-test/家中物品` 传给安装器构建脚本的 `--payload`。Android 沿用已有签名。构建输出在 `dist/v1.12.4/`，文件名标有“小范围测试”。
+
+确认网页资源、日志、常规 Windows 和 Android 构建及标签源码均不含测试密钥。测试包的原生资源可被提取，只在用户确认的小范围内使用。原生和浏览器验收见[版本说明](V1.12.4.md)。
+
 ## v1.12.3 Cherry · DeepSeek
 
 本版本沿用上一版的构建方式。运行 `python3 test/v112_ai_ui.py`、`python3 test/v181_ai_relay.py`，以及上方隔离安装命令。真实调用的授权、纯测试内容和结果记录在 [v1.12.3](V1.12.3.md)。

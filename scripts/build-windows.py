@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.12.3'
+VERSION = '1.12.4'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -50,7 +50,7 @@ def ps_quote(value):
     return "'" + value.replace("'", "''") + "'"
 
 
-def compile_launcher(output):
+def compile_launcher(output, private_ai_defaults=None):
     source = ROOT / 'desktop/windows/Launcher.cs'
     if os.name == 'nt':
         compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
@@ -74,6 +74,8 @@ def compile_launcher(output):
         windows_path(ROOT/'desktop/windows/SyncBridge.cs'),
         *[windows_path(ROOT/'desktop/windows'/name) for name in ('AiCommon.cs','AiStore.cs','AiHttp.cs','AiBridge.cs')],
     ]
+    if private_ai_defaults is not None:
+        arguments.insert(0, '/resource:'+windows_path(private_ai_defaults)+',HomeInventory.PrivateAiDefaults')
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)
     else:
@@ -146,7 +148,13 @@ def main():
                         help='Offline NuGet cache containing pinned CefSharp and CEF packages')
     parser.add_argument('--skip-web-build', action='store_true', help='Use already-built public/app assets')
     parser.add_argument('--no-archive', action='store_true', help='Build the payload only, for the MSI installer')
+    parser.add_argument('--private-ai-defaults', type=Path, help='Private JSON input for a local test MSI')
     options = parser.parse_args()
+    private_defaults = options.private_ai_defaults
+    if private_defaults is not None:
+        private_defaults = private_defaults.resolve()
+        if not private_defaults.is_file() or not options.no_archive:
+            parser.error('测试密钥需要现有的私有输入文件与 --no-archive')
     for archive in (options.php_zip, options.vc_zip):
         if not archive.is_file():
             parser.error('找不到运行时压缩包：' + str(archive))
@@ -157,7 +165,7 @@ def main():
     if not options.skip_web_build:
         subprocess.run(['npm.cmd' if os.name == 'nt' else 'npm', 'run', 'build'], cwd=ROOT/'web', check=True)
 
-    output = ROOT / '.release/windows' / NAME
+    output = ROOT / ('.release/windows-private-test' if private_defaults else '.release/windows') / NAME
     marker = output / '.package-build'
     # Never replace an installation containing a user's database, sessions or logs.
     if output.exists():
@@ -202,13 +210,14 @@ def main():
         shutil.copyfile(ROOT/'desktop/windows/App.config', stage/(NAME+'.exe.config'))
         (stage/'data').mkdir()
         (stage/'.package-build').write_text('home-inventory-windows-portable\n', encoding='ascii')
-        compile_launcher(stage/(NAME+'.exe'))
+        compile_launcher(stage/(NAME+'.exe'), private_defaults)
         compile_sync_host(stage/'HomeInventory.Sync.exe')
         check_x64(stage/(NAME+'.exe'))
         manifest = {
             'application': 'home-inventory', 'version': VERSION, 'platform': 'windows-x64',
             'window': 'winforms-cefsharp', 'cefsharp': CEFSHARP_VERSION, 'cef': CEF_VERSION,
             'built_at': dt.datetime.now(dt.timezone.utc).isoformat(),
+            'private_ai_defaults': private_defaults is not None,
             'php_archive_sha256': sha256(options.php_zip),
             'vc_archive_sha256': sha256(options.vc_zip),
             'files': {str(p.relative_to(stage)).replace('\\', '/'): sha256(p)

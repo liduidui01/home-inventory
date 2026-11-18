@@ -17,7 +17,7 @@ async function wait(fn,name){
 function check(value,label){if(!value)throw Error(label);checks.push('PASS '+label)}
 async function boot(scenario){
  const loaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}))
- frame.src='/__v121_app?scenario='+scenario
+ frame.src='/__v121_app?route=%2Fassistant&scenario='+scenario
  await loaded
  await wait(()=>find('.ai-assistant-page'),'assistant initial page')
 }

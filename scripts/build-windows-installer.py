@@ -48,7 +48,8 @@ def main():
         if not (args.wix_bin/name).is_file():
             raise RuntimeError('找不到 WiX 3.14 构建工具：'+name)
 
-    build = ROOT/'.release/installer'
+    private_test = manifest.get('private_ai_defaults') is True
+    build = ROOT/('.release/installer-private-test' if private_test else '.release/installer')
     payload = build/'payload'
     if payload.exists():
         if (payload/'data').exists() and any((payload/'data').iterdir()):
@@ -63,8 +64,7 @@ def main():
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source/name, target)
     installer = ROOT/'desktop/windows/installer'
-    for name in ('installed-mode.txt', '使用说明.txt'):
-        shutil.copyfile(installer/name, payload/name)
+    shutil.copyfile(installer/'installed-mode.txt', payload/'installed-mode.txt')
     manifest['distribution'] = 'per-user-msi'
     manifest['data_directory'] = '%LOCALAPPDATA%/HomeInventory/data'
     manifest['files'] = {p.relative_to(payload).as_posix(): BUILDER.sha256(p)
@@ -112,7 +112,8 @@ def main():
     rtf.write_text('{\\rtf1\\ansi\\deff0 '+escaped+'}', encoding='ascii')
     distribution = ROOT/'dist'/f'v{BUILDER.VERSION}'
     distribution.mkdir(parents=True, exist_ok=True)
-    msi = distribution/f'家中物品-安装包-Windows-x64-v{BUILDER.VERSION}.msi'
+    label = '-小范围测试' if private_test else ''
+    msi = distribution/f'家中物品-安装包-Windows-x64-v{BUILDER.VERSION}{label}.msi'
     # Native CAB creation is unreliable against WSL's UNC share. Compile on a
     # Windows local temporary disk and copy only the completed MSI back.
     script = r"""

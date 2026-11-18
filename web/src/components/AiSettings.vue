@@ -6,6 +6,7 @@ import AiHabitProfile from './AiHabitProfile.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
 import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,foregroundAiBusy} from '../ai/insights'
 import AiGuide from './AiGuide.vue'
+import SettingsDisclosure from './SettingsDisclosure.vue'
 import {aiCommand,getAiSupport} from '../ai/native'
 import {AI_PRESETS,canKeepAiKey,createAiProfile,draftAiProfile,normalizeAiBaseUrl,normalizeAiConfig,parseAiModels,prepareAiConfig,AI_RELAY_PRESETS,AI_PROTOCOL_LABELS,aiRequestUrl,inferredRelayPreset,preferredInitialModel,suggestAiBaseUrl} from '../ai/config'
 import {AiError,aiMessage} from '../ai/errors'
@@ -14,6 +15,8 @@ import type {AiConfig,AiModel,AiProfileDraft,AiProvider,AiRawResponse,AiSupport,
 import {confirmAction} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
 const emit=defineEmits<{busy:[value:boolean]}>()
+const addServices=['deepseek','openai','custom'] as const
+const serviceLabel={deepseek:'DeepSeek 官方',openai:'ChatGPT（OpenAI API）',custom:'自定义中转站'}
 const busy=ref(false),support=ref<AiSupport>(),loaded=ref(false),profiles=ref<AiProfileDraft[]>([]),activeId=ref<string|null>(null),editingId=ref(''),saved=ref<AiConfig>(),error=ref(''),message=useSuccessMessage(),models=ref<AiModel[]>([]),modelNotice=ref('')
 watch(busy,value=>{foregroundAiBusy.value=value},{flush:'sync'})
 let closed=false,savedSignature=''
@@ -46,6 +49,8 @@ const testedCurrent=computed(()=>!!selected.value&&!dirty.value&&tested.value?.i
 const protocolHelp=computed(()=>selected.value?{responses:'教程写 wire_api="responses" 或 /v1/responses 时选择。',chat_completions:'教程写 OpenAI 兼容聊天或 /chat/completions 时选择。',anthropic_messages:'教程写 ANTHROPIC_BASE_URL、Anthropic Messages 或 /v1/messages 时选择。'}[selected.value.protocol]:'')
 
 const selected=computed(()=>profiles.value.find(p=>p.id===editingId.value))
+const serviceChoice=computed(()=>selected.value?(presetChoice.value[selected.value.id]??selected.value.provider):'')
+const isAdditionalService=computed(()=>addServices.some(service=>service===serviceChoice.value))
 const supportsV2=computed(()=>support.value?.capabilities?.version===2&&support.value.capabilities.features?.includes('reasoning'))
 const reasoningOptions=computed(()=>selected.value?aiReasoningOptions(selected.value):[])
 const reasoningChoice=computed({get(){const r=selected.value?.reasoning;return r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default'},set(value:string){if(selected.value)selected.value.reasoning=value.startsWith('effort:')?{mode:'effort',effort:value.slice(7)}:{mode:value as 'default'|'off'|'on'}}})
@@ -121,6 +126,7 @@ function selectProtocol(event:Event){const p=selected.value;if(!p)return;const v
 function applySuggestion(){const correction=suggestion.value,p=selected.value;if(p&&correction){p.base_url=correction.base_url;p.protocol=correction.protocol;protocolConfirmed.value[p.id]=true;if(p.protocol!=='anthropic_messages')p.auth_type='bearer'}}
 async function backToConnections(){if(busy.value||!await discardEdits())return;mobileDetail.value=false}
 async function saveAndFetch(){if(await save())await fetchModels()}
+async function saveSettings(){if(selected.value?.key_action==='replace')await saveAndFetch();else await save()}
 async function testConnection(){
  const p=selected.value,stored=saved.value?.profiles.find(value=>value.id===p?.id)
  if(!p||!stored||busy.value||dirty.value||!p.has_key||!p.model)return
@@ -159,7 +165,8 @@ async function save(){
  let body
  try{
   if(profiles.value.some(p=>!protocolConfirmed.value[p.id]))throw new AiError('invalid_configuration','请先选择站点与令牌用途，或明确选择自定义接口类型。')
-  body=prepareAiConfig(profiles.value,activeId.value,supportsV3.value?3:supportsV2.value?2:1)
+  const drafts=profiles.value.map(p=>p.key_action==='keep'?p:{...p,model_catalog:[],models_fetched_at:null})
+  body=prepareAiConfig(drafts,activeId.value,supportsV3.value?3:supportsV2.value?2:1)
   for(const p of body.profiles){
    const old=saved.value?.profiles.find(x=>x.id===p.id)
    if(old?.has_key&&p.key_action==='keep'&&!canKeepAiKey(old,p))
@@ -225,17 +232,17 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
     <button v-for="p in profiles" :key="p.id" type="button" class="relay-profile" :class="{'is-selected':p.id===editingId}" :aria-current="p.id===editingId?'true':undefined" :disabled="busy" @click="chooseProfile(p.id)"><span class="relay-avatar"><Bot :size="20" aria-hidden="true"/></span><span><strong>{{p.name||'未命名连接'}}</strong><small>{{p.id===activeId?'当前使用 · ':''}}{{p.has_key?'已保存密钥':'尚未设置密钥'}}</small></span></button>
     <div v-if="!profiles.length" class="relay-list-empty"><Bot :size="30" aria-hidden="true"/><h3>连接你的第一个模型</h3><p>密钥保存在本机。先选择你使用的站点，再按提示填写。</p></div>
     <button type="button" class="button secondary relay-add" :disabled="busy||profiles.length>=50" @click="addProfile"><Plus :size="16" aria-hidden="true"/>添加连接</button>
-    <p class="muted small relay-local-note">连接和密钥不随家庭备份或设备联动同步。手机与电脑分别配置。</p>
+    <p class="muted small relay-local-note">连接和密钥仅保存在当前设备。</p>
    </aside>
-   <form v-if="selected" class="ai-config-form relay-detail" @submit.prevent="save">
+   <form v-if="selected" class="ai-config-form relay-detail" @submit.prevent="saveSettings">
     <button type="button" class="relay-back" :disabled="busy" @click="backToConnections"><ArrowLeft :size="18" aria-hidden="true"/>连接列表</button>
     <header class="relay-detail-heading">
      <h3>{{selected.name||'新的 AI 连接'}}</h3>
      <span class="relay-state" :class="{'is-tested':testedCurrent}"><Check v-if="testedCurrent" :size="14" aria-hidden="true"/>{{testedCurrent?'测试通过':dirty?'未保存':selected.has_key&&selected.model?'尚未测试':selected.has_key?'待选模型':'待填密钥'}}</span>
     </header>
     <fieldset class="plain-fieldset" :disabled="busy">
-      <label class="standalone-field"><span>服务</span><select name="ai-provider" :value="presetChoice[selected.id]??selected.provider" @change="preset"><option disabled value="">选择服务</option><optgroup v-if="supportsV3" label="中转站预设"><option v-for="p in AI_RELAY_PRESETS" :key="p.id" :value="p.id">{{p.label}}</option></optgroup><optgroup label="其他服务"><option v-for="(p,key) in AI_PRESETS" :key="key" :value="key" :disabled="key==='qwen'&&!supportsV2">{{p.label}}</option></optgroup></select></label>
-     <details class="relay-address" :open="!simpleService"><summary><strong>地址与协议</strong><span>{{selected.base_url}}</span></summary><div class="relay-section">
+      <label class="standalone-field"><span>服务</span><select name="ai-provider" :value="serviceChoice" @change="preset"><option disabled value="">选择服务</option><option v-if="serviceChoice&&!isAdditionalService" :value="serviceChoice">{{presetInfo?.label??AI_PRESETS[selected.provider].label}}</option><option v-for="service in addServices" :key="service" :value="service">{{serviceLabel[service]}}</option></select></label>
+     <details class="relay-address" :open="!simpleService"><SettingsDisclosure><strong>地址与协议</strong><span class="relay-address-label">{{selected.base_url}}</span></SettingsDisclosure><div class="relay-section">
       <label class="standalone-field"><span>连接名称</span><input v-model="selected.name" name="ai-name" maxlength="80" required autocomplete="off" placeholder="方便你区分的名称"/></label>
       <label class="standalone-field"><span>接口类型</span><select name="ai-protocol" :value="protocolConfirmed[selected.id]?selected.protocol:''" @change="selectProtocol"><option disabled value="">按服务文档明确选择</option><option value="responses" :disabled="selected.provider==='qwen'">Responses</option><option value="chat_completions">Chat Completions</option><option v-if="supportsV3" value="anthropic_messages" :disabled="selected.provider==='qwen'">Anthropic Messages</option></select><small class="muted">{{protocolConfirmed[selected.id]?protocolHelp:'看文档中的请求路径判断；同名模型不代表同一种接口。右上角配置指南有对照表。'}}</small></label>
       <label class="standalone-field"><span>API 前缀</span><input v-model="selected.base_url" name="ai-base-url" type="url" required maxlength="2048" autocomplete="off" spellcheck="false" placeholder="https://example.com/v1"/><small class="muted">填写接入文档中的 API 前缀，保留专用路径；不填写登录页或教程网址。</small></label>
@@ -268,12 +275,12 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
       <p v-if="modelNotice" class="relay-field-note" role="status">{{modelNotice}}</p>
       <p v-else-if="selected.has_key&&!models.length" class="relay-field-note">如果服务未提供目录，可在高级设置填写模型编号。</p>
      </div>
-     <details class="relay-advanced"><summary>高级设置</summary><div class="relay-section"><label class="standalone-field"><span>手填模型编号</span><input v-model="selected.model" name="ai-model" maxlength="200" autocomplete="off" spellcheck="false" placeholder="服务未返回目录时可手填精确模型 ID"/></label>
+     <details class="relay-advanced"><SettingsDisclosure>高级设置</SettingsDisclosure><div class="relay-section"><label class="standalone-field"><span>手填模型编号</span><input v-model="selected.model" name="ai-model" maxlength="200" autocomplete="off" spellcheck="false" placeholder="服务未返回目录时可手填精确模型 ID"/></label>
       <label v-if="supportsV3&&selected.protocol==='anthropic_messages'" class="standalone-field"><span>令牌鉴权方式</span><select v-model="selected.auth_type" name="ai-auth-type"><option value="bearer">Bearer（本站中转预设）</option><option value="x_api_key">x-api-key（文档明确要求时）</option></select></label>
       <label v-if="supportsV3" class="standalone-field"><span>模型目录模式</span><select v-model="selected.model_catalog_mode" name="ai-catalog-mode"><option value="standard">标准目录</option><option value="codex">Codex 目录（附客户端版本）</option></select></label>
       <label v-if="selected.provider==='custom'&&supportsV2" class="standalone-field"><span>兼容能力模板</span><select v-model="selected.capability_provider" name="ai-capability-provider"><option :value="null">服务默认（不猜测参数）</option><option value="openai">OpenAI</option><option value="qwen">千问</option><option value="deepseek">DeepSeek</option></select><small class="muted">仅在中转明确支持对应厂商参数时选择。</small></label>
       <label class="ai-check"><input v-model="selected.compatibility_mode" name="ai-compatibility" type="checkbox"/><span>简化兼容模式<small>{{codexRelay?'此预设默认使用 Codex 流式连接。服务要求一次返回完整回复时可开启。':'服务不接受 JSON 格式参数或流式回复时开启。'}}</small></span></label>
-      <details class="relay-recommendations"><summary>日常整理参考模型</summary><p class="muted small">以账号实际开放为准，参数核验 {{AI_MODELS_VERIFIED_AT}}。</p><div v-for="r in AI_MODEL_RECOMMENDATIONS" :key="r.id"><span>{{r.label}}<code>{{r.id}}</code></span><button class="button secondary" type="button" :disabled="!canRecommend(r.provider)" :aria-label="'选用 '+r.id" @click="recommend(r.provider,r.id)">选用</button><a :href="r.source" target="_blank" rel="noopener noreferrer">官方说明</a></div></details>
+      <details class="relay-recommendations"><SettingsDisclosure>日常整理参考模型</SettingsDisclosure><p class="muted small">以账号实际开放为准，参数核验 {{AI_MODELS_VERIFIED_AT}}。</p><div v-for="r in AI_MODEL_RECOMMENDATIONS" :key="r.id"><span>{{r.label}}<code>{{r.id}}</code></span><button class="button secondary" type="button" :disabled="!canRecommend(r.provider)" :aria-label="'选用 '+r.id" @click="recommend(r.provider,r.id)">选用</button><a :href="r.source" target="_blank" rel="noopener noreferrer">官方说明</a></div></details>
       <p v-if="selected.models_fetched_at" class="muted small">目录获取时间：{{new Date(selected.models_fetched_at).toLocaleString()}}</p>
       <button type="button" class="button danger-quiet" @click="removeProfile"><Trash2 :size="16" aria-hidden="true"/>移除此连接</button>
      </div></details>
@@ -453,28 +460,8 @@ onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abo
 .relay-fetch { justify-self: start; }
 .relay-address, .relay-advanced { border-block: 1px solid var(--line); min-width: 0; }
 .relay-address[open] > .relay-section, .relay-advanced[open] > .relay-section { padding-bottom: 16px; }
-.relay-address > summary, .relay-advanced > summary, .relay-recommendations > summary {
- display: flex;
- align-items: center;
- gap: 9px;
- min-height: var(--relay-control);
- cursor: pointer;
- font-size: .875rem;
- font-weight: 600;
-}
-.relay-address > summary::before, .relay-advanced > summary::before, .relay-recommendations > summary::before {
- content: '';
- flex: none;
- width: 7px;
- height: 7px;
- margin: 0 3px;
- border-right: 1.5px solid currentColor;
- border-bottom: 1.5px solid currentColor;
- transform: rotate(-45deg);
-}
-details[open] > summary::before { transform: rotate(45deg); }
-.relay-address > summary strong { flex: none; }
-.relay-address > summary span {
+.relay-address strong { flex: none; }
+.relay-address-label {
  min-width: 0;
  overflow: hidden;
  text-overflow: ellipsis;

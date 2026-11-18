@@ -13,7 +13,7 @@ const models=computed(()=>{const p=selected.value;return p?[...new Set([p.model,
 
 function adopt(){profileId.value=props.profile?.id??props.profiles[0]?.id??'';changeProfile()}
 function fitPanel(){const transcript=trigger.value?.closest('.ai-chat')?.querySelector('.ai-transcript');if(transcript)panelHeight.value=Math.max(44,Math.floor(transcript.getBoundingClientRect().height)-12)}
-function toggle(){if(!open.value){adopt();fitPanel()}open.value=!open.value}
+function toggle(){if(!open.value){adopt();fitPanel()}open.value=!open.value;if(open.value)fetchUncached()}
 function close(){open.value=false;void nextTick(()=>trigger.value?.focus({preventScroll:true}))}
 function changeProfile(){
  const p=selected.value
@@ -22,6 +22,8 @@ function changeProfile(){
  reasoning.value=r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default'
  manual.value=false
 }
+function chooseProfile(){changeProfile();fetchUncached()}
+function fetchUncached(){const p=selected.value;if(p?.has_key&&!p.models_fetched_at&&!p.model_catalog?.length)void refresh()}
 watch(options,value=>{if(!value.some(option=>option.value===reasoning.value))reasoning.value='default'})
 watch(()=>props.profile,()=>{if(!open.value)adopt()})
 function dismissPanel(event:Event){if(open.value){event.preventDefault();if(!applying.value)close()}}
@@ -34,8 +36,9 @@ async function apply(){
  try{if(await props.apply({profile_id:profileId.value,model:model.value,reasoning:value}))close()}finally{applying.value=false}
 }
 async function refresh(){
+ const id=profileId.value
  if(!selected.value?.has_key||props.busy)return
- if(await props.refreshModels(profileId.value)){
+ if(await props.refreshModels(id)&&profileId.value===id){
   const p=selected.value
   if(p&&!model.value)model.value=preferredInitialModel(p,p.model_catalog??[])??''
  }
@@ -47,7 +50,7 @@ async function refresh(){
   <section v-if="open" id="ai-model-panel" class="ai-model-panel" :style="{'--ai-model-panel-height':panelHeight+'px'}" aria-label="选择连接与模型" @keydown.esc.stop="close">
    <template v-if="profiles.length&&(canSelect||busy)">
     <p>应用后用于下一次发送。已发出的请求保持原模型。</p>
-    <label>AI 连接<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="changeProfile"><option v-for="value in profiles" :key="value.id" :value="value.id">{{value.name}}{{value.has_key?'':' · 尚未设置密钥'}}</option></select></label>
+    <label>AI 连接<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile"><option v-for="value in profiles" :key="value.id" :value="value.id">{{value.name}}{{value.has_key?'':' · 尚未设置密钥'}}</option></select></label>
     <label v-if="!manual">模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying"><option value="" disabled>选择模型</option><option v-if="model&&!models.includes(model)" :value="model">{{model}}（当前选择）</option><option v-for="value in models" :key="value" :value="value">{{value}}</option></select></label>
     <label v-else>模型编号<input v-model="model" name="ai-chat-model-manual" maxlength="200" autocomplete="off" :disabled="busy||applying"/></label>
     <button v-if="selected?.has_key" type="button" class="ai-model-manual" :disabled="busy||applying" @click="refresh"><RefreshCw :size="15" aria-hidden="true"/>刷新模型目录</button>

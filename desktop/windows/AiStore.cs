@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -13,17 +14,70 @@ namespace HomeInventory.Desktop
         private const int HistoryLimit = 5 * 1024 * 1024;
         private static readonly object Gate = new object();
         private readonly string directory, configPath, historyPath;
+        private readonly Func<Stream> openInitialKeys;
 
-        internal AiStore(string dataDirectory)
+        internal AiStore(string dataDirectory, Func<Stream> openInitialKeys = null)
         {
             directory = Path.Combine(Path.GetFullPath(dataDirectory), "ai");
             configPath = Path.Combine(directory, "ai-config.json");
             historyPath = Path.Combine(directory, "history.bin");
+            this.openInitialKeys = openInitialKeys ?? (() => Assembly.GetExecutingAssembly().GetManifestResourceStream("HomeInventory.PrivateAiDefaults"));
         }
 
         internal object ReadConfig()
         {
-            lock (Gate) { return PublicConfig(ReadStoredConfig()); }
+            lock (Gate) { return ReadInitialConfig(); }
+        }
+
+        private object ReadInitialConfig()
+        {
+            var config = ReadStoredConfig();
+            var marker = Path.Combine(directory, "ai-defaults-v1.applied");
+            try
+            {
+                if (Exists(marker)) return PublicConfig(config);
+                using (var stream = openInitialKeys())
+                {
+                    if (stream == null) return PublicConfig(config);
+                    if (stream.Length > 20000) throw new AiFault("storage_error");
+                    using (var reader = new StreamReader(stream, SyncJson.Utf8))
+                    {
+                        var keys = AiData.Decode(reader.ReadToEnd(), "storage_error");
+                        AiData.Keys(keys, "hx_api_key", "cherry_api_key");
+                        var profiles = new List<object>();
+                        foreach (object value in AiData.Array(config["profiles"]))
+                        {
+                            var profile = AiData.Object(value);
+                            profile.Remove("secret_ref");
+                            profile["key_action"] = "keep";
+                            profiles.Add(profile);
+                        }
+                        var cherry = AddInitialProfile(profiles, "builtin_cherry", "Cherry", "https://gptch.cloud/v1", "deepseek-v4.1-flash", null, AiData.Secret(AiData.Get(keys, "cherry_api_key")));
+                        AddInitialProfile(profiles, "builtin_hx", "HX", "https://ai.maok.shop/v1", "gpt-6.1-sol", "openai", AiData.Secret(AiData.Get(keys, "hx_api_key")));
+                        var active = config["active_profile_id"] ?? cherry;
+                        var result = SaveConfig(SyncJson.Map("version", 3, "active_profile_id", active, "profiles", profiles.ToArray()));
+                        AiData.AtomicWrite(marker, new byte[] { 1 });
+                        return result;
+                    }
+                }
+            }
+            catch (Exception) { throw new AiFault("storage_error"); }
+        }
+
+        private static string AddInitialProfile(List<object> profiles, string id, string name, string url, string model, string vendor, string key)
+        {
+            foreach (object value in profiles)
+            {
+                var profile = AiData.Object(value);
+                if (Equals(profile["id"], id) || (Equals(profile["base_url"], url) && Equals(profile["protocol"], "chat_completions") && Equals(profile["auth_type"], "bearer")))
+                    return (string)profile["id"];
+            }
+            if (profiles.Count == 50) return null;
+            profiles.Add(SyncJson.Map("id", id, "name", name, "provider", "custom", "base_url", url,
+                "protocol", "chat_completions", "model", model, "compatibility_mode", false, "capability_provider", vendor,
+                "reasoning", vendor == "openai" ? SyncJson.Map("mode", "effort", "effort", "low") : SyncJson.Map("mode", "default"),
+                "auth_type", "bearer", "model_catalog_mode", "standard", "key_action", "replace", "api_key", key));
+            return id;
         }
 
         internal object SaveConfig(Dictionary<string, object> body)
