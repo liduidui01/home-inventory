@@ -47,13 +47,13 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.12.0/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
+使用 `dist/v1.12.1/android-arm64v8.apk`，可在 Android 8.0 及以上独立离线整理物品。电脑先开启设置中的设备联动，手机扫码后由电脑确认，之后可手动上传或下载覆盖。完整 JSON 备份可单独迁移；手机首版的表格导入放在电脑完成。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.12.0/家中物品-安装包-Windows-x64-v1.12.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.12.1/家中物品-安装包-Windows-x64-v1.12.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -63,7 +63,7 @@ npm --prefix web run build
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
 # 使用隔离身份和相同载荷演练，不改动本机已有真实安装
-python3 test/windows_installer.py dist/v1.12.0/家中物品-安装包-Windows-x64-v1.12.0.msi --isolated --upgrade-from dist/v1.11.0/家中物品-安装包-Windows-x64-v1.11.0.msi
+python3 test/windows_installer.py dist/v1.12.1/家中物品-安装包-Windows-x64-v1.12.1.msi --isolated --upgrade-from dist/v1.12.0/家中物品-安装包-Windows-x64-v1.12.0.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
@@ -97,6 +97,18 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
+
+## v1.12.1 前端与发布验证
+
+```bash
+python3 test/v121_frontend.py
+python3 test/v121_frontend.py --android-web .release/android-web
+python3 test/v112_ai_ui.py
+python3 test/order_import_browser.py
+python3 scripts/archive-source.py v1.12.1
+```
+
+归档命令在提交并创建附注标签后运行。安卓测试使用与最终 APK 对应的 Web 资源和合成原生桥。验证记录见 [v1.12.1](V1.12.1.md)。
 
 ## v1.12.0 验证与归档
 

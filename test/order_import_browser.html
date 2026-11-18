@@ -32,6 +32,10 @@ const preview = async () => {
   await wait(() => section().querySelector('.import-result') && button('预览并自动分类') && !button('预览并自动分类').disabled, '预览完成')
 }
 try {
+  await wait(section, '数据管理载入')
+  check(!section().open, '数据管理折叠订单导入，选择后再展开')
+  section().querySelector('summary').click()
+  await wait(() => section().open, '展开订单导入')
   await wait(() => section()?.getClientRects().length && section()?.querySelector('[name="order-import-files"]'), '加载新版导入界面；请先构建 web')
   const fixtures = await (await fetch('/__order_fixtures')).json()
   let commits = 0, previews = 0, lastPreview
@@ -45,7 +49,7 @@ try {
     return response
   }
   check((await state()).items.length === 0, '浏览器测试使用空的临时数据库')
-  check(section().textContent.includes('按购买件数保留') && section().textContent.includes('实际余量'), '导入说明区分购买件数与实际余量')
+  check(section().textContent.includes('保留购买件数') && section().textContent.includes('实际余量'), '导入说明区分购买件数与实际余量')
 
   choose([makeFile(fixtures[0]), new (w().File)(['broken workbook'], '坏文件.xlsx')])
   await preview()

@@ -152,10 +152,10 @@ async function commit() {
 </script>
 
 <template>
-  <details class="panel import-section order-import" open>
-    <summary><FileSpreadsheet :size="20" aria-hidden="true"/> 从订单或表格批量录入物品</summary>
-    <ImportProgress :step="imported?3:stage==='commit'?2:preview?1:0"/>
-    <p class="muted small">订单按商品逐条导入，保留名称、数量和购买时间。按关键词自动分类，识别不出的放入“未分类”。先预览，再全量导入。</p>
+  <details class="panel import-section order-import">
+    <summary :aria-disabled="busy||undefined" @click="busy&&$event.preventDefault()"><FileSpreadsheet :size="20" aria-hidden="true"/> 从订单或表格批量录入物品</summary>
+    <ImportProgress v-if="preview||imported" :step="imported?3:stage==='commit'?2:1"/>
+    <p class="muted small">保留名称、数量和购买日期。预览时会自动分类。</p>
     <div class="order-import-sources" role="group" aria-label="选择导入方式">
       <button class="button" :class="source==='orders'?'primary':'secondary'" :aria-pressed="source==='orders'" :disabled="busy" @click="source='orders'">Excel 订单</button>
       <button class="button" :class="source==='text'?'primary':'secondary'" :aria-pressed="source==='text'" :disabled="busy" @click="source='text'">CSV / JSON 表格</button>
@@ -165,7 +165,7 @@ async function commit() {
         <label class="button secondary file-button" :class="{'order-import-disabled':busy}"><Upload :size="17" aria-hidden="true"/>{{files.length?'重新选择整批文件':'选择 Excel 订单文件'}}<input name="order-import-files" type="file" multiple accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="busy" aria-describedby="order-import-file-help" @change="selectOrders"/></label>
         <button v-if="files.length" class="button secondary" :disabled="busy" @click="clearFiles">清空选择</button>
       </div>
-      <p id="order-import-file-help" class="muted small">可一次选择多个 .xlsx 文件；每个不超过 8 MB，合计不超过 25 MB。文件只交给本机应用处理。</p>
+      <p id="order-import-file-help" class="muted small">支持多选 .xlsx 文件，每个最多 8&nbsp;MB，合计最多 25&nbsp;MB。本机处理。</p>
       <ul v-if="files.length" class="order-import-files" aria-label="待导入文件"><li v-for="(file,index) in files" :key="index"><span>{{file.name}}</span><small>{{sizeText(file.size)}}</small></li></ul>
     </div>
     <div v-else>
@@ -178,7 +178,7 @@ async function commit() {
       <p class="muted small">支持选择文件或粘贴内容，最多 5 MB。完整 JSON 备份请使用上方“从完整备份恢复”。</p>
     </div>
     <p class="order-import-policy small">衣物会保留购买日期。日用品或食品缺少保质期时，导入后可补填。</p>
-    <p class="muted small">订单数量按购买件数保留，不拆分包装。历史订单导入后标记为“待核对”，请按家中实际余量调整。</p>
+    <p v-if="source==='orders'" class="muted small">订单保留购买件数，导入后请按实际余量核对。</p>
     <p v-if="error" ref="errorElement" class="field-error order-import-error" role="alert" tabindex="-1">{{error}}</p>
     <button class="button primary import-preview" :disabled="busy||!canPreview" @click="makePreview">{{busy?busyText:'预览并自动分类'}}</button>
     <p v-if="busy" class="muted small" role="status">{{busyText}}</p>

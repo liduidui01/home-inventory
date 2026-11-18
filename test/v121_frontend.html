@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>家中物品前端验收</title>
+<style>iframe{display:block;border:0}pre{white-space:pre-wrap}</style>
+<pre id="result" data-status="running"></pre><iframe title="合成家庭" width="1440" height="860"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[]
+const doc=()=>frame.contentDocument, win=()=>frame.contentWindow
+const find=selector=>doc()?.querySelector(selector)
+const visible=el=>!!el?.getClientRects().length
+const button=text=>[...doc().querySelectorAll('button')].find(el=>el.textContent.trim()===text&&visible(el))
+const route=()=>find('#app')?.__vue_app__.config.globalProperties.$route.path
+const pause=(ms=40)=>new Promise(resolve=>setTimeout(resolve,ms))
+async function wait(fn,name){
+ for(let i=0;i<380;i++){if(fn())return;await pause()}
+ throw Error(name+'\n'+doc()?.body.innerText.slice(0,950))
+}
+function check(value,label){if(!value)throw Error(label);checks.push('PASS '+label)}
+async function boot(scenario){
+ const loaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}))
+ frame.src='/__v121_app?scenario='+scenario
+ await loaded
+ await wait(()=>find('.ai-assistant-page'),'assistant initial page')
+}
+async function go(path,selector){
+ await find('#app').__vue_app__.config.globalProperties.$router.push(path)
+ await wait(()=>visible(find(selector)),path+' painted')
+}
+function fill(el,value){
+ el.value=value
+ for(const type of ['input','change'])el.dispatchEvent(new (win().Event)(type,{bubbles:true}))
+}
+try{
+ await boot('empty')
+ await wait(()=>visible(find('[data-assistant-connect]')),'unconfigured assistant')
+ check(!find('#ai-message')&&find('[data-assistant-connect]').textContent.trim()==='连接 AI 服务','first run presents one usable connection action')
+ find('[data-assistant-connect]').click()
+ await wait(()=>find('[data-section="ai"][aria-current="page"]'),'connection setup route')
+ check(route()==='/settings','connection action leads to the right setting group')
+
+ await boot('assistant')
+ await wait(()=>find('#ai-message:not([readonly])'),'writable composer')
+ await pause()
+ const before=win().location.href
+ find('.skip-link').focus()
+ find('.skip-link').click()
+ await wait(()=>doc().activeElement===find('#main-content'),'skip focus '+doc().activeElement?.outerHTML.slice(0,200))
+ check(win().location.href===before,'skip link moves focus without changing the route or Android hash')
+ const count=win().__relayMock.calls.filter(row=>row.action==='chat.generate').length
+ button('记一笔购买').click()
+ await wait(()=>doc().activeElement===find('#ai-message'),'sample focus')
+ check(find('#ai-message').value.includes('橘子')&&doc().activeElement===find('#ai-message'),'a sample focuses and fills the real composer')
+ check(win().__relayMock.calls.filter(row=>row.action==='chat.generate').length===count,'samples wait for an explicit send')
+
+ frame.width=375
+ await go('/items','.inventory-list-pane')
+ check(find('[name=item-search]').getBoundingClientRect().top<find('[name=item-sort]').getBoundingClientRect().top,'inventory search precedes display options')
+ const search=find('[name=item-search]')
+ fill(search,'不存在的名称')
+ await wait(()=>button('清除筛选')&&find('.empty-state').textContent.includes('没有符合条件'),'empty search feedback')
+ button('清除筛选').click()
+ await wait(()=>find('.item-title-button'),'clear search restores records')
+ check(!search.value,'reset clears search')
+ const filter=button('筛选')
+ filter.focus();filter.click()
+ await wait(()=>find('dialog[open] [name=category-filter]'),'filter dialog')
+ fill(find('dialog[open] [name=category-filter]'),'食品')
+ await wait(()=>button('查看 1 条记录'),'resolved result count')
+ button('查看 1 条记录').click()
+ await wait(()=>!find('dialog[open]')&&find('.list-count')?.textContent.includes('1 条'),'one matching item')
+ check(doc().activeElement===filter,'filter dialog restores focus to its trigger')
+ const item=find('.item-title-button')
+ check(item.tagName==='A'&&item.textContent==='燕麦片','matching item has an actual detail URL')
+ item.click()
+ await wait(()=>route()?.startsWith('/items/'),'inventory detail route')
+
+ await go('/reminders','.reminder-filters')
+ check(![...doc().querySelectorAll('.reminder-section h2')].some(el=>el.textContent.includes('物品到期')),'all pending hides empty reminder groups')
+ button('已完成').click()
+ await wait(()=>find('.reminder-section')?.textContent.includes('换滤芯'),'completed task is reachable')
+ check(!find('.restock-control'),'completed switch shows completed household tasks')
+ await go('/lists','.checklist-entries')
+ check(find('.checklist-progress').max===1&&find('.checklist-progress').value===0&&!visible(find('.checklist-selector')),'one checklist opens directly with semantic progress')
+
+ for(const width of [320,375,768,1440]){
+  frame.width=width
+  for(const [path,selector] of [['/assistant','.ai-chat'],['/home','.overview-tasks'],['/items','.inventory-list-pane'],['/reminders','.reminder-filters'],['/lists','.checklist-entries'],['/settings?section=family','.settings-group-nav']]){
+   await go(path,selector)
+   await pause()
+   check(doc().documentElement.scrollWidth<=win().innerWidth+1,width+'px fits '+path)
+  }
+ }
+ check([...doc().querySelectorAll('.settings-group-nav button')].every(el=>el.getBoundingClientRect().height>=44),'settings touch targets are at least 44px')
+ frame.width=375;frame.height=400
+ await go('/assistant','.ai-composer-frame')
+ const editor=find('#ai-message')
+ const send=button('发送')
+ check(editor.getBoundingClientRect().height>0&&send.getBoundingClientRect().bottom<=win().innerHeight,'composer and send are reachable in a short viewport')
+ result.dataset.status='passed';result.textContent=checks.join('\n')
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+error.stack}
+</script></html>

@@ -38,7 +38,8 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); window.removeEvent
 </script>
 <template>
   <div ref="element" class="item-photo">
-    <img v-if="source&&thumbnail" :src="source" :alt="`${name}的图片`" loading="lazy" style="display:block;width:100%;height:100%;object-fit:contain"/><button v-else-if="source" type="button" class="item-photo-open" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
+    <img v-if="source&&thumbnail" :src="source" alt="" width="80" height="80" loading="lazy" style="display:block;width:100%;height:100%;object-fit:contain"/><button v-else-if="source" type="button" class="item-photo-open" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
+    <div v-else-if="error&&thumbnail" class="item-photo-loading" aria-hidden="true"><ImageIcon :size="20" aria-hidden="true"/></div>
     <button v-else-if="error" type="button" class="item-photo-retry" @click="read"><ImageIcon :size="22" aria-hidden="true"/><span>图片未能读取，点击重试</span></button>
     <div v-else class="item-photo-loading" role="status"><ImageIcon :size="24" aria-hidden="true"/><span class="sr-only">正在读取图片</span></div>
   </div>

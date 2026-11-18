@@ -10,11 +10,10 @@
 - 手机之间在同一局域网扫码后双向传输，保留原 Windows 与安卓联动。接收端核对后整份覆盖，回退只恢复上一次覆盖前。家庭邀请停用，保留已加入成员、绑定与历史。昵称改同一成员编号，已有记录相应显示新昵称。
 - 每版提交代码、测试及文档，建附注标签并归档该标签的源码。安装包、源码和说明集中在 dist/v版本。独立技能 ZIP 按需生成。用户数据、个人备忘、原签名、凭据及历史交付包均留原处。仓库不自动推送远程。
 
-## 当前版本 v1.12.0
+## 当前版本 v1.12.1
 
-Android versionCode 14。v1.11.1 曾作为本地联动候选，未创建标签。本版纳入候选中的手机主机和个人昵称。核对 release 以 `git rev-parse v1.12.0^{}`、实际交付校验和[版本验收](V1.12.0.md)为准。
+本版采用用户提供的前端设计文章，集中处理六页的首要任务与键盘、窄屏体验。先读[设计约定](DESIGN.md)和[本版验收](V1.12.1.md)。Android versionCode 15；发布时用 `git rev-parse v1.12.1^{}`、对应源码和校验清单核对。从 v1.12.0 升级仍使用原签名。测试用合成家庭和模拟模型，日志在本机 `.release/v121-*`。
 
-- 助手 UI 与模型预设入口为 `App.vue`、`AiDaily.vue`、`AiModelPicker.vue`、`AiSettings.vue`、`web/src/ai/config.ts`。模型目录与选择沿用 native bridge 的 `models.list` 和 `config.select`，存储用 Windows DPAPI 和安卓 KeyStore。已运行的请求保留原本选择。
-- 引导操作的白名单在 `web/src/ai/household.ts`。AI 家庭操作的确认与回执分别接 PHP `AiHousehold.php` 和安卓 `HouseholdAiHousehold.kt`。普通页面操作使用自己的接口和权限，历史回执可继续核对。
-- 局域网入口使用 `DeviceSync.vue`、安卓 `HouseholdSync.kt` 和 `HouseholdPhoneHost.kt`、Windows `SyncHost.cs`。手机显示二维码时只监听私网 IPv4，离开设备页或进入后台即关闭监听。使用 v1 帧／二维码与 v4 家庭快照。入站授权与传输回执存本机，设备绑定、AI 配置和聊天不参与同步。协议详见 [SYNC-PROTOCOL](SYNC-PROTOCOL.md)。
-- 下一次验证先检查实际 [构建指南](BUILDING.md)、[用户指南](USER-GUIDE.md) 和交付目录。合成浏览器、原生自动化与实体机情况分别核对。日志在本机 `.release/v112-*`，缺失时按文档重跑。
+- 助手第一屏、历史和输入布局在 `web/src/views/AiDaily.vue` 和 `web/src/assistant.css`。应用布局、跳过导航和共享分段控件在 `App.vue`、`shell.css`。其他主要页面在 `web/src/views`，筛选、清单和导入继续调用原接口。
+- 如需接续 AI 配置、家庭工具、成员身份或设备联动，读取 [v1.12.0 记录](V1.12.0.md) 和 [局域网协议](SYNC-PROTOCOL.md) 即可。安卓设备仍分原生、合成壳层和实体分别核对。
+- 定位交付请看[用户指南](USER-GUIDE.md)、[构建指南](BUILDING.md)和[版本目录](DISTRIBUTIONS.md)。新对话先检查工作区和标签，避免把旧包或截图当成本版证据。

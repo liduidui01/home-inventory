@@ -108,19 +108,24 @@ async function reset(){
 }
 </script>
 <template>
- <div class="list-tools"><p class="muted">保存一套穿搭，或用一张出门清单准备好所需物品。</p><RouterLink class="button secondary" :to="{path:'/assistant',query:{prompt:'帮我按家里已有物品规划一张出门准备清单。'}}">和助手一起准备</RouterLink></div>
- <div class="metadata-tabs" role="group" aria-label="清单类型筛选"><button v-for="option in [{key:'all',label:'全部'},{key:'outfit',label:'衣物穿搭'},{key:'outing',label:'出门清单'}]" :key="option.key" class="button" :class="typeFilter===option.key?'primary':'secondary'" :aria-pressed="typeFilter===option.key" @click="typeFilter=option.key as typeof typeFilter">{{option.label}}</button></div>
+ <div class="list-tools">
+  <div class="section-tabs" role="group" aria-label="清单类型筛选">
+   <button v-for="option in [{key:'all',label:'全部'},{key:'outfit',label:'衣物穿搭'},{key:'outing',label:'出门清单'}]" :key="option.key"
+    :aria-pressed="typeFilter===option.key" @click="typeFilter=option.key as typeof typeFilter">{{option.label}}</button>
+  </div>
+  <RouterLink class="utility-link" :to="{path:'/assistant',query:{prompt:'帮我按家里已有物品规划一张出门准备清单。'}}">和助手一起准备</RouterLink>
+ </div>
  <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
  <div v-if="lists.length" class="checklist-layout">
-  <label class="select-field checklist-selector"><span>选择清单</span><select name="list-selection" :value="current?.id" :disabled="processing" @change="selected=Number(($event.target as HTMLSelectElement).value)"><option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}} · {{list.kind==='outfit'?'衣物穿搭':`${doneCounts.get(list.id)||0} / ${list.entries.length}`}}</option></select></label>
+  <label v-if="lists.length>1" class="select-field checklist-selector"><span>选择清单</span><select name="list-selection" :value="current?.id" :disabled="processing" @change="selected=Number(($event.target as HTMLSelectElement).value)"><option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}} · {{list.kind==='outfit'?'衣物穿搭':`${doneCounts.get(list.id)||0} / ${list.entries.length}`}}</option></select></label>
   <nav class="checklist-nav" aria-label="选择清单"><button v-for="list in lists" :key="list.id" class="checklist-choice" :class="{selected:current?.id===list.id}" :aria-pressed="current?.id===list.id" :disabled="processing" @click="selected=list.id"><component :is="list.kind==='outfit'?Shirt:ListChecks" :size="18" aria-hidden="true"/><span>{{list.name}}<small>{{list.kind==='outfit'?`衣物穿搭 · ${list.entries.length} 件`:`${doneCounts.get(list.id)||0} / ${list.entries.length} 已准备`}}</small></span></button></nav>
   <section v-if="current" class="panel">
    <div class="section-heading list-detail-header"><div><span class="list-kind-chip">{{current.kind==='outfit'?'衣物穿搭':`出门清单 · ${scenes[current.scene||'custom']?.label||'自定义'}`}}</span><h2>{{current.name}}</h2><p v-if="current.note" class="muted small">{{current.note}}</p></div><div class="left-actions"><button class="icon-button" :aria-label="'编辑'+current.name" :disabled="processing" @click="open(current)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button" :aria-label="'删除'+current.name" :disabled="processing" @click="removeList"><Trash2 :size="17" aria-hidden="true"/></button></div></div>
    <template v-if="current.kind==='outfit'"><p class="muted small">引用家中的衣物，不扣减库存。点击图片可以放大。</p><div class="outfit-sections"><section v-for="section in outfitSections" :key="section.key" class="outfit-slot-panel"><h3>{{section.label}} <span class="muted small">{{section.entries.length}} 件</span></h3><div class="outfit-pieces"><article v-for="piece in section.entries" :key="piece.id" class="outfit-piece"><ItemPhoto v-if="piece.item_id&&itemsById.get(piece.item_id)?.photo_hash" :id="piece.item_id" :hash="itemsById.get(piece.item_id)!.photo_hash!" :name="itemsById.get(piece.item_id)!.name"/><div v-else class="outfit-photo-empty"><Shirt :size="26" aria-hidden="true"/></div><strong>{{piece.item_id?itemsById.get(piece.item_id)?.name||piece.title:piece.title}}</strong><small>{{piece.quantity}} {{piece.unit||'件'}}<template v-if="piece.archived_at"> · 已归档</template><template v-if="!piece.item_id"> · 原衣物已删除</template><template v-if="piece.available===0"> · 当前库存为0</template></small><RouterLink v-if="piece.item_id" class="button secondary compact" :to="{path:'/items',query:{item:String(piece.item_id)}}">{{itemsById.get(piece.item_id)?.photo_hash?'查看衣物':'给衣物补图'}}</RouterLink></article></div><p v-if="!section.entries.length" class="muted small">尚未选择{{section.label}}。</p></section></div><button class="button secondary" :disabled="processing" style="margin-top:18px" @click="open(current)">调整这套搭配</button></template>
-   <template v-else><p class="list-count" aria-live="polite">已准备 {{readyCount}} / {{current.entries.length}} 项<span v-if="checking.size"> · 正在保存…</span></p><div v-if="current.entries.length" class="checklist-progress" aria-hidden="true"><span :style="{width:`${readyCount/current.entries.length*100}%`}"/></div>
+   <template v-else><p class="list-count" aria-live="polite">已准备 {{readyCount}} / {{current.entries.length}} 项<span v-if="checking.size"> · 正在保存…</span></p><progress v-if="current.entries.length" class="checklist-progress" :value="readyCount" :max="current.entries.length" aria-label="清单准备进度"/>
     <ul class="checklist-entries"><li v-for="row in entryRows" :key="row.id"><label :class="{done:isChecked(row)}"><input type="checkbox" :checked="isChecked(row)" :disabled="busy||checking.has(row.id)" :aria-label="`勾选${row.title}`" @change="toggle(row,($event.target as HTMLInputElement).checked)"/><span><strong>{{row.title}}</strong><small>{{row.quantity}} {{row.unit||'项'}}<template v-if="row.item_id"> · {{row.location||'未填写位置'}} · 现有 {{row.available}} {{row.unit}}<span v-if="row.archived_at"> · 已归档</span></template></small></span></label><button class="icon-button subtle" :aria-label="'从清单移除'+row.title" :disabled="processing" @click="removeEntry(row)"><Trash2 :size="16" aria-hidden="true"/></button></li></ul>
     <p v-if="!current.entries.length" class="muted small">清单还是空的，可以在下方手写一个项目。</p><PageControls v-model:page="entryPage" :total="current.entries.length" :page-size="pageSize" :disabled="processing" label="清单项目"/>
-    <form class="entry-form outing-entry-form" @submit.prevent="add"><label class="standalone-field"><span>项目名称 *</span><input v-model.trim="entry.title" name="entry-title" required :disabled="busy" placeholder="例如：身份证、出门关窗"/></label><label class="standalone-field"><span>数量</span><input v-model.number="entry.quantity" name="entry-quantity" type="number" min="0.000001" step="any" required :disabled="busy"/></label><button class="button primary" :disabled="processing" type="submit">添加项目</button></form><button v-if="current.entries.length" class="button secondary" :disabled="processing" @click="reset"><RotateCcw :size="17" aria-hidden="true"/>重置勾选，再用一次</button>
+    <form class="entry-form outing-entry-form" @submit.prevent="add"><label class="standalone-field"><span>项目名称 *</span><input v-model.trim="entry.title" name="entry-title" required :disabled="busy" placeholder="例如：身份证、出门关窗"/></label><label class="standalone-field"><span>数量</span><input v-model.number="entry.quantity" name="entry-quantity" type="number" min="0.000001" step="any" required :disabled="busy"/></label><button class="button primary" :disabled="processing" type="submit">添加项目</button></form><button v-if="readyCount" class="button secondary" :disabled="processing" @click="reset"><RotateCcw :size="17" aria-hidden="true"/>重置勾选，再用一次</button>
    </template>
   </section>
  </div>
@@ -136,4 +141,13 @@ async function reset(){
  </fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="processing" @click="close">取消</button><button class="button primary" :disabled="processing" type="submit">{{busy?'正在保存…':'保存'}}</button></footer></form></Modal>
 </template>
 
-<style scoped>.list-tools{flex-wrap:wrap}.list-tools>p{flex:1 1 260px}.list-tools>.button{max-width:100%}</style>
+<style scoped>
+.list-tools{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 16px;margin-bottom:14px}
+.checklist-choice{min-height:58px;padding:10px 12px}
+.checklist-choice.selected{border-color:var(--line);background:var(--green-soft)}
+.checklist-progress{display:block;width:100%;height:6px;border:0;border-radius:8px;background:var(--surface-muted);overflow:hidden;appearance:none}
+.checklist-progress::-webkit-progress-bar{background:var(--surface-muted)}
+.checklist-progress::-webkit-progress-value{background:var(--green);border-radius:8px}
+.checklist-progress::-moz-progress-bar{background:var(--green);border-radius:8px}
+@media(max-width:767px){.checklist-layout{gap:12px}.list-tools{margin-bottom:8px}}
+</style>

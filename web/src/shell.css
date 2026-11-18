@@ -19,3 +19,20 @@
  .list-pagination>div{width:100%;justify-content:center}.list-pagination .button{padding:8px;min-height:44px;font-size:12px}.page-tools .member-chip{display:none}
 }
 .android-no-flex-gap .view-tabs>.button,.android-no-flex-gap .calendar-navigation>.button,.android-no-flex-gap .list-pagination button{margin:3px}
+
+.section-tabs{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface)}
+.section-tabs button{min-height:44px;padding:5px 11px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
+.section-tabs button:hover:not(:disabled){background:var(--surface-muted);color:var(--ink)}
+.section-tabs button[aria-pressed=true]{background:var(--green-soft);color:var(--green-dark);font-weight:600}
+.section-tabs button:focus-visible{outline-offset:-2px}
+.utility-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--green-dark);font-size:13px;text-decoration:none}
+.utility-link:hover{text-decoration:underline;text-underline-offset:3px}
+.app-header-inner .sidebar-profile{min-height:52px}
+.page-heading h1{text-wrap:balance;overflow-wrap:anywhere}
+@media(max-width:767px){
+ html{scroll-padding-bottom:calc(90px + var(--safe-area-inset-bottom,env(safe-area-inset-bottom,0px)))}
+ .page-header{margin-bottom:14px}
+ .page-header .mobile-back{width:44px;min-width:44px;height:44px}
+ .mobile-bottom-nav>a:focus-visible{outline-offset:-4px;border-radius:10px}
+ .section-tabs button{padding-inline:8px;font-size:12px}
+}

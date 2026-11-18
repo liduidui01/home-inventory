@@ -2,7 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
-import {MessageSquareText,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis} from 'lucide-vue-next'
+import {MessageSquareText,Search,Plus,Send,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ListChecks,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
 import {useAiConnectionTest} from '../ai/connection-test'
 import AiHouseholdTools from '../components/AiHouseholdTools.vue'
@@ -54,10 +54,16 @@ async function beginOrganizer(resume=false){
  focusComposer()
 }
 async function organizerShortcut(value:string){if(!canSend.value)return;const previous=setupDraft.value?.id;await ai.send(value);if(setupDraft.value&&setupDraft.value.id!==previous)focusPreview();else focusComposer()}
-const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>()
+const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>(),historyPanel=ref<HTMLElement>()
 const phaseText=computed(()=>({idle:'',loading:'正在读取本机聊天…',thinking:networkStatus.value==='waiting'?'正在等待 AI 服务回复…':networkStatus.value==='validating'?'正在校验完整回复…':'正在准备 AI 请求…',querying:'正在检索本机物品…',answering:answerStatus.value==='receiving'?'正在整理查询回答…':'正在等待 AI 概括查询结果…',previewing:operationDraft.value?'正在检查操作内容…':'正在检查登记内容…',committing:operationDraft.value?'正在执行操作，请稍候…':'正在登记，请稍候…',checking:'正在核对数据库回执…',undoing:'正在撤销这批操作…',saving:'正在保存本机聊天…'}[phase.value]))
 const connectionReady=computed(()=>!!profile.value?.has_key&&!!profile.value.model)
 function focusComposer(){void nextTick(()=>composer.value?.focus({preventScroll:true}))}
+async function toggleHistory(){
+ if(historyOpen.value){closeHistory();return}
+ historyOpen.value=true
+ await nextTick()
+ historyPanel.value?.querySelector<HTMLElement>('button:not(:disabled)')?.focus({preventScroll:true})
+}
 function closeHistory(){historyOpen.value=false;void nextTick(()=>historyTrigger.value?.focus({preventScroll:true}))}
 function focusPreview(){void nextTick(()=>{const heading=pageElement.value?.querySelector<HTMLElement>('#setup-preview-title');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}
 function focusOperation(){void nextTick(()=>{const heading=pageElement.value?.querySelector<HTMLElement>('#operation-preview-title');heading?.focus({preventScroll:true});heading?.scrollIntoView({block:'start',behavior:'auto'})})}
@@ -111,20 +117,47 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
 <template>
  <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
-  <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h3>此设备暂不支持内置 AI</h3><p>{{support.message}}</p><RouterLink class="button secondary" to="/settings?section=data">使用技能包与文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
-  <div v-else-if="!connectionReady" class="ai-availability"><Settings2 :size="23" aria-hidden="true"/><div><h3>{{profile?.has_key?'选择一个模型开始':'连接你的 AI 服务'}}</h3><p>{{profile?.has_key?'在输入框下方选择模型。':'选择 HX、Cherry 或其他服务，填入密钥即可连接。'}}</p><RouterLink v-if="!profile?.has_key" class="button primary" data-assistant-connect to="/settings?section=ai">设置 AI 连接</RouterLink></div></div>
+  <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
-   <aside id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
-    <div class="ai-history-heading"><h3>本机对话</h3><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
+   <aside ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
+    <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
     <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}<small>{{conversation.mode==='organize'?'家庭整理':conversation.mode==='setup'?'整理房间':'登记物品'}}</small></span></button></li></ul>
-    <p class="ai-history-note">聊天与连接保存在这台设备。登记的物品参与家庭备份和设备联动。</p>
+    <p class="ai-history-note">对话保存于本机。</p>
    </aside>
-   <div class="ai-chat">
-    <div class="ai-connection"><button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="historyOpen=!historyOpen"><PanelLeftOpen :size="19" aria-hidden="true"/></button><div class="ai-toolbar-actions"><button type="button" class="button secondary ai-register-shortcut" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="16" aria-hidden="true"/><span>登记物品</span></button><button type="button" class="button primary organizer-start-button" aria-label="开始家庭整理" title="开始家庭整理" :disabled="busy||!!pending" @click="openOrganizer"><MessageSquareText :size="16" aria-hidden="true"/><span>家庭整理</span></button><button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button></div></div><div class="ai-conversation-caption"><h2>{{current?.title||'家庭物品助手'}}</h2><span>{{isOrganize?'家庭整理 · 问答后生成草稿':isSetup?'整理房间 · 先核对草稿':'查询库存 · 记录生活'}}</span></div>
+   <div class="ai-chat" :class="{'is-new-chat':!messages.length&&connectionReady&&!householdPending}">
+    <header class="ai-connection">
+     <button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="toggleHistory">
+      <PanelLeftOpen :size="19" aria-hidden="true"/>
+     </button>
+     <div class="ai-conversation-caption"><h2>{{current?.title||(isOrganize?'家庭整理':isSetup?'整理房间':'新对话')}}</h2></div>
+     <div class="ai-toolbar-actions">
+      <button type="button" class="button secondary organizer-start-button" aria-label="开始家庭整理" :disabled="busy||!!pending" @click="openOrganizer">
+       <MessageSquareText :size="16" aria-hidden="true"/><span>家庭整理</span>
+      </button>
+      <button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button>
+     </div>
+    </header>
     <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
-    <AiInsights v-if="!isSetup" @question="inventoryExample"/>
     <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
-     <div v-if="!messages.length" class="ai-empty"><span class="ai-empty-symbol"><MessageSquareText :size="30" aria-hidden="true"/></span><h3>{{isOrganize?'从一个房间开始整理':isSetup?'先说说，你家有哪些房间':queryEnabled?'找得到，也记得住':'新添的东西，随口记下来'}}</h3><p>{{isOrganize?'用问答整理房间、物品，再按需补充事项和清单。回答完成后自动生成草稿。':isSetup?'先聊收纳空间，逐步补充柜子和层数。暂时不整理的房间可以跳过。':'可以用键盘输入，也可以用手机输入法的语音转文字。'}}</p><button class="ai-example" :disabled="busy||!connectionReady" @click="example"><span>试着说</span><strong>{{isSetup?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏'}}</strong><ArrowUpRight :size="18" aria-hidden="true"/></button><div v-if="queryEnabled&&!isSetup" class="ai-query-shortcuts" aria-label="库存查询示例"><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有什么吃的？')">有什么吃的</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('家里有哪些电子产品？')">电子产品</button><button type="button" :disabled="busy||!connectionReady" @click="inventoryExample('哪些物品库存不足，需要补货？')">需要补货</button></div><p class="ai-empty-note">{{isOrganize?'只记录你明确描述的实际情况；生成草稿后还需要核对确认。':isSetup?'只建立你描述的收纳位置，不会猜测里面有什么物品。':'分类自动判断，购买日期默认今天；有效期和价格可按实际补充。每次购买各记一笔。'}}</p></div>
+     <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length}">
+      <template v-if="!connectionReady">
+       <h3>{{profile?.has_key?'选择模型，开始对话':'先连接 AI 服务'}}</h3>
+       <p>{{profile?.has_key?'在下方选择可用的模型和推理强度。':'连接后可以查库存、记购买和准备清单。'}}</p>
+       <RouterLink v-if="!profile?.has_key" class="button primary" data-assistant-connect to="/settings?section=ai">连接 AI 服务</RouterLink>
+      </template>
+      <template v-else>
+       <h3>{{isOrganize?'先选一个房间整理':isSetup?'说说要整理的收纳空间':'今天想查什么、记什么？'}}</h3>
+       <p>{{isOrganize?'告诉助手整理范围，生成草稿后再核对。':isSetup?'从房间、柜子或层数说起。':'可以说说刚买了什么、东西放在哪，或接下来要准备什么。'}}</p>
+       <div class="ai-query-shortcuts" role="group" aria-label="填写对话示例">
+        <button type="button" class="ai-example" :disabled="!canSend" @click="example"><PackagePlus :size="17" aria-hidden="true"/>{{isSetup?'描述房间':'记一笔购买'}}</button>
+        <template v-if="queryEnabled&&!isSetup">
+         <button type="button" :disabled="!canSend" @click="inventoryExample('家里还有哪些吃的？')"><Search :size="17" aria-hidden="true"/>有什么吃的</button>
+         <button type="button" :disabled="!canSend" @click="inventoryExample('帮我按家里已有物品准备一张周末出门清单。')"><ListChecks :size="17" aria-hidden="true"/>准备出门清单</button>
+        </template>
+       </div>
+      </template>
+     </div>
+     <AiInsights v-if="!isSetup" @question="inventoryExample"/>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
       <p class="ai-speaker">{{message.role==='user'?'我':message.id.startsWith('householdresult_')?'家庭操作结果':message.id.startsWith('householdanswer_')?'AI 核对结果':message.id.startsWith('answer_')||message.id.startsWith('info_')?'AI 助手':message.id.startsWith('queryresult_')?'本机库存':message.id.startsWith('queryanswer_')?'AI 查询总结':message.action_id?(receiptState(message.action_id)?.receipt?.operation||pending?.id===message.action_id&&pending.operation?'操作结果':'登记结果'):isSetup?'AI 追问 · 尚未新增':'AI 追问 · 尚未登记'}}<span v-if="message.execution" class="ai-message-model">{{message.execution.model}}</span></p>
       <AiHouseholdTools v-if="message.id.startsWith('householdresult_')&&householdReceiptOf(message.content)" :receipt="householdReceiptOf(message.content)" :busy="busy" @undo="ai.undoHouseholdResult"/>
@@ -171,10 +204,15 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
      <div ref="end" class="ai-transcript-end"/>
     </div>
-    <form class="ai-composer" @submit.prevent="send">
-     <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><label for="ai-message">{{isSetup?(setupDraft?'说说草稿哪里需要更正':isOrganize?'回答助手的问题，也可以一次完整描述':'描述房间或继续补充收纳空间'):(queryEnabled?'询问库存，或描述一笔新购买':messages.length?'继续补充或记一笔新购买':'描述你要登记的物品')}}</label>
-     <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" rows="3" maxlength="12000" :placeholder="isSetup?'例如：我住单间，有一个两层置物架':queryEnabled?'例如：家里有什么吃的？或买了五个橘子，放在冰箱冷藏':'例如：买了五个橘子，放在冰箱冷藏'" :disabled="!canSend" aria-describedby="ai-message-hint" @keydown="shortcut"/>
-     <div class="ai-composer-actions"><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/><p id="ai-message-hint">{{isSetup?'聊天只更新草稿，点击确认新增后才保存。':operationEnabled?'修改和归档先预览确认；库存查询只读。':queryEnabled?'AI 支持查询和新增；修改、归档请在物品页手动操作。':'信息齐全后直接新增，可撤销最近一批。'}}<span>Ctrl / ⌘ + Enter 发送</span></p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button></div>
+    <form v-if="profile?.has_key" class="ai-composer" @submit.prevent="send">
+     <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><div class="ai-composer-frame">
+      <label v-if="connectionReady" for="ai-message" class="sr-only">{{isSetup?'补充整理内容':'给 AI 助手发消息'}}</label>
+      <textarea v-if="connectionReady" id="ai-message" ref="composer" v-model="text" name="ai-message" rows="2" maxlength="12000" autocomplete="off"
+       :placeholder="isSetup?'补充房间、位置或物品…':'查找物品，或记一笔购买…'" :readonly="!canSend" aria-describedby="ai-message-hint" @keydown="shortcut"/>
+      <div class="ai-composer-actions"><AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
+       <p v-if="connectionReady" id="ai-message-hint" class="ai-send-hint">Ctrl／⌘ + Enter 发送</p><button v-if="canStop" type="button" class="button secondary" @click="ai.stop()"><Square :size="16" aria-hidden="true"/>停止</button><button v-else class="button primary" :disabled="!canSend||!text.trim()" type="submit"><Send :size="17" aria-hidden="true"/>发送</button>
+      </div>
+     </div>
     </form>
    </div>
   </div>
