@@ -13,6 +13,7 @@
   vault.set('hx-legacy','synthetic-hx-legacy')
  }
  if(['hx-present','assistant'].includes(scenario))catalog.unshift({id:'gpt-5.5',name:'GPT-5.5'},{id:'gpt-6.1-sol',name:'GPT-6.1 Sol'})
+ if(scenario==='cherry-deepseek')catalog.splice(0,catalog.length,{id:'deepseek-v4.1-flash',name:'DeepSeek V4.1 Flash'})
  if(scenario==='assistant'||scenario==='hx-recovery'){
   const pair=(id,name,base_url,mode,model)=>({id,name,base_url,model,provider:'custom',protocol:'responses',compatibility_mode:false,has_key:true,auth_type:'bearer',model_catalog_mode:mode,reasoning:{mode:'default'},capability_provider:'openai',model_catalog:copy(catalog),models_fetched_at:null})
   config={version:3,active_profile_id:'hx',profiles:[pair('hx','HX','https://ai.maok.shop/v1','codex','gpt-6.1-sol'),pair('cherry','Cherry','https://gptch.cloud/v1','standard','gpt-5.5')]}

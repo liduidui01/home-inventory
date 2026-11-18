@@ -20,7 +20,18 @@ export default function check(ai,fixture){
  test('full endpoint suggestion is visible and protocol-specific',()=>assert.deepEqual(ai.suggestAiBaseUrl('https://provider.invalid/custom/v1/messages','responses'),{base_url:profile.base_url,protocol:'anthropic_messages',reason:'这是完整接口端点。应用只保存它前面的 API 前缀，并选择对应接口。'}))
  test('unknown custom prefix never gets rewritten',()=>{assert.equal(ai.suggestAiBaseUrl('https://provider.invalid/special','responses'),null);assert.equal(ai.aiRequestUrl({...profile,base_url:'https://provider.invalid/special'}),'https://provider.invalid/special/messages')})
  test('known station roots suggest v1, docs and credential URLs fail',()=>{assert.equal(ai.suggestAiBaseUrl('https://gptch.cloud','responses').base_url,'https://gptch.cloud/v1');for(const url of ['https://does.gptch.cloud/cherry.html','https://ai.maok.shop/home','https://key:secret@provider.invalid','https://provider.invalid/v1?api_key=private'])fail(()=>ai.normalizeAiBaseUrl(url))})
- test('six presets route to documented prefixes and exact protocol',()=>{assert.equal(ai.AI_RELAY_PRESETS.length,6);const suffix={responses:'/responses',anthropic_messages:'/messages',chat_completions:'/chat/completions'};for(const p of ai.AI_RELAY_PRESETS){assert.equal(ai.normalizeAiBaseUrl(p.base_url),p.base_url);assert.ok(ai.aiRequestUrl(p).endsWith(suffix[p.protocol]))}assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.id==='hx-gpt').model_catalog_mode,'codex');assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.label==='HX').protocol,'chat_completions')})
+ test('presets route to their exact protocols',()=>{assert.equal(ai.AI_RELAY_PRESETS.length,7);const suffix={responses:'/responses',anthropic_messages:'/messages',chat_completions:'/chat/completions'};for(const p of ai.AI_RELAY_PRESETS){assert.equal(ai.normalizeAiBaseUrl(p.base_url),p.base_url);assert.ok(ai.aiRequestUrl(p).endsWith(suffix[p.protocol]))}assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.id==='hx-gpt').model_catalog_mode,'codex');assert.equal(ai.AI_RELAY_PRESETS.find(p=>p.label==='HX').protocol,'chat_completions')})
+ test('Cherry DeepSeek uses the exact relayed ID and preserves a prior choice',()=>{
+  const target=ai.AI_RELAY_PRESETS.find(p=>p.id==='gptch-deepseek')
+  const cherry={...profile,base_url:target.base_url,protocol:target.protocol,model:''}
+  const model={id:'deepseek-v4.1-flash',name:'DeepSeek V4.1 Flash'}
+  assert.equal(ai.inferredRelayPreset(cherry)?.id,'gptch-deepseek')
+  assert.equal(ai.aiRequestUrl(cherry),'https://gptch.cloud/v1/chat/completions')
+  assert.equal(ai.preferredInitialModel(cherry,[model]),model.id)
+  assert.equal(ai.preferredInitialModel(cherry,[model,{id:'deepseek-v4-pro',name:'Pro'}]),undefined)
+  assert.equal(ai.preferredInitialModel({...cherry,model:'configured/model'},[model]),undefined)
+  assert.equal(ai.preferredInitialModel(cherry,[{id:'other-multimodal',name:'Other'}]),undefined)
+ })
  test('legacy HX keeps its model and exact protocol, with a scoped key-preserving switch',()=>{
   const old=ai.normalizeAiProfile({...profile,provider:'openai',base_url:'https://ai.maok.shop/v1',protocol:'chat_completions',model:'gpt-6.1-sol'})
   assert.equal(ai.inferredRelayPreset(old).id,'hx-chat');assert.equal(ai.preferredInitialModel(old,[{id:'gpt-6.1-sol'}]),undefined)

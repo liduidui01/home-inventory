@@ -25,7 +25,7 @@
   if(phase==='first'){
    check((await command('config.get')).data.profiles.length===0,'first run begins with empty native configuration')
    button('添加连接').click();await wait(()=>document.querySelector('[name="ai-name"]'))
-   check(['gptch-gpt','gptch-claude','hx-chat','hx-gpt','hx-claude','hx-antigravity'].every(id=>[...document.querySelector('[name="ai-provider"]').options].some(option=>option.value===id)),'actual Vue form offers both HX interfaces and the other relay presets')
+   check(['gptch-gpt','gptch-deepseek','gptch-claude','hx-chat','hx-gpt','hx-claude','hx-antigravity'].every(id=>[...document.querySelector('[name="ai-provider"]').options].some(option=>option.value===id)),'actual Vue form offers Cherry DeepSeek, both HX interfaces and the other relay presets')
    field('ai-name','Windows 合成连接');field('ai-provider','custom');field('ai-protocol','responses');field('ai-base-url','https://example.invalid/v1');field('ai-model','gpt-5.5');field('ai-key-action','replace')
    await wait(()=>document.querySelector('[name="ai-api-key"]'));field('ai-api-key','synthetic-cef-key-only')
    document.querySelector('.ai-config-form').requestSubmit()

@@ -40,7 +40,7 @@ const canUseHxChat=computed(()=>selected.value&&codexRelay.value&&inferredRelayP
 const simpleService=computed(()=>{
  const p=selected.value
  if(!p)return false
- return ['hx-chat','hx-gpt','gptch-gpt'].includes(presetInfo.value?.id??'')||p.provider==='openai'||p.provider==='deepseek'
+ return ['hx-chat','hx-gpt','gptch-gpt','gptch-deepseek'].includes(presetInfo.value?.id??'')||p.provider==='openai'||p.provider==='deepseek'
 })
 const testedCurrent=computed(()=>!!selected.value&&!dirty.value&&tested.value?.id===selected.value.id&&tested.value.signature===JSON.stringify(selected.value))
 const protocolHelp=computed(()=>selected.value?{responses:'教程写 wire_api="responses" 或 /v1/responses 时选择。',chat_completions:'教程写 OpenAI 兼容聊天或 /chat/completions 时选择。',anthropic_messages:'教程写 ANTHROPIC_BASE_URL、Anthropic Messages 或 /v1/messages 时选择。'}[selected.value.protocol]:'')
@@ -200,7 +200,7 @@ async function fetchModels(){
  if(initialModel&&!closed&&selected.value===p){
   p.model=initialModel
   const list=models.value
-  if(await save()){models.value=list;modelNotice.value='已选用 GPT‑6.1 Sol。可在助手中随时切换模型。'}
+  if(await save()){models.value=list;modelNotice.value=`已选用 ${initialModel}。可在助手中随时切换模型。`}
  }
 }
 function canRecommend(provider:string){return !!selected.value&&supportsV2.value&&effectiveAiVendor(selected.value)===provider&&(provider==='openai'||selected.value.protocol==='chat_completions')}

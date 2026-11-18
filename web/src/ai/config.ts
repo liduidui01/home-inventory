@@ -12,6 +12,7 @@ const HX_BASE_URL='https://ai.maok.shop/v1'
 export const AI_RELAY_PRESETS=[
  {id:'hx-chat',label:'HX',base_url:HX_BASE_URL,protocol:'chat_completions',hint:'使用 HX 的 GPT 密钥，采用 Chat Completions。',source:'https://ai.maok.shop/keys',model_catalog_mode:'standard'},
  {id:'gptch-gpt',label:'Cherry',base_url:'https://gptch.cloud/v1',protocol:'responses',hint:'使用 Cherry 的 GPT / Codex 分组密钥。',source:'https://does.gptch.cloud/cherry.html',model_catalog_mode:'standard'},
+ {id:'gptch-deepseek',label:'Cherry · DeepSeek',base_url:'https://gptch.cloud/v1',protocol:'chat_completions',hint:'使用 Cherry 的 DeepSeek 分组密钥。',source:'https://gptch.cloud/docs/',model_catalog_mode:'standard'},
  {id:'hx-gpt',label:'HX · Codex',base_url:HX_BASE_URL,protocol:'responses',hint:'使用明确开放 Codex Responses 的 HX 密钥。',source:'https://ai.maok.shop/keys',model_catalog_mode:'codex'},
  {id:'gptch-claude',label:'GPTCH · Claude',base_url:'https://gptch.cloud/v1',protocol:'anthropic_messages',hint:'使用 Claude 分组令牌，不能与 GPT 专用令牌混用。',source:'https://does.gptch.cloud/cherry.html',model_catalog_mode:'standard'},
  {id:'hx-claude',label:'HX · Claude',base_url:'https://ai.maok.shop/v1',protocol:'anthropic_messages',hint:'使用 Claude 分组令牌；以“使用”窗口显示的地址为准。',source:'https://ai.maok.shop/keys',model_catalog_mode:'standard'},
@@ -32,8 +33,12 @@ export function inferredRelayPreset(profile:Pick<AiProfile,'base_url'|'protocol'
   (p.id==='hx-gpt'||p.id==='hx-chat'||p.model_catalog_mode===(profile.model_catalog_mode??'standard')))
 }
 export function preferredInitialModel(profile:AiProfile,models:AiModel[]):string|undefined{
- if(profile.model||!isHxGpt(profile))return
- return models.find(model=>model.id==='gpt-6.1-sol')?.id
+ if(profile.model)return
+ if(isHxGpt(profile))return models.find(model=>model.id==='gpt-6.1-sol')?.id
+ if(profile.provider==='custom'&&inferredRelayPreset(profile)?.id==='gptch-deepseek'){
+  const matches=models.filter(model=>/(?:^|\/)deepseek(?:[-.:/]|$)/iu.test(model.id))
+  if(matches.length===1)return matches[0]?.id
+ }
 }
 export function aiRequestUrl(profile:Pick<AiProfile,'base_url'|'protocol'>):string{
  return normalizeAiBaseUrl(profile.base_url)+({responses:'/responses',chat_completions:'/chat/completions',anthropic_messages:'/messages'}[profile.protocol])

@@ -1,10 +1,10 @@
 # 家中物品 · AI 连接配置指南
 
-适用版本 v1.12.2
+适用版本 v1.12.3
 
 ## 1. 选服务，填密钥
 
-1. 打开“设置 → AI 连接 → 添加连接”，选择 HX、Cherry、OpenAI 官方或 DeepSeek 官方。
+1. 打开“设置 → AI 连接 → 添加连接”，选择 HX、Cherry、Cherry · DeepSeek、OpenAI 官方或 DeepSeek 官方。
 2. 粘贴服务提供的 API 密钥，点“连接并获取模型”。使用各自服务提供的密钥。HX 默认使用 Chat Completions，需要 Responses 的分组可选 HX · Codex。
 3. 回到助手，从输入框旁选连接、模型、推理强度并点“应用选择”。HX 初次连接时，目录返回 GPT‑6.1 Sol 就自动选中。也可以手动选择目录里的其他模型。
 
@@ -31,6 +31,7 @@
 | 选择的预设 | API 前缀 | 接口类型 | 使用的令牌 |
 | --- | --- | --- | --- |
 | Cherry（GPTCH） | `https://gptch.cloud/v1` | Responses | GPT／Codex 分组 |
+| Cherry · DeepSeek | `https://gptch.cloud/v1` | Chat Completions | Cherry 的 DeepSeek 分组 |
 | GPTCH · Claude | `https://gptch.cloud/v1` | Anthropic Messages | Claude 分组 |
 | HX | `https://ai.maok.shop/v1` | Chat Completions | HX GPT 分组 |
 | HX · Codex | `https://ai.maok.shop/v1` | Responses | 明确开放 Codex Responses 的分组 |
@@ -38,6 +39,8 @@
 | HX · Antigravity Claude | `https://ai.maok.shop/antigravity/v1` | Anthropic Messages | 明确开放 Antigravity Claude 的分组 |
 
 这些预设使用 Bearer 鉴权，由应用添加请求头；密钥栏仍只填密钥。只有服务文档明确要求 `x-api-key` 时，才在 Anthropic Messages 的高级设置中改选它。
+
+Cherry · DeepSeek 的验证使用模型 `deepseek-v4.1-flash`。填该分组密钥，点“连接并获取模型”。如果只返回一个 DeepSeek 模型，会直接选中它。可在测试通过后回到助手。
 
 ### 教程填根地址，为什么应用里有 /v1
 
@@ -126,6 +129,6 @@ AI 新增物品会自行判断分类，优先复用已有合适分类，没有�
 
 ## 参考与适用边界
 
-接入规则依据 [GPTCH 接入与配置手册](https://does.gptch.cloud/cherry.html)、[HX 控制台](https://ai.maok.shop/home)的公开使用模板及 [Anthropic Messages 文档](https://platform.claude.com/docs/en/api/messages)。站点规则可能变化，遇到差异以当前分组的接入说明为准。
+接入规则依据 [Cherry 官方配置教程](https://gptch.cloud/docs/)、[HX 控制台](https://ai.maok.shop/home)的公开使用模板及 [Anthropic Messages 文档](https://platform.claude.com/docs/en/api/messages)。站点规则可能变化，遇到差异以当前分组的接入说明为准。
 
 本次覆盖家庭助手使用的 Responses、Chat Completions 和 Anthropic Messages 文字接口。图片、视频、原生 Gemini 和 WebSocket 不属于此版接入功能。合成回归验证与真实站点验证分别记录；没有你的账户令牌，不能保证某个模型或分组当前可用。

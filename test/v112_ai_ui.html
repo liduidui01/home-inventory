@@ -39,7 +39,7 @@ async function connect(scenario,preset,model){
  button('连接并获取模型').click()
  await wait(()=>calls('models.list').length&&find('.relay-return')?.getClientRects().length&&mock().getConfig().profiles[0].model===model,'models loaded')
  const p=mock().getConfig().profiles[0]
- check(p.model===model&&p.protocol===(preset==='hx-chat'?'chat_completions':'responses')&&p.has_key&&p.auth_type==='bearer','preset and default model: '+preset+'/'+scenario)
+ check(p.model===model&&p.protocol===(['hx-chat','gptch-deepseek'].includes(preset)?'chat_completions':'responses')&&p.has_key&&p.auth_type==='bearer','preset and default model: '+preset+'/'+scenario)
  check(!doc().body.textContent.includes('synthetic-test-only'),'saved credential does not display')
 }
 try{
@@ -50,6 +50,12 @@ try{
  await connect('empty','hx-gpt','')
  await connect('empty','gptch-gpt','')
  check(mock().getConfig().profiles[0].base_url==='https://gptch.cloud/v1','Cherry uses its own endpoint')
+ await connect('cherry-deepseek','gptch-deepseek','deepseek-v4.1-flash')
+ await wait(()=>button('测试连接')&&!button('测试连接').disabled,'Cherry DeepSeek is ready for generation')
+ button('测试连接').click()
+ await wait(()=>find('.relay-test-result.is-pass'),'Cherry DeepSeek connection test passed')
+ const cherryRequest=calls('chat.generate').at(-1).body.request
+ check(cherryRequest.path==='/chat/completions'&&cherryRequest.body.model==='deepseek-v4.1-flash'&&cherryRequest.body.response_format.type==='json_object','Cherry DeepSeek builder uses the catalog ID and sends a structured Chat Completions request')
  await boot('hx-legacy')
  await wait(()=>find('[name=ai-provider]')?.value==='hx-chat','v1.8.0 recognizes HX without changing its protocol')
  button('测试连接').click()
