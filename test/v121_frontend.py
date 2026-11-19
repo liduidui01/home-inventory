@@ -19,6 +19,7 @@ def main():
     parser.add_argument('--android-web', type=Path, help='Test the web assets built for Android')
     parser.add_argument('--empty-states', action='store_true', help='Exercise illustrated empty states in a new household')
     parser.add_argument('--assistant-flow', action='store_true', help='Exercise the shared attachment and approval workflow')
+    parser.add_argument('--startup-flow', action='store_true', help='Exercise startup analysis priority and scoped errors')
     options = parser.parse_args()
     build = (options.android_web or ROOT / 'public/app').resolve()
     os.environ['HOME_INVENTORY_TEST_WEB'] = str(build)
@@ -33,6 +34,10 @@ def main():
         if options.assistant_flow:
             script = bridge.read_text().replace("&&method!=='GET'){mock.writes", "&&method!=='GET'&&!/^\\/api\\/v1\\/(?:imports|ai\\/actions|ai\\/household)\\//.test(url.pathname)){mock.writes")
             bridge = temp / 'assistant-mock.js'
+            bridge.write_text(script)
+        if options.startup_flow:
+            script = bridge.read_text().replace("url.pathname.startsWith('/api/')&&method!=='GET'", "url.pathname.startsWith('/api/')&&method!=='GET'&&url.pathname!=='/api/v1/ai/household/query'")
+            bridge = temp / 'startup-mock.js'
             bridge.write_text(script)
         android = temp / 'android.js'
         android.write_text((ROOT / 'test/v182_android_shell_ui.mock.js').read_text().replace(
@@ -52,7 +57,7 @@ def main():
         router.write_text(code + 'return require ' + json.dumps(str(ROOT / 'router.php')) + ';')
         with api.server(router) as (url, _):
             owner = api.Client(url)
-            if not options.empty_states and not options.assistant_flow:
+            if not (options.empty_states or options.assistant_flow or options.startup_flow):
                 for name, category, location, quantity in [('厨房纸巾', '日用品', '厨房', 2), ('燕麦片', '食品', '食物柜', 1)]:
                     owner.call('/items', dict(name=name, category=category, location=location,
                                               quantity=quantity, min_quantity=2), status=201)
@@ -60,14 +65,14 @@ def main():
                 owner.call(f'/reminders/{reminder["id"]}/complete', {})
                 owner.call('/lists', {'name':'出门准备', 'entries':[{'title':'钥匙','quantity':1}]}, status=201)
             before = owner.call('/backup')['data']
-            empty_query = '?assistant=1' if options.assistant_flow else '?empty=1' if options.empty_states else ''
+            empty_query = '?startup=1' if options.startup_flow else '?assistant=1' if options.assistant_flow else '?empty=1' if options.empty_states else ''
             result = chrome_run(['--headless=new', '--disable-gpu', '--disable-background-networking',
                                  '--no-proxy-server', '--log-level=3', '--virtual-time-budget=110000',
                                  '--window-size=1440,950', '--dump-dom', url + '/__v121_ui' + empty_query], timeout=130)
             dom = result.stdout.decode(errors='replace')
             report = re.search(r'<pre id="result"[^>]*>(.*?)</pre>', dom, re.S)
             platform = 'android' if options.android_web else 'desktop'
-            suite = 'assistant' if options.assistant_flow else 'empty' if options.empty_states else 'ui'
+            suite = 'startup' if options.startup_flow else 'assistant' if options.assistant_flow else 'empty' if options.empty_states else 'ui'
             evidence = ROOT / '.release' / f'v121-{platform}-{suite}.html'
             evidence.write_text(dom)
             if report:

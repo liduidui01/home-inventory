@@ -2,7 +2,7 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {Home,Boxes,CalendarCheck2,ListChecks,MessageSquareText,Settings,Plus,ArrowLeft,RefreshCw,AlertCircle} from 'lucide-vue-next'
-import {startInsights,insightError,insightErrorTitle,insightBusy,foregroundAiBusy,refreshInsights,dismissInsightError} from './ai/insights'
+import {startInsights} from './ai/insights'
 import {state,currentMember,loading,ready,refreshing,loadError,load,refreshState} from './store'
 import {isAndroid} from './platform'
 import {installAndroidInteraction} from './lib/android-interaction'
@@ -81,15 +81,6 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     <div v-if="loadError" class="action-message action-error refresh-error" role="alert">
      <span>刷新失败，仍显示上次读取的数据。{{loadError}}</span><button class="button secondary" :disabled="refreshing" @click="load">重试</button>
     </div>
-    <div v-if="insightError" class="insight-global-error" role="alert">
-     <AlertCircle :size="20" aria-hidden="true"/>
-     <div><strong>{{insightErrorTitle}}</strong><p>{{insightError}}</p></div>
-     <div class="insight-error-actions">
-      <button class="button secondary" :disabled="insightBusy||foregroundAiBusy" @click="refreshInsights()">重试分析</button>
-      <RouterLink class="button secondary" to="/settings?section=ai">连接设置</RouterLink>
-      <button class="icon-button" aria-label="关闭 AI 分析提示" @click="dismissInsightError">×</button>
-     </div>
-    </div>
     <RouterView/>
    </template>
   </main>
@@ -101,4 +92,3 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
   <ConfirmationHost/><ActionFeedback/>
  </div>
 </template>
-<style scoped>.insight-global-error{display:flex;align-items:flex-start;gap:12px;margin-bottom:16px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}.insight-global-error>svg{color:var(--amber);flex-shrink:0;margin-top:3px}.insight-global-error>div:first-of-type{flex:1;min-width:0}.insight-global-error strong{font-size:14px}.insight-global-error p{font-size:13px;color:var(--muted);line-height:1.65;margin:4px 0 0;overflow-wrap:anywhere}.insight-error-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.insight-error-actions .button{font-size:13px}@media(max-width:767px){.insight-global-error{flex-wrap:wrap}.insight-error-actions{margin-left:32px}}</style>

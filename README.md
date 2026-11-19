@@ -6,7 +6,7 @@
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前应用版本：v1.13.0** · 开发迭代中 · **MIT License**
+**当前应用版本：v1.13.1** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 

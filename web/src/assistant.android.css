@@ -1,0 +1,23 @@
+.android-assistant .ai-empty.has-welcome-art {
+  gap: 16px;
+  margin: 12px auto 16px;
+}
+
+.android-assistant .ai-welcome-art {
+  max-height: 134px;
+  padding: 10px;
+}
+
+.android-keyboard .android-assistant .ai-empty.has-welcome-art {
+  display: block;
+  margin: 4px 0 8px;
+}
+
+.android-keyboard .android-assistant .ai-welcome-art {
+  display: none;
+}
+
+.android-assistant .ai-composer-frame .android-dictation.is-listening {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}

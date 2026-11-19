@@ -2,13 +2,14 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
-import {MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,Mic,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
+import {MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
 import type {WriteMode} from '../ai/daily'
 import {attachmentAccept,prepareAttachment} from '../ai/attachments'
 import type {PreparedAttachment} from '../ai/attachments'
 import {fixedAiConnectionNames} from '../ai/config'
-import {cancelSpeech,isAndroid,stopSpeech,transcribeSpeech} from '../platform'
+import {isAndroid} from '../platform'
+import AndroidDictation from '../components/AndroidDictation.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
 import AiHouseholdTools from '../components/AiHouseholdTools.vue'
 import type {HouseholdReceipt} from '../ai/household'
@@ -27,6 +28,7 @@ import type {AiReceipt} from '../ai/business'
 import type {DailyConversation} from '../ai/history'
 import {confirmAction} from '../lib/confirm'
 import homeOrganizer from '../assets/home-tray-line-art.webp'
+import setupArt from '../assets/home-shelf-line-art.webp'
 import welcomeArt from '../assets/assistant-basket.webp'
 import attachmentArt from '../assets/assistant-attachments.webp'
 
@@ -35,12 +37,12 @@ const route=useRoute(),router=useRouter()
 const writeMode=ref<WriteMode>('approve')
 try{if(localStorage.getItem('household-assistant-write-mode')==='direct')writeMode.value='direct'}catch{/* Use the default when local preferences are unavailable. */}
 watch(writeMode,value=>{try{localStorage.setItem('household-assistant-write-mode',value)}catch{/* The selection still applies to this session. */}})
-const ai=useDailyAi(props.mode,{unified:true,writeMode:()=>writeMode.value})
-const {loading,support,profile,config,taskMode,canSelectModel,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy:assistantBusy,canSend:assistantCanSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup,queryEnabled,generation,queryPageBusy,answerMessageId,queryTiming,organizerAvailable}=ai
+const ai=useDailyAi(props.mode,{unified:true,preferInitialMode:isAndroid,writeMode:()=>writeMode.value})
+const {retryInput,loading,support,profile,config,taskMode,canSelectModel,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy:assistantBusy,canSend:assistantCanSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup,queryEnabled,generation,queryPageBusy,answerMessageId,queryTiming,organizerAvailable}=ai
 const connectionTester=useAiConnectionTest()
 const {result:connectionTest,controller:testing,elapsed:testElapsed,label:testLabel}=connectionTester
 const busy=computed(()=>assistantBusy.value||!!testing.value),canSend=computed(()=>assistantCanSend.value&&!testing.value)
-async function testConnection(){toolsOpen.value=false;if(!profile.value||busy.value||pending.value)return;await connectionTester.run(profile.value)}
+async function testConnection(){if(!profile.value||busy.value||pending.value)return;await connectionTester.run(profile.value)}
 watch(profile,()=>connectionTester.clear())
 const {text:answerText,status:answerStatus,error:answerError}=ai.answer
 const {householdPending,householdReceipts}=ai
@@ -74,8 +76,8 @@ const attachmentOpen=ref(false),modeOpen=ref(false),fileInput=ref<HTMLInputEleme
 const files=ref<Array<{source:File;prepared:PreparedAttachment}>>([]),reading=ref(false),composerError=ref('')
 const reviewPages=ref<Record<string,number>>({})
 const reviewPageSize=12
-const listening=ref(false),systemSpeech=ref(false)
-let fileBatch=0,speechBatch=0
+const listening=ref(false)
+let fileBatch=0
 const attachmentService=computed(()=>{
  const selected=profile.value
  return selected?(fixedAiConnectionNames(config.value?.profiles??[]).get(selected.id)??selected.name):''
@@ -105,22 +107,8 @@ async function chooseFiles(event:Event){
  reading.value=false
 }
 function resetAttachments(){fileBatch++;files.value=[];reading.value=false;composerError.value=''}
-async function dictate(system=false){
- if(listening.value){if(!system)await stopSpeech();return}
- const round=++speechBatch
- listening.value=true;composerError.value='';systemSpeech.value=false
- try{
-  const {text:spoken}=await transcribeSpeech(system)
-  if(round===speechBatch&&spoken.trim()){
-   text.value=[text.value.trimEnd(),spoken.trim()].filter(Boolean).join(' ').slice(0,12000)
-   focusComposer()
-  }
- }catch(failure){
-  if(round!==speechBatch)return
-  const code=(failure as {code?:string})?.code
-  if(code==='system_required')systemSpeech.value=true
-  else composerError.value=code==='permission'?'请允许麦克风权限，也可以继续用键盘。':code==='unavailable'?'手机暂时没有可用的语音识别。可继续键入。':'没有听清，可以再说一次。'
- }finally{if(round===speechBatch)listening.value=false}
+function acceptSpeech(spoken:string){
+ text.value=[text.value.trimEnd(),spoken].filter(Boolean).join(' ').slice(0,12000)
 }
 const phaseText=computed(()=>({idle:'',loading:'正在读取本机聊天…',thinking:networkStatus.value==='waiting'?'正在等待 AI 服务回复…':networkStatus.value==='validating'?'正在校验完整回复…':'正在准备 AI 请求…',querying:'正在检索本机物品…',answering:answerStatus.value==='receiving'?'正在整理查询回答…':'正在等待 AI 概括查询结果…',previewing:operationDraft.value?'正在检查操作内容…':'正在检查登记内容…',committing:operationDraft.value?'正在执行操作，请稍候…':'正在登记，请稍候…',checking:'正在核对数据库回执…',undoing:'正在撤销这批操作…',saving:'正在保存本机聊天…'}[phase.value]))
 const connectionReady=computed(()=>!!profile.value?.has_key&&!!profile.value.model)
@@ -165,7 +153,7 @@ function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update
 function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已归档 ${receipt.items.length} 条物品`:receipt.mode==='organize'?`已保存 ${receipt.items.length} 条物品、${receipt.summary.reminders} 条事项、${receipt.summary.lists} 张清单`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
 const metadataText=(row:Record<string,unknown>)=>`${({location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'} as Record<string,string>)[String(row.kind)]||'资料'}：${String(row.value)}`
 function syncTaskRoute(){const task=taskMode.value==='daily'?undefined:taskMode.value;if(route.path==='/assistant'&&route.query.task!==task){const query:LocationQueryRaw={...route.query,task};if(!startOpen.value&&!organizerIntent())delete query.start;void router.replace({path:route.path,query})}}
-async function fresh(mode:AiMode=taskMode.value){toolsOpen.value=false;if(busy.value||pending.value||importPending.value){syncTaskRoute();return}resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
+async function fresh(mode:AiMode='daily'){toolsOpen.value=false;if(busy.value||pending.value||importPending.value){syncTaskRoute();return}resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function selectConversation(id:string){if(importPending.value)return;resetAttachments();await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function clear(){if(busy.value)return;if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return;await ai.clearHistory();focusComposer()}
 async function removeConversation(conversation:DailyConversation){
@@ -195,7 +183,7 @@ watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=
 },{flush:'post'})
 onMounted(()=>{window.addEventListener('household-focus-assistant',requestComposerFocus);window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(typeof route.query.prompt==='string')text.value=route.query.prompt;if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
 onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
-onBeforeUnmount(()=>{fileBatch++;speechBatch++;if(listening.value)void cancelSpeech();window.removeEventListener('household-focus-assistant',requestComposerFocus);window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
+onBeforeUnmount(()=>{testing.value?.abort();fileBatch++;window.removeEventListener('household-focus-assistant',requestComposerFocus);window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
 watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
 watch([()=>messages.value.length,()=>visibleReviews.value.length,phase],async()=>{await nextTick();end.value?.scrollIntoView({block:'nearest',behavior:'auto'})})
 async function markAnswerVisible(){
@@ -210,7 +198,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
 </script>
 
 <template>
- <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup}" aria-label="AI 助手对话" :aria-busy="loading">
+ <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid}" aria-label="AI 助手对话" :aria-busy="loading">
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div><img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
@@ -229,9 +217,9 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       <button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button>
      </div>
     </header>
-    <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
+
     <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
-     <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length,'has-welcome-art':!isSetup&&!messages.length}">
+     <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length,'has-welcome-art':!messages.length}">
       <div class="ai-welcome-copy">
       <template v-if="!connectionReady">
        <h3>{{profile?.has_key?'选择模型，开始对话':'先连接 AI 服务'}}</h3>
@@ -249,7 +237,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
        </div>
       </template>
       </div>
-      <img v-if="!isSetup&&!messages.length" class="ai-welcome-art" :src="welcomeArt" width="648" height="550" alt="" decoding="async"/>
+      <img v-if="!messages.length" class="ai-welcome-art" :src="isOrganize?homeOrganizer:isSetup?setupArt:welcomeArt" width="648" height="550" alt="" decoding="async"/>
      </div>
      <AiInsights v-if="!isSetup" @question="inventoryExample"/>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
@@ -301,8 +289,13 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
      <strong>导入结果待核对</strong><p>{{importPending.marker.content}}</p>
      <footer><button type="button" class="button secondary" @click="ai.retryImport(true)">关闭待核对请求</button><button type="button" class="button primary" @click="ai.retryImport()">核对结果</button></footer>
     </section>
-  <div v-if="error" class="action-message action-error ai-error" role="alert"><AlertCircle :size="18" aria-hidden="true"/><span>{{error}}</span><button v-if="!busy" class="button secondary" @click="pending?ai.retryPending():ai.init()">{{pending?(pending.operation?'重新核对操作结果':'重新核对登记结果'):'重新读取'}}</button></div>
+  <div v-if="error" class="ai-error action-message action-error" role="alert">
+   <div><AlertCircle :size="18" aria-hidden="true"/><span>{{error}}</span></div>
+   <button v-if="!busy&&pending" class="button secondary" @click="ai.retryPending()">重新核对结果</button>
+   <button v-else-if="retryInput&&text.trim()===retryInput&&canSubmit" class="button secondary" @click="send">重试此条消息</button>
+  </div>
   <p v-if="notice" class="ai-notice" role="status">{{notice}}</p>
+  <button v-if="!error&&retryInput&&text.trim()===retryInput&&canSubmit" type="button" class="button secondary ai-retry-turn" @click="send">重试此条消息</button>
   <div v-if="pending&&!busy" class="ai-pending" role="status"><p>{{pending.operation?'有一批操作尚待核对。先确认数据库结果，再继续操作或清空聊天。取消会先核对，已执行的操作需另外撤销。':'有一批登记尚待核对。先确认它的结果，再继续登记或清空聊天。'}}</p><button class="button secondary" @click="ai.retryPending()"><RefreshCw :size="16" aria-hidden="true"/>{{pending.operation?'重新核对操作结果':'重新核对登记结果'}}</button></div>
     <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
@@ -318,12 +311,11 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
        :placeholder="isSetup?'补充房间、位置或物品…':'想查什么，或记一笔？'" :readonly="busy||(!canSend&&!canAttach)" aria-describedby="ai-message-hint" @keydown="shortcut"/>
       <p v-if="reading||listening" class="ai-composer-note" role="status">{{reading?'正在读取附件…':'正在听写…'}}</p>
       <p v-if="composerError" class="ai-composer-note field-error" role="alert">{{composerError}}</p>
-      <div v-if="systemSpeech" class="ai-composer-note ai-system-speech"><span>系统听写可能使用联网语音服务。</span><button class="button secondary" type="button" @click="dictate(true)">使用系统听写</button></div>
       <div class="ai-composer-actions">
        <button v-if="!isSetup" type="button" class="icon-button ai-composer-icon" aria-label="添加图片或文件" title="添加图片或文件" :disabled="!canAttach||reading" @click="attachmentOpen=true"><Plus :size="22" aria-hidden="true"/></button>
        <button v-if="!isSetup" type="button" class="ai-write-mode" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
        <AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
-       <button v-if="isAndroid&&connectionReady" type="button" class="icon-button ai-composer-icon" :class="{'is-listening':listening}" :aria-label="listening?'结束听写':'语音输入'" :disabled="busy&&!listening" @click="dictate()"><Mic :size="20" aria-hidden="true"/></button>
+       <AndroidDictation v-if="isAndroid" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
        <p id="ai-message-hint" class="sr-only">Ctrl／⌘ + Enter 发送</p>
        <button v-if="canStop" type="button" class="button primary ai-send-button" aria-label="停止" @click="ai.stop()"><Square :size="16" aria-hidden="true"/></button>
        <button v-else class="button primary ai-send-button" :disabled="!canSubmit" type="submit" aria-label="发送" title="发送"><ArrowUp :size="21" aria-hidden="true"/></button>
@@ -334,6 +326,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
   </div>
   <Modal v-if="toolsOpen" title="助手工具" @close="toolsOpen=false">
    <div class="assistant-tools"><button class="button secondary" aria-label="开始家庭整理" :disabled="busy||!!pending" @click="toolsOpen=false;openOrganizer()"><MessageSquareText :size="19" aria-hidden="true"/>家庭整理</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="19" aria-hidden="true"/>新对话</button><button class="button secondary ai-legacy-setup" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="19" aria-hidden="true"/>整理房间与柜层</button><button class="button secondary ai-test-connection" :disabled="busy||!!pending||!connectionReady" @click="testConnection"><PlugZap :size="19" aria-hidden="true"/>测试连接</button><RouterLink class="button secondary" to="/settings?section=ai" @click="toolsOpen=false"><Settings2 :size="19" aria-hidden="true"/>连接设置</RouterLink></div>
+    <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
    <p v-if="latestModel" class="muted small">上轮模型 <span class="ai-message-model">{{latestModel}}</span></p>
    <p v-if="lastTiming&&!busy" class="muted small">最近一次请求 {{(lastTiming.total_ms/1000).toFixed(1)}} 秒<span v-if="queryTiming"> · 本机检索 {{(queryTiming.local_ms/1000).toFixed(2)}} 秒</span></p>
   </Modal>

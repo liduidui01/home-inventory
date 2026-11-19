@@ -4,7 +4,7 @@
 .assistant-main>.page-header{flex-shrink:0;min-height:44px;margin:0 auto 12px;gap:12px;width:100%;max-width:1260px}
 .assistant-main .page-heading{min-width:0;flex:1}.assistant-main .page-heading h1{font-size:24px;margin:0}.assistant-main .page-heading>p{display:none}
 .global-search-trigger.assistant-trigger{text-decoration:none}.manual-search-trigger{min-width:44px;min-height:44px;color:var(--muted)}
-.assistant-main>.demo-note,.assistant-main>.refresh-error,.assistant-main>.insight-global-error{flex-shrink:0;max-height:28vh;overflow-y:auto;margin:0 0 8px}
+.assistant-main>.demo-note,.assistant-main>.refresh-error{flex-shrink:0;max-height:28vh;overflow-y:auto;margin:0 0 8px}
 .assistant-main>.page-state{overflow-y:auto}
 .assistant-main .ai-assistant-page{display:flex;flex-direction:column;flex:1;min-height:0;width:100%;max-width:1260px!important;margin:0 auto}
 .ai-assistant-page .ai-availability{flex-shrink:0;padding:18px 20px;margin-bottom:12px}.ai-assistant-page .ai-availability h3{font-size:16px}.ai-assistant-page .ai-availability p{margin-bottom:12px;font-size:13px}.ai-assistant-page .ai-availability .ai-guide-entry{margin:0 8px 0 0}
@@ -111,10 +111,6 @@
  .ai-assistant-page .ai-composer{padding:0 8px 8px}
  .ai-assistant-page .ai-composer-frame{padding:4px 6px;border-radius:16px}
 }
-@media(max-width:767px) and (max-height:550px){
- .ai-assistant-page .ai-empty.has-welcome-art{display:block;margin:6px 0}
- .ai-welcome-art,.ai-assistant-page .ai-availability-image{display:none}
-}
 @media(max-height:450px){
  .ai-assistant-page .ai-empty{margin:8px 0}
  .ai-assistant-page .ai-composer-frame textarea{min-height:40px;height:40px}
@@ -182,3 +178,11 @@
  .ai-write-mode span{display:none}
  .ai-attachments-list{max-height:84px}
 }
+
+.ai-assistant-page .ai-error { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 8px; }
+.ai-assistant-page .ai-error > div { display: flex; align-items: flex-start; gap: 8px; width: 100%; }
+.ai-assistant-page .ai-error svg { flex: none; }
+.ai-assistant-page .ai-error span { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.ai-assistant-page .ai-connection-result > div { flex-wrap: wrap; }
+
+.ai-assistant-page .ai-transcript > .ai-retry-turn { width: fit-content; margin: 0 0 12px; }

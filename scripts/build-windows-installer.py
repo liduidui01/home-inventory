@@ -48,8 +48,9 @@ def main():
         if not (args.wix_bin/name).is_file():
             raise RuntimeError('找不到 WiX 3.14 构建工具：'+name)
 
-    private_test = manifest.get('private_ai_defaults') is True
-    build = ROOT/('.release/installer-private-test' if private_test else '.release/installer')
+    if manifest.get('private_ai_defaults') is not True:
+        raise RuntimeError('请先使用 --no-archive 构建含预置连接的正式载荷')
+    build = ROOT/'.release/installer'
     payload = build/'payload'
     if payload.exists():
         if (payload/'data').exists() and any((payload/'data').iterdir()):
@@ -112,8 +113,7 @@ def main():
     rtf.write_text('{\\rtf1\\ansi\\deff0 '+escaped+'}', encoding='ascii')
     distribution = ROOT/'dist'/f'v{BUILDER.VERSION}'
     distribution.mkdir(parents=True, exist_ok=True)
-    label = '-小范围测试' if private_test else ''
-    msi = distribution/f'家中物品-安装包-Windows-x64-v{BUILDER.VERSION}{label}.msi'
+    msi = distribution/f'家中物品-安装包-Windows-x64-v{BUILDER.VERSION}.msi'
     # Native CAB creation is unreliable against WSL's UNC share. Compile on a
     # Windows local temporary disk and copy only the completed MSI back.
     script = r"""

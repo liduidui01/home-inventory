@@ -47,13 +47,13 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.13.0/家中物品-安装包-Android-arm64-v8a-v1.13.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.13.1/家中物品-安装包-Android-arm64-v8a-v1.13.1.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.13.0/家中物品-安装包-Windows-x64-v1.13.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.13.1/家中物品-安装包-Windows-x64-v1.13.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -98,11 +98,11 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
 
-## v1.13.0 对话与附件验收
+## v1.13.1 助手与正式安装包
 
-`python3 test/order_import.py` 验证 PHP 导入与回执。`python3 test/v121_frontend.py --assistant-flow` 验证使用合成模型的桌面助手操作。加 `--android-web .release/android-web` 验证同一流程和安卓底栏、模拟听写。用本地 Android 工具链运行 `:app:testReleaseUnitTest` 验证原生导入和旧数据库行为。
+两端从已有 `.private/ai-defaults-v1.12.4.json` 读取预置 Cherry 与 HX，亦可用构建参数 `--private-ai-defaults` 指向其他本机输入。Windows 使用 `--no-archive` 生成正式 MSI 载荷。安卓第一次构建使用 `python3 scripts/build-android.py --online` 获得固定版本的 Vosk 和 JNA，之后可离线重建。脚本校验 Vosk 中文模型归档的 SHA-256 和产物中的原生库及 16 KB 页对齐。原签名材料和私有连接输入留在本机。
 
-只有经授权构建小范围自用包时才传入 `--private-ai-defaults`。Windows 为额外载荷指定 `--no-archive`，打包 MSI 时给 `build-windows-installer.py` 传入 `--payload .release/windows-private-test/家中物品`。两端普通构建与小范围测试构建按各自明确命名交付。
+使用 `python3 test/v121_frontend.py --assistant-flow` 验证附件与读写，用 `--startup-flow` 验证启动抢占、保留输入和局部错误。加 `--android-web .release/android-web` 使用安卓网页产物。原生测试见 [版本验收](V1.13.1.md)。
 
 ## v1.12.6 应用标志与前端验收
 

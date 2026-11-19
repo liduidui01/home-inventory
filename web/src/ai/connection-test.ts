@@ -3,7 +3,7 @@ import {aiCommand} from './native'
 import {buildStructuredRequest,parseAiResponse} from './protocol'
 import {AiError,aiMessage} from './errors'
 import type {AiErrorCode} from './errors'
-import {foregroundAiBusy,pauseInsights} from './insights'
+import {acquireForegroundAi,pauseInsights} from './insights'
 import {newAiId} from './history'
 import type {AiProfile,AiRawResponse} from './types'
 
@@ -16,7 +16,7 @@ export function useAiConnectionTest(){
  function clear(){if(controller.value)return;result.value=null}
  async function run(profile:AiProfile,signature=JSON.stringify(profile)){
   if(controller.value||closed||!profile.has_key||!profile.model)return false
-  const abort=new AbortController();controller.value=abort;foregroundAiBusy.value=true
+  const abort=new AbortController();controller.value=abort;const release=acquireForegroundAi()
   const current:ConnectionTest={state:'pending',id:profile.id,signature,startedAt:performance.now(),elapsedMs:0,detail:'只发送固定内容，未发送库存。'}
   result.value=current
   timer=setInterval(()=>{if(result.value)result.value.elapsedMs=performance.now()-current.startedAt},100)
@@ -24,7 +24,7 @@ export function useAiConnectionTest(){
    await pauseInsights();if(abort.signal.aborted)throw new AiError('cancelled')
    const request=buildStructuredRequest(profile,[{role:'user',content:'这是连接测试。'}],
     '只输出这个完整 JSON 对象，不加 Markdown 或其他文字：{"version":1,"action":"ask","reply":"连接正常","document":null}')
-   const response=await aiCommand<AiRawResponse>('chat.generate',{profile_id:profile.id,request_id:newAiId('test'),purpose:'intent',request},{signal:abort.signal})
+   const response=await aiCommand<AiRawResponse>('chat.generate',{profile_id:profile.id,request_id:newAiId('test'),purpose:'intent',request},{drainOnAbort:true,signal:abort.signal})
    if(abort.signal.aborted)throw new AiError('cancelled')
    const reply=parseAiResponse(profile.protocol,response.response,'daily')
    if(reply.action!=='ask'||reply.reply!=='连接正常')throw new AiError('invalid_response')
@@ -40,7 +40,7 @@ export function useAiConnectionTest(){
    }
    return false
   }
-  finally{if(result.value)result.value.elapsedMs=performance.now()-current.startedAt;clearInterval(timer);timer=undefined;controller.value=undefined;foregroundAiBusy.value=false}
+  finally{if(result.value)result.value.elapsedMs=performance.now()-current.startedAt;clearInterval(timer);timer=undefined;controller.value=undefined;release()}
  }
  onBeforeUnmount(()=>{closed=true;controller.value?.abort();clearInterval(timer)})
  return {result,controller,elapsed,label,clear,run}

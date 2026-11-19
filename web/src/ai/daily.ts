@@ -1,4 +1,4 @@
-import {foregroundAiBusy,pauseInsights,insightPreferences} from './insights'
+import {acquireForegroundAi,pauseInsights,insightPreferences} from './insights'
 import {prepareAiDocument,parseHouseholdIntent,readHouseholdPlan,previewHousehold,commitHousehold,receiptHousehold,undoHousehold,cancelHousehold,queryHousehold,managementPage} from './household'
 import type {HouseholdPending,HouseholdReceipt} from './household'
 import {confirmAction} from '../lib/confirm'
@@ -41,7 +41,7 @@ function historyCommand<T=unknown>(action:'history.load'|'history.save'|'history
 }
 
 /** A page-local coordinator. Only database receipts can produce a saved result. */
-export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;writeMode?:()=>WriteMode}={}){
+export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;preferInitialMode?:boolean;writeMode?:()=>WriteMode}={}){
  const taskMode=ref<AiMode>(initialMode),config=ref<AiConfig|null>(null)
  const loading=ref(true),support=ref<AiSupport|null>(null),profile=ref<AiProfile|null>(null)
  const history=ref<DailyHistory>({version:2,conversations:[]}),currentId=ref('')
@@ -91,13 +91,17 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   return null
  })
  const busy=computed(()=>loading.value||phase.value!=='idle')
- const unwatchBusy=watch(busy,value=>{foregroundAiBusy.value=value},{immediate:true,flush:'sync'})
+ const unwatchBusy=watch(busy,(value,_,cleanup)=>{if(value)cleanup(acquireForegroundAi())},{immediate:true,flush:'sync'})
  const canStop=computed(()=>['thinking','querying','answering','previewing'].includes(phase.value))
  const historyReady=ref(false)
  let disposed=false,epoch=0,work=0,requestId='',activeConversation:DailyConversation|null=null
  let saveTail:Promise<unknown>=Promise.resolve(),contextRead:Promise<void>|undefined,receiptRead:Promise<void>|undefined
  let refreshTimer:ReturnType<typeof setTimeout>|undefined
  let deletingConversation=false
+ const retryInput=ref('')
+ let activeInput=''
+ let stoppedMessageId=''
+ let generationFinished:Promise<unknown>|undefined
  function unresolvedAction(marker:DailyMessage){
   if(!marker.action_id||!marker.content||(generation.value&&marker.generation!==generation.value))return false
   const state=receipts.value[marker.action_id]?.state
@@ -144,8 +148,10 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   if(disposed||!canStop.value)return
   epoch++;cancelNetwork();answer.stop()
   const message=activeOperation?'已停止操作预览，家庭数据没有变化。':activeQuery?'已停止本次回答，本机查询结果仍保留，家庭数据没有变化。':'已停止本次请求，未开始登记。'
-  if(!activeQuery&&activeConversation&&!(taskMode.value!=='daily'&&setupDraft.value)){boundary(activeConversation,message);remember()}
-  phase.value='idle';notice.value=message;error.value=''
+  const hasBoundary=!activeQuery&&activeConversation&&!(taskMode.value!=='daily'&&setupDraft.value)
+  if(hasBoundary&&activeConversation){boundary(activeConversation,message);remember()}
+  retryInput.value=activeInput
+  phase.value='idle';notice.value=hasBoundary?'':message;error.value=''
  }
  function invalidated(next:string){
   const old=generation.value;generation.value=next
@@ -171,6 +177,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   if(disposed||!canSelectModel.value)return false
   const owned=++work,token=++epoch;phase.value='saving';error.value='';notice.value=''
   try{
+   await pauseInsights();await generationFinished
    const existing=config.value?.profiles.find(value=>value.id===choice.profile_id)
    if(!existing)throw new AiError('invalid_configuration')
    const selected=normalizeAiProfile({...existing,model:choice.model,reasoning:choice.reasoning})
@@ -191,6 +198,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   const owned=++work,token=++epoch
   phase.value='loading';error.value='';notice.value=''
   try{
+   await pauseInsights();await generationFinished
    const result=await aiCommand<{config?:unknown}>('models.list',{profile_id:profileId})
    if(!alive(token))return false
    if(result.config===undefined)await refreshConfig()
@@ -283,7 +291,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   if(pending.value||householdPending.value||importPending.value){notice.value='请先核对上一批登记结果，再开始新对话。';return}
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
   answerMessageId.value='';queryTiming.value=null
-  error.value='';notice.value=''
+  error.value='';notice.value='';retryInput.value='';stoppedMessageId=''
   if(current.value?.messages.length===0&&!current.value.draft){
    if(current.value.mode!==chosen){current.value.mode=chosen;taskMode.value=chosen;setupPreview.value=null;setupReview.value=null;remember()}
    return
@@ -300,7 +308,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
   answerMessageId.value='';queryTiming.value=null
   taskMode.value=target?.mode??'daily';currentId.value=target?.id??''
-  error.value='';notice.value='';setupPreview.value=null;setupReview.value=null
+  error.value='';notice.value='';retryInput.value='';stoppedMessageId='';setupPreview.value=null;setupReview.value=null
  }
  async function refreshSelectedConversation(){
   await refreshReceipts();await refreshHouseholdResults()
@@ -812,7 +820,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   const owned=++work,token=++epoch;phase.value='loading';error.value='';notice.value=''
   try{
    const usesAI=files.some(file=>file.prepared.kind==='extract')
-   if(usesAI){await pauseInsights();await refreshConfig()}
+   if(usesAI){await pauseInsights();await generationFinished;await refreshConfig()}
    await refreshContext();if(!alive(token))return accepted
    const selected=profile.value,gen=generation.value
    const conversation=current.value||createConversation()
@@ -876,14 +884,14 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
  async function send(text:string):Promise<boolean>{
   if(disposed||!canSend.value)return false
   const mode=options.writeMode?.()??'direct'
-  await pauseInsights()
   const input=text.trim()
   if(!input)return false
   if(input.length>12000){error.value='一次请填写不超过 12000 字，可分几次整理。';return false}
   const owned=++work,token=++epoch,roundStarted=performance.now();phase.value='loading';error.value='';notice.value='';activeQuery=false;activeOperation=false;answerMessageId.value='';queryTiming.value=null;operationReview.value=null;operationPreview.value=null;if(taskMode.value!=='daily')setupReview.value=null
   let accepted=false,conversation:DailyConversation|null=null
+  retryInput.value='';activeInput=input
   try{
-   await refreshConfig();await refreshContext()
+   await pauseInsights();await generationFinished;await refreshConfig();await refreshContext()
    if(!alive(token))return false
    const selected=profile.value
    if(!selected?.has_key||!selected.model)throw new AiError('invalid_configuration','请先设置 AI 连接、密钥和模型编号。')
@@ -892,29 +900,35 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
    activeConversation=conversation
    const gen=generation.value
    const knownTargets=knownOperationTargets(conversation,gen),knownIds=new Set(knownTargets.map(row=>row.id))
-   conversation.messages.push({id:newAiId('user'),role:'user',content:input,created_at:new Date().toISOString(),generation:gen,...provenance})
+   const prior=conversation.messages.at(-1)
+   if(prior?.id===stoppedMessageId&&prior.content===input&&prior.generation===gen){
+    prior.execution=provenance.execution
+   }else conversation.messages.push({id:newAiId('user'),role:'user',content:input,created_at:new Date().toISOString(),generation:gen,...provenance})
+   stoppedMessageId=''
    if(conversation.title==='新对话')conversation.title=input.slice(0,36)
    touch(conversation);accepted=true;await persist()
-   if(!alive(token))return accepted
+   if(!alive(token))return accepted&&retryInput.value!==input
    const id=newAiId('generate');requestId=id;phase.value='thinking'
    networkStatus.value='preparing';lastTiming.value=null
    const usesQueries=queryEnabled.value&&taskMode.value==='daily',intentStarted=performance.now()
    const request=usesQueries?buildAssistantRequest(selected,conversationInput(conversation,gen),context(),previousQuery(conversation,gen),{supported_operations:supportedOperations.value,known_targets:knownTargets,household_tools:householdEnabled.value,preferences:insightPreferences()}):buildAiGenerationRequest(selected,conversationInput(conversation,gen),context())
-   const response=await aiCommand<AiGenerateResponse>('chat.generate',{profile_id:selected.id,request_id:id,request},{onEvent:event=>{
+   const requestPending=aiCommand<AiGenerateResponse>('chat.generate',{profile_id:selected.id,request_id:id,request},{onEvent:event=>{
     if(!alive(token)||event.request_id!==id)return
     if(event.type==='start')networkStatus.value='waiting'
     if(event.type==='complete'){networkStatus.value='validating';lastTiming.value={...event.data.timing}}
    }})
-   if(!alive(token))return accepted
+   generationFinished=requestPending.catch(()=>{})
+   const response=await requestPending
+   if(!alive(token))return accepted&&retryInput.value!==input
    networkStatus.value='validating';lastTiming.value=response.timing===undefined?null:readAiTiming(response.timing)
    requestId=''
    if(response.request_id!==id)throw new AiError('invalid_native_response')
    const returnedModel=returnedAiModel(response.response)
    if(returnedModel&&provenance.execution)provenance.execution={...provenance.execution,model:returnedModel}
    recordAiMetric({request_id:id,profile_id:selected.id,model:selected.model,purpose:'intent',terminal:'complete',timing:lastTiming.value,bridge_ms:performance.now()-intentStarted,firstVisibleMs:null})
-   await refreshContext();if(!alive(token))return accepted
+   await refreshContext();if(!alive(token))return accepted&&retryInput.value!==input
    let draft:AiDraft
-   if(usesQueries&&householdEnabled.value){const handled=await handleHousehold(response.response,selected,conversation,gen,token,provenance,options.writeMode?mode:'approve');if(handled)return accepted}
+   if(usesQueries&&householdEnabled.value){const handled=await handleHousehold(response.response,selected,conversation,gen,token,provenance,options.writeMode?mode:'approve');if(handled)return accepted&&retryInput.value!==input}
    if(usesQueries){
     const intent=parseAssistantResponse(selected.protocol,response.response,taskMode.value)
     if(intent.action==='query'){await inventoryAnswer(conversation,selected,intent.payload,gen,provenance,token,roundStarted,performance.now()-intentStarted,input);return accepted}
@@ -932,21 +946,21 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
     // journaled. A failed correction keeps the last valid draft as reference.
     phase.value='previewing'
     const preview=await previewDaily(gen,draft.document!,taskMode.value)
-    if(!alive(token))return accepted
+    if(!alive(token))return accepted&&retryInput.value!==input
     const noNewRecords=preview.summary?.metadata===0&&preview.summary.items===0&&!(preview.summary.reminders||preview.summary.lists)&&preview.errors.every(issue=>issue.section==='document'&&issue.row===0)
     if(preview.errors.length&&!noNewRecords)throw new Error(preview.errors.map(issue=>issue.message).join('；'))
     phase.value='saving'
     const marker:DailyMessage={id:newAiId(taskMode.value==='organize'?'organizedraft':'setupdraft'),role:'assistant',content:JSON.stringify(draft),generation:gen,created_at:new Date().toISOString(),...provenance}
     conversation.messages.push(marker);touch(conversation)
     try{await persist()}catch(failure){const index=conversation.messages.findIndex(value=>value.id===marker.id);if(index>=0)conversation.messages.splice(index,1);throw failure}
-    if(!alive(token))return accepted
+    if(!alive(token))return accepted&&retryInput.value!==input
     setupPreview.value=preview;setupReview.value={id:marker.id,generation:gen,hash:preview.hash}
     notice.value=taskMode.value==='organize'?'整理草稿已生成，尚未保存。请核对物品、事项和清单，确认后整批新增。':'草稿尚未写入。请核对收纳路径，需要更正时继续描述，确认后再新增。'
     return accepted
    }
    const document=draft.document!;phase.value='previewing'
    const preview=await previewDaily(gen,document)
-   if(!alive(token))return accepted
+   if(!alive(token))return accepted&&retryInput.value!==input
    if(!preview.can_commit)throw new Error(preview.errors.map(issue=>issue.message).join('；')||'物品信息不完整，请补充后重新登记。')
    // A durable intent precedes the write, so a lost response/restart can query it.
    const actionId=newAiId('action');phase.value='saving'
@@ -955,19 +969,22 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
    // stricter. This text is never rendered or sent back to the provider.
    conversation.messages.push({id:newAiId('result'),role:'assistant',content:JSON.stringify(draft),action_id:actionId,generation:gen,created_at:new Date().toISOString(),...provenance});touch(conversation)
    await persist()
-   if(!alive(token))return accepted
+   if(!alive(token))return accepted&&retryInput.value!==input
    await commit(actionId,gen,document,preview.hash,token)
   }catch(failure){
    if(alive(token)){
     cancelNetwork()
     if(errorCode(failure)==='AI_STALE_GENERATION')await refreshContext().catch(()=>{})
     error.value=failure instanceof AiError?aiMessage(failure):businessMessage(failure)
-    if(conversation&&!activeQuery&&!activeOperation&&!(taskMode.value!=='daily'&&setupDraft.value)&&!conversation.messages.some(value=>value.action_id&&value.content)){boundary(conversation,'本次未开始登记，可重新描述物品。');remember()}
+    if(!pending.value&&!householdPending.value&&phase.value!=='saving'){
+     retryInput.value=input
+     stoppedMessageId=conversation?.messages.at(-1)?.id??''
+    }
    }
   }finally{
-   if(!disposed&&owned===work){phase.value='idle';activeConversation=null;requestId='';activeQuery=false;activeOperation=false}
+   if(!disposed&&owned===work){phase.value='idle';activeConversation=null;activeInput='';requestId='';activeQuery=false;activeOperation=false}
   }
-  return accepted
+  return accepted&&retryInput.value!==input
  }
  async function retryPending(){
   const target=pending.value;if(disposed||busy.value||!target)return
@@ -1097,9 +1114,10 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
    const document=readDailyHistory(await historyCommand('history.load'))
    if(disposed)return
    history.value=document;historyReady.value=true
-   const candidates=options.unified&&initialMode!=='daily'?document.conversations.filter(value=>value.mode===initialMode):conversations.value
+   const candidates=options.unified&&(initialMode!=='daily'||options.preferInitialMode)?document.conversations.filter(value=>value.mode===initialMode):conversations.value
    const latest=candidates[candidates.length-1]
    taskMode.value=latest?.mode??initialMode;currentId.value=latest?.id||''
+   if(options.preferInitialMode&&pending.value){const unresolved=document.conversations.find(value=>value.id===pending.value?.conversation_id);if(unresolved){taskMode.value=unresolved.mode;currentId.value=unresolved.id}}
    await refreshConfig()
    await refreshContext();restoreDailyReviews();await refreshReceipts();await refreshHouseholdResults();if(taskMode.value!=='daily')await readSetupPreview()
   }catch(failure){if(!disposed)error.value=failure instanceof AiError?aiMessage(failure):businessMessage(failure)}
@@ -1113,11 +1131,10 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   if(refreshTimer)clearTimeout(refreshTimer)
   refreshTimer=setTimeout(()=>{void refreshContext().then(()=>refreshReceipts()).then(()=>refreshHouseholdResults()).catch(failure=>{if(!disposed)error.value=businessMessage(failure)})},60)
  }
- function hidden(){if(document.hidden)stop();else scheduledRefresh()}
+ function hidden(){if(!document.hidden)scheduledRefresh()}
  const unwatch=watch(state,scheduledRefresh)
  window.addEventListener('focus',scheduledRefresh)
  document.addEventListener('visibilitychange',hidden)
- window.addEventListener('household-ai-paused',stop)
  window.addEventListener('pagehide',stop)
  // An identical full restore can leave State/ETag unchanged while rotating the
  // local AI generation. Check only the lightweight context on a visible page.
@@ -1126,11 +1143,11 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   void refreshContext().catch(()=>{/* Focus, refresh, send and undo report actionable failures. */})
  },10000)
  function dispose(){
-  disposed=true;unwatchBusy();foregroundAiBusy.value=false;epoch++;cancelNetwork();answer.dispose();unwatch();unwatchAnswer()
+  disposed=true;unwatchBusy();epoch++;cancelNetwork();answer.dispose();unwatch();unwatchAnswer()
   clearInterval(contextTimer)
   if(refreshTimer)clearTimeout(refreshTimer)
   window.removeEventListener('focus',scheduledRefresh);document.removeEventListener('visibilitychange',hidden)
-  window.removeEventListener('household-ai-paused',stop);window.removeEventListener('pagehide',stop)
+  window.removeEventListener('pagehide',stop)
  }
- return {visibleReviews,confirmReview,dismissReview,importPending,retryImport,canAttach,sendAttachments,householdPending,householdReceipts,confirmHousehold,cancelHouseholdDraft,retryHousehold,undoHouseholdResult,loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,refreshModels,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),organizerAvailable,operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,deleteConversation,deletionBlocked,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
+ return {retryInput,visibleReviews,confirmReview,dismissReview,importPending,retryImport,canAttach,sendAttachments,householdPending,householdReceipts,confirmHousehold,cancelHouseholdDraft,retryHousehold,undoHouseholdResult,loading,support,profile,config,taskMode:readonly(taskMode),history,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy,canSend,canStop,canSelectModel,selectModel,refreshModels,pending,generation,queryEnabled,queryPageBusy,queryPage,answer,answerMessageId,queryTiming,supportedOperations:readonly(supportedOperations),organizerAvailable,operationEnabled,operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,confirmOperation,cancelOperation,inspectOperation,chooseOperationTarget,init,send,stop,newConversation,selectConversation,deleteConversation,deletionBlocked,clearHistory,refreshConfig,refreshContext,refreshReceipts,retryPending,undo,dispose,flushHistory,setupDraft,setupPreview,canConfirmSetup,inspectDraft,confirmSetup,cancelDraft}
 }

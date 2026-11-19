@@ -9,22 +9,22 @@ const native=registerPlugin<AiNative>('HouseholdAi')
 type AndroidAiChannel={postMessage:(message:string)=>void;addEventListener:(type:'message',listener:(event:MessageEvent)=>void)=>void}
 type AiWindow=Window&{householdAiNative?:AndroidAiChannel;CefSharp?:{BindObjectAsync?:(name:string)=>Promise<unknown>;PostMessage?:(message:string)=>void};householdAi?:{invoke:(json:string)=>Promise<string>}}
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)
-export interface AiCommandOptions {onEvent?:(event:AiStreamEvent)=>void;signal?:AbortSignal}
+export interface AiCommandOptions {onEvent?:(event:AiStreamEvent)=>void;signal?:AbortSignal;drainOnAbort?:boolean}
 interface Pending {resolve:(reply:string)=>void;reject:(error:AiError)=>void;timer:ReturnType<typeof setTimeout>;reader?:AiEventReader;cleanup:()=>void}
 const pending=new Map<string,Pending>()
 function removePending(id:string,request:Pending){pending.delete(id);clearTimeout(request.timer);request.cleanup()}
 function cancelNative(reader?:AiEventReader){if(reader)void aiCommand('chat.cancel',{request_id:reader.requestId}).catch(()=>{})}
 // Legacy invoke bridges have no message waiter to abort. Ignore their late reply,
 // and cancel the same native request rather than waiting for its network timeout.
-function invokeReply(invoke:()=>Promise<string>,reader?:AiEventReader,signal?:AbortSignal):Promise<string>{
+function invokeReply(invoke:()=>Promise<string>,reader?:AiEventReader,signal?:AbortSignal,drainOnAbort=false):Promise<string>{
  if(!signal)return invoke()
  if(signal.aborted)return Promise.reject(new AiError('cancelled'))
  return new Promise((resolve,reject)=>{
   let settled=false
   const finish=(value:string|unknown,failed=false)=>{if(settled)return;settled=true;signal.removeEventListener('abort',abort);if(failed)reject(value);else resolve(value as string)}
-  const abort=()=>{finish(new AiError('cancelled'),true);cancelNative(reader)}
+  const abort=()=>{cancelNative(reader);if(!drainOnAbort)finish(new AiError('cancelled'),true)}
   signal.addEventListener('abort',abort,{once:true})
-  if(signal.aborted){abort();return}
+  if(signal.aborted){finish(new AiError('cancelled'),true);return}
   try{invoke().then(value=>finish(value),error=>finish(error,true))}catch(error){finish(error,true)}
  })
 }
@@ -41,7 +41,7 @@ function acceptNative(detail:unknown){
  removePending(detail.id,request);request.resolve(detail.reply)
 }
 function cancelPending(){const waiting=[...pending.values()];pending.clear();for(const request of waiting){clearTimeout(request.timer);request.cleanup();request.reject(new AiError('cancelled'))}}
-function messageReply(prefix:string,action:AiAction,reader:AiEventReader|undefined,signal:AbortSignal|undefined,post:(id:string)=>void):Promise<string>{
+function messageReply(prefix:string,action:AiAction,reader:AiEventReader|undefined,signal:AbortSignal|undefined,post:(id:string)=>void,drainOnAbort=false):Promise<string>{
  if(signal?.aborted)return Promise.reject(new AiError('cancelled'))
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes)
  const id=prefix+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
@@ -53,17 +53,18 @@ function messageReply(prefix:string,action:AiAction,reader:AiEventReader|undefin
   },timeout)
   const abort=()=>{
    const request=pending.get(id);if(!request)return
-   removePending(id,request);reject(new AiError('cancelled'));cancelNative(reader)
+   if(!drainOnAbort){removePending(id,request);reject(new AiError('cancelled'))}
+   cancelNative(reader)
   }
   pending.set(id,{resolve,reject,timer,reader,cleanup:()=>signal?.removeEventListener('abort',abort)})
   signal?.addEventListener('abort',abort,{once:true})
-  if(signal?.aborted){abort();return}
+  if(signal?.aborted){removePending(id,pending.get(id)!);reject(new AiError('cancelled'));return}
   try{post(id)}catch{const request=pending.get(id);if(request)removePending(id,request);reject(new AiError('unavailable'))}
  })
 }
 let listening=false
 let androidListening=false
-function androidMessage(channel:AndroidAiChannel,action:AiAction,body:unknown,reader?:AiEventReader,signal?:AbortSignal):Promise<string>{
+function androidMessage(channel:AndroidAiChannel,action:AiAction,body:unknown,reader?:AiEventReader,signal?:AbortSignal,drainOnAbort=false):Promise<string>{
  if(window.self!==window.top)throw new AiError('unauthorized')
  if(!androidListening){
   channel.addEventListener('message',event=>{
@@ -71,13 +72,11 @@ function androidMessage(channel:AndroidAiChannel,action:AiAction,body:unknown,re
    acceptNative(detail)
   })
   window.addEventListener('pagehide',cancelPending)
-  window.addEventListener('household-ai-paused',cancelPending)
-  if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelPending()})
   androidListening=true
  }
- return messageReply('android_',action,reader,signal,id=>channel.postMessage(JSON.stringify({id,request:{action,body}})))
+ return messageReply('android_',action,reader,signal,id=>channel.postMessage(JSON.stringify({id,request:{action,body}})),drainOnAbort)
 }
-function cefMessage(host:AiWindow,action:AiAction,body:unknown,reader?:AiEventReader,signal?:AbortSignal):Promise<string>{
+function cefMessage(host:AiWindow,action:AiAction,body:unknown,reader?:AiEventReader,signal?:AbortSignal,drainOnAbort=false):Promise<string>{
  if(window.self!==window.top)throw new AiError('unauthorized')
  if(!listening){
   window.addEventListener('household-ai-response',event=>{
@@ -87,7 +86,7 @@ function cefMessage(host:AiWindow,action:AiAction,body:unknown,reader?:AiEventRe
   window.addEventListener('pagehide',cancelPending)
   listening=true
  }
- return messageReply('cef_',action,reader,signal,id=>host.CefSharp!.PostMessage!(JSON.stringify({channel:'household-ai-v1',id,request:JSON.stringify({action,body})})))
+ return messageReply('cef_',action,reader,signal,id=>host.CefSharp!.PostMessage!(JSON.stringify({channel:'household-ai-v1',id,request:JSON.stringify({action,body})})),drainOnAbort)
 }
 /** Only the native bridge may contact a provider or persist credentials. */
 export async function aiCommand<T=unknown>(action:AiAction,body?:unknown,options?:AiCommandOptions):Promise<T>{
@@ -98,17 +97,17 @@ export async function aiCommand<T=unknown>(action:AiAction,body?:unknown,options
   let content:string
   if(isAndroid){
    const channel=(window as AiWindow).householdAiNative
-   content=channel?await androidMessage(channel,action,body,reader,options?.signal):await invokeReply(async()=>(await native.invoke({action,body})).content,reader,options?.signal)
+   content=channel?await androidMessage(channel,action,body,reader,options?.signal,options?.drainOnAbort):await invokeReply(async()=>(await native.invoke({action,body})).content,reader,options?.signal,options?.drainOnAbort)
   }
   else{
    const host=window as AiWindow
    if(!host.CefSharp)throw new AiError('unavailable')
-   if(typeof host.CefSharp.PostMessage==='function')content=await cefMessage(host,action,body,reader,options?.signal)
+   if(typeof host.CefSharp.PostMessage==='function')content=await cefMessage(host,action,body,reader,options?.signal,options?.drainOnAbort)
    else{
     if(!host.CefSharp.BindObjectAsync)throw new AiError('unavailable')
     try{await host.CefSharp.BindObjectAsync('householdAi')}catch{throw new AiError('unavailable')}
     if(!host.householdAi)throw new AiError('unavailable')
-    content=await invokeReply(()=>host.householdAi!.invoke(JSON.stringify({action,body})),reader,options?.signal)
+    content=await invokeReply(()=>host.householdAi!.invoke(JSON.stringify({action,body})),reader,options?.signal,options?.drainOnAbort)
    }
   }
   if(options?.signal?.aborted)throw new AiError('cancelled')

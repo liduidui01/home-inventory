@@ -4,7 +4,7 @@ import {Bot,Layers3,MessageCircle,Plus,Trash2,RefreshCw,ArrowLeft,ArrowRight,Che
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import AiHabitProfile from './AiHabitProfile.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
-import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,foregroundAiBusy} from '../ai/insights'
+import {pauseInsights,markInsightConnectionTested,invalidateInsightTests,acquireForegroundAi} from '../ai/insights'
 import AiGuide from './AiGuide.vue'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 import {aiCommand,getAiSupport} from '../ai/native'
@@ -18,7 +18,7 @@ const emit=defineEmits<{busy:[value:boolean]}>()
 const addServices=['deepseek','openai','custom'] as const
 const serviceLabel={deepseek:'DeepSeek 官方',openai:'ChatGPT（OpenAI API）',custom:'自定义中转站'}
 const busy=ref(false),support=ref<AiSupport>(),loaded=ref(false),profiles=ref<AiProfileDraft[]>([]),activeId=ref<string|null>(null),editingId=ref(''),saved=ref<AiConfig>(),error=ref(''),message=useSuccessMessage(),models=ref<AiModel[]>([]),modelNotice=ref('')
-watch(busy,value=>{foregroundAiBusy.value=value},{flush:'sync'})
+watch(busy,(value,_,cleanup)=>{if(value)cleanup(acquireForegroundAi())},{flush:'sync'})
 let closed=false,savedSignature=''
 const insightsRouter=useRouter()
 const route=useRoute(),mobileDetail=ref(false),keyVisible=ref(false),presetChoice=ref<Record<string,string>>({}),protocolConfirmed=ref<Record<string,boolean>>({}),tested=ref<{id:string;signature:string}|null>(null)
@@ -216,6 +216,7 @@ async function fetchModels(){
  let initialModel:string|undefined
  busy.value=true;error.value='';modelNotice.value='';message.value=''
  try{
+  await pauseInsights()
   const result=await aiCommand<AiRawResponse&{config?:unknown}>('models.list',{profile_id:p.id})
   const list=parseAiModels(result.response);if(closed)return
   if(result.config!==undefined){
@@ -240,7 +241,7 @@ async function fetchModels(){
 function canRecommend(provider:string){return !!selected.value&&supportsV2.value&&effectiveAiVendor(selected.value)===provider&&(provider==='openai'||selected.value.protocol==='chat_completions')}
 function recommend(provider:string,id:string){if(!selected.value||!canRecommend(provider))return;selected.value.model=id;selected.value.reasoning={mode:'off'}}
 onMounted(()=>{window.addEventListener('household-dismiss-overlay',dismissDetail);void refresh()})
-onBeforeUnmount(()=>{foregroundAiBusy.value=false;closed=true;testing.value?.abort();window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
+onBeforeUnmount(()=>{closed=true;testing.value?.abort();window.removeEventListener('household-dismiss-overlay',dismissDetail);for(const p of profiles.value)p.api_key='';emit('busy',false)})
 </script>
 <template>
  <section class="ai-connection-settings" aria-labelledby="ai-settings-title" :aria-busy="busy&&!testing">

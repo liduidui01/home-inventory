@@ -20,8 +20,10 @@ class HouseholdAiPlugin:Plugin(){
     @Volatile private var foreground=true
     @Volatile private var destroyed=false
     private var installed=false
+    private val deferredReplies=ArrayDeque<()->Unit>()
+    private fun deliver(action:()->Unit){if(foreground)action() else deferredReplies.addLast(action)}
     private val navigation=object:WebViewListener(){
-        override fun onPageStarted(webView:WebView){generation.incrementAndGet();if(::engine.isInitialized)engine.cancelAll()}
+        override fun onPageStarted(webView:WebView){deferredReplies.clear();generation.incrementAndGet();if(::engine.isInitialized)engine.cancelAll()}
     }
     override fun load(){
         engine=AiEngine({AiStore(context.applicationContext)})
@@ -29,28 +31,29 @@ class HouseholdAiPlugin:Plugin(){
         if(!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))return
         try{
             WebViewCompat.addWebMessageListener(bridge.webView,CHANNEL,setOf("https://localhost")){view,message,source,isMainFrame,reply->
-                if(!AiOrigin.allowed(source.toString(),isMainFrame,view.url)||destroyed||!foreground)return@addWebMessageListener
+                if(!AiOrigin.allowed(source.toString(),isMainFrame,view.url)||destroyed)return@addWebMessageListener
                 try{
                     val envelope=AiData.decode(message.data?:return@addWebMessageListener)
                     AiData.keys(envelope,"id","request")
                     val id=AiData.id(envelope.opt("id"));val request=AiData.obj(envelope.opt("request"))
                     AiData.keys(request,"action","body")
                     val action=AiData.text(request.opt("action"),40)
+                    if(!foreground&&action!="chat.cancel")return@addWebMessageListener
                     val body=if(request.isNull("body"))org.json.JSONObject()else AiData.obj(request.opt("body"))
                     val page=generation.get()
-                    engine.invoke(action,body,{!destroyed&&foreground&&generation.get()==page},event={event->
+                    fun currentPage()=!destroyed&&generation.get()==page
+                    fun post(payload:org.json.JSONObject){
                         activity.runOnUiThread{
-                            if(!destroyed&&foreground&&generation.get()==page&&AiOrigin.local(view.url)){
-                                try{reply.postMessage(AiData.json("id" to id,"event" to event).toString())}catch(_:Exception){}
-                            }
-                        }
-                    }){result->
-                        activity.runOnUiThread{
-                            if(!destroyed&&foreground&&generation.get()==page&&AiOrigin.local(view.url)){
-                                try{reply.postMessage(AiData.json("id" to id,"reply" to result.toString()).toString())}catch(_:Exception){}
+                            if(currentPage()&&AiOrigin.local(view.url))deliver{
+                                if(currentPage()&&AiOrigin.local(view.url))try{
+                                    reply.postMessage(payload.toString())
+                                }catch(_:Exception){}
                             }
                         }
                     }
+                    engine.invoke(action,body,::currentPage,event={event->
+                        post(AiData.json("id" to id,"event" to event))
+                    }){result->post(AiData.json("id" to id,"reply" to result.toString()))}
                 }catch(_:Exception){/* Invalid frames/envelopes cannot reach credentials; never log their data. */}
             }
             installed=true
@@ -60,15 +63,18 @@ class HouseholdAiPlugin:Plugin(){
     // second, weaker route around the source-aware listener above.
     @PluginMethod fun invoke(call:PluginCall){call.resolve(JSObject().put("content",AiEngine.failure("unavailable").toString()))}
     override fun handleOnPause(){
-        foreground=false;if(::engine.isInitialized)engine.cancelAll()
-        // Pause need not unload the WebView (for example a permission sheet).
-        // Resolve the renderer's waiting state without forwarding model data.
+        foreground=false
+        // Pause may just be a permission sheet or file picker. Keep same-page replies
+        // valid, while the renderer stops only its automatic analysis.
         if(installed&&!destroyed)try{bridge.webView.evaluateJavascript("window.dispatchEvent(new Event('household-ai-paused'))",null)}catch(_:Exception){}
         super.handleOnPause()
     }
-    override fun handleOnResume(){foreground=true;super.handleOnResume()}
+    override fun handleOnResume(){
+        foreground=true;super.handleOnResume()
+        while(deferredReplies.isNotEmpty())deferredReplies.removeFirst().invoke()
+    }
     override fun handleOnDestroy(){
-        destroyed=true;generation.incrementAndGet();if(::engine.isInitialized)engine.close()
+        destroyed=true;deferredReplies.clear();generation.incrementAndGet();if(::engine.isInitialized)engine.close()
         bridge.removeWebViewListener(navigation)
         if(installed&&WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))try{WebViewCompat.removeWebMessageListener(bridge.webView,CHANNEL)}catch(_:Exception){}
         super.handleOnDestroy()

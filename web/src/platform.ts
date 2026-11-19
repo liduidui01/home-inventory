@@ -7,7 +7,7 @@ interface HouseholdNative {
  notifications(options:{action:'status'|'enable'|'disable'|'requestExact'|'requestSettings'}):Promise<NotificationStatus>
  getLaunchRoute():Promise<{route?:string}>
  pdfAttachment(options:{content:string}):Promise<{text:string;images:string[]}>
- speech(options:{system:boolean}):Promise<{text:string}>
+ speech():Promise<{text:string}>
  stopSpeech():Promise<void>
  cancelSpeech():Promise<void>
 }
@@ -31,7 +31,7 @@ export function saveNativeBinary(bytes:Uint8Array,name:string,type:string){
 export const notificationCommand=(action:'status'|'enable'|'disable'|'requestExact'|'requestSettings')=>native.notifications({action})
 export const getNotificationRoute=()=>native.getLaunchRoute()
 export const readNativePdf=(content:string)=>native.pdfAttachment({content})
-export const transcribeSpeech=(system=false)=>native.speech({system})
+export const transcribeSpeech=()=>native.speech()
 export const stopSpeech=()=>native.stopSpeech()
 export const cancelSpeech=()=>native.cancelSpeech()
 export async function syncCommand<T=Record<string,unknown>>(action:string,body?:unknown):Promise<T>{

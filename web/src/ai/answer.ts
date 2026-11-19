@@ -88,14 +88,11 @@ export function useAiAnswer(dependencies:AiAnswerDependencies={}){
    return false
   }
  }
- const hidden=()=>{if(document.hidden)stop()}
- if(typeof window!=='undefined'){window.addEventListener('pagehide',stop);window.addEventListener('household-ai-paused',stop)}
- if(typeof document!=='undefined')document.addEventListener('visibilitychange',hidden)
+ if(typeof window!=='undefined')window.addEventListener('pagehide',stop)
  function dispose(){
   if(disposed)return
   stop();disposed=true;epoch++
-  if(typeof window!=='undefined'){window.removeEventListener('pagehide',stop);window.removeEventListener('household-ai-paused',stop)}
-  if(typeof document!=='undefined')document.removeEventListener('visibilitychange',hidden)
+  if(typeof window!=='undefined')window.removeEventListener('pagehide',stop)
  }
  if(getCurrentScope())onScopeDispose(dispose)
  return {text:readonly(text),model:readonly(model),error:readonly(error),status:readonly(status),busy,timing:readonly(timing),firstVisibleMs:readonly(firstVisibleMs),send,stop,markVisible,dispose}

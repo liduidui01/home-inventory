@@ -55,6 +55,72 @@ async function emptyStateChecks(){
  }
 }
 
+async function startupChecks(){
+ frame.width=320
+ frame.height=530
+ await boot('startup-flow')
+ await wait(()=>find('.ai-composer-frame')&&win().__relayMock,'narrow assistant')
+ const mock=win().__relayMock
+ const generated=prefix=>mock.calls.filter(call=>call.action==='chat.generate'&&call.body.request_id.startsWith(prefix))
+ const send=async text=>{
+  const editor=find('#ai-message')
+  fill(editor,text)
+  await wait(()=>find('button[aria-label="发送"]:not(:disabled)'),'send enabled')
+  find('button[aria-label="发送"]').click()
+ }
+ if(win().__androidShellMock){
+  check(!find('.ai-setup-page')&&!find('.ai-conversation-caption').textContent.includes('上次整理房间'),'Android cold start opens daily chat with organized history retained')
+  await wait(()=>find('.ai-welcome-art')?.naturalWidth>0,'welcome art loads')
+  check(visible(find('.ai-welcome-art'))&&find('.ai-welcome-art').src.includes('assistant-basket'),'Android art remains visible in compact portrait')
+  check(visible(find('button[aria-label="添加图片或文件"]')),'attachment button is available from the daily entry')
+ }
+ await wait(()=>mock.releaseAnalysis,'startup AI starts')
+ mock.mode='hold'
+ await send('合成测试，先处理我这条消息')
+ await wait(()=>mock.calls.some(call=>call.action==='chat.cancel'&&call.body.request_id.startsWith('insights_')),'startup cancellation')
+ await pause(150)
+ check(generated('generate_').length===0,'foreground generation waits for the cancelled analysis to release')
+ mock.releaseAnalysis()
+ await wait(()=>mock.release&&generated('generate_').length===1,'foreground generation starts after release')
+ win().dispatchEvent(new (win().Event)('household-ai-paused'))
+ await pause(150)
+ check(!mock.calls.some(call=>call.action==='chat.cancel'&&call.body.request_id.startsWith('generate_')),'Android pause event leaves same-page foreground request alive')
+ mock.mode='normal'
+ mock.release()
+ await wait(()=>find('.ai-transcript')?.textContent.includes('连接正常')&&!find('button[aria-label="停止"]'),'foreground reply arrives')
+ await pause(1250)
+ check(generated('insights_').length===1,'startup analysis does not restart after interruption')
+
+ mock.mode='provider-rejected'
+ await send('合成测试，可安全重试')
+ await wait(()=>visible(button('重试此条消息')),'retryable error in transcript')
+ const alert=find('.ai-error')
+ const copy=alert.querySelector('span').getBoundingClientRect()
+ const retry=button('重试此条消息').getBoundingClientRect()
+ check(copy.width>120&&retry.top>=copy.bottom&&alert.getBoundingClientRect().height<220,
+  'narrow chat error reserves a full line for text and puts retry below it')
+ check(!alert.textContent.includes('synthetic-private-provider-body')&&find('#ai-message').value==='合成测试，可安全重试','friendly error keeps the message editable')
+ mock.mode='normal'
+ button('重试此条消息').click()
+ await wait(()=>find('#ai-message')?.value==='','retry succeeds')
+ check([...doc().querySelectorAll('.ai-message[data-role="user"]')].filter(el=>el.textContent.includes('合成测试，可安全重试')).length===1,'retry reuses the original chat turn')
+
+ find('button[aria-label="更多助手工具"]').click()
+ await wait(()=>button('测试连接'),'assistant tools')
+ button('测试连接').click()
+ await wait(()=>find('dialog .ai-connection-result.is-pass'),'connection test passes')
+ check(!find('.ai-chat .ai-connection-result'),'connection result stays in its tool')
+ find('dialog header button').click()
+ await go('/settings?section=ai&ai=habits','.habit-profile')
+ mock.analysisError=true
+ await wait(()=>button('立即分析')&&!button('立即分析').disabled,'analysis settings ready')
+ button('立即分析').click()
+ await wait(()=>find('.habit-analysis-error'),'analysis error in settings')
+ check(find('.habit-analysis-error').getBoundingClientRect().width>120&&visible(button('重试分析')),'analysis error wraps above a local retry')
+ await go('/home','.overview-tasks')
+ check(!find('.insight-global-error')&&!find('.habit-analysis-error'),'analysis error stays out of other pages')
+}
+
 async function assistantChecks(){
  await boot('private-defaults')
  await wait(()=>find('.ai-composer-frame')&&win().__relayMock,'shared composer')
@@ -243,7 +309,8 @@ async function populatedChecks(){
  check(editor.getBoundingClientRect().height>0&&send.getBoundingClientRect().bottom<=win().innerHeight,'composer and send are reachable in a short viewport')
 }
 try{
- if(new URL(location.href).searchParams.has('assistant'))await assistantChecks()
+ if(new URL(location.href).searchParams.has('startup'))await startupChecks()
+ else if(new URL(location.href).searchParams.has('assistant'))await assistantChecks()
  else if(new URL(location.href).searchParams.has('empty'))await emptyStateChecks()
  else await populatedChecks()
  result.dataset.status='passed';result.textContent=checks.join('\n')

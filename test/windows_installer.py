@@ -88,6 +88,16 @@ function Msi([string[]]$arguments,[string]$log) {
  } finally {$p.Dispose()}
 }
 function Start-App {
+ # This suite exercises a real installation with synthetic household data.
+ # Disable provider calls in the disposable data directory before the UI loads.
+ $ai=Join-Path $data 'ai'
+ $assistantState=Join-Path $ai 'assistant.bin'
+ if(-not (Test-Path -LiteralPath $assistantState)){
+  $null=New-Item -ItemType Directory -Force -Path $ai
+  Add-Type -AssemblyName System.Security
+  $plain=[Text.Encoding]::UTF8.GetBytes('{"version":1,"enabled":false,"tests":{},"generation":"","last_attempt":0,"last_hash":"","last_source":"","result":null,"correction":"","profile_override":null,"profile_updated_at":null}')
+  [IO.File]::WriteAllBytes($assistantState,[Security.Cryptography.ProtectedData]::Protect($plain,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser))
+ }
  $info=New-Object Diagnostics.ProcessStartInfo
  $info.FileName=Join-Path $target '家中物品.exe'
  $info.WorkingDirectory=$target;$info.UseShellExecute=$false

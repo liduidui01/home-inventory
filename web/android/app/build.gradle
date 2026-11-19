@@ -14,8 +14,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 21
-        versionName "1.13.0"
+        versionCode 22
+        versionName "1.13.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -41,6 +41,7 @@ android {
         }
         buildTypes.release.signingConfig signingConfigs.householdRelease
     }
+    androidResources { noCompress += 'zip' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
@@ -66,6 +67,8 @@ dependencies {
     implementation project(':capacitor-android')
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
+    implementation 'net.java.dev.jna:jna:5.18.1@aar'
     testImplementation "junit:junit:$junitVersion"
     testImplementation 'org.robolectric:robolectric:4.16.1'
     testImplementation 'androidx.test:core:1.7.0'
@@ -81,6 +84,15 @@ tasks.register('copyHouseholdSchema', Copy) {
     into layout.buildDirectory.dir('generated/householdAssets')
 }
 tasks.named('preBuild').configure { dependsOn 'copyHouseholdSchema' }
+
+def speechModel = rootProject.file('../../.release/vosk-model-small-cn-0.22.zip')
+def speechAssets = layout.buildDirectory.dir('generated/speechAssets')
+android.sourceSets.main.assets.srcDir(speechAssets)
+tasks.register('copySpeechModel', Copy) {
+    from speechModel
+    into speechAssets
+}
+tasks.named('preBuild').configure { dependsOn 'copySpeechModel' }
 
 def privateAiDefaults = providers.environmentVariable('HOUSEHOLD_PRIVATE_AI_DEFAULTS')
 def privateAiResources = layout.buildDirectory.dir('generated/privateAiResources')
@@ -135,8 +147,9 @@ tasks.withType(Test).configureEach {
 }
 
 gradle.taskGraph.whenReady { graph ->
-    if (!hasReleaseKey && graph.allTasks.any { it.path == ':app:assembleRelease' || it.path == ':app:bundleRelease' }) {
-        throw new GradleException('发布包必须提供项目专用签名密钥；测试请使用 debug，不生成未签名发布包。')
+    if (graph.allTasks.any { it.path == ':app:assembleRelease' || it.path == ':app:bundleRelease' }) {
+        if (!hasReleaseKey) throw new GradleException('发布包必须提供项目专用签名密钥。')
+        if (!speechModel.isFile()) throw new GradleException('找不到离线中文听写模型，请使用 scripts/build-android.py。')
     }
 }
 

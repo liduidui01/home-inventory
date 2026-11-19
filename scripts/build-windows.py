@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.13.0'
+VERSION = '1.13.1'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -148,13 +148,15 @@ def main():
                         help='Offline NuGet cache containing pinned CefSharp and CEF packages')
     parser.add_argument('--skip-web-build', action='store_true', help='Use already-built public/app assets')
     parser.add_argument('--no-archive', action='store_true', help='Build the payload only, for the MSI installer')
-    parser.add_argument('--private-ai-defaults', type=Path, help='Private JSON input for a local test MSI')
+    parser.add_argument('--private-ai-defaults', type=Path, help='Override the local release input for the two preinstalled connections')
     options = parser.parse_args()
     private_defaults = options.private_ai_defaults
+    if options.no_archive and private_defaults is None:
+        private_defaults = ROOT/'.private/ai-defaults-v1.12.4.json'
     if private_defaults is not None:
         private_defaults = private_defaults.resolve()
         if not private_defaults.is_file() or not options.no_archive:
-            parser.error('测试密钥需要现有的私有输入文件与 --no-archive')
+            parser.error('正式安装包需要现有的私有连接输入文件和 --no-archive')
     for archive in (options.php_zip, options.vc_zip):
         if not archive.is_file():
             parser.error('找不到运行时压缩包：' + str(archive))
@@ -165,7 +167,7 @@ def main():
     if not options.skip_web_build:
         subprocess.run(['npm.cmd' if os.name == 'nt' else 'npm', 'run', 'build'], cwd=ROOT/'web', check=True)
 
-    output = ROOT / ('.release/windows-private-test' if private_defaults else '.release/windows') / NAME
+    output = ROOT / '.release/windows' / NAME
     marker = output / '.package-build'
     # Never replace an installation containing a user's database, sessions or logs.
     if output.exists():

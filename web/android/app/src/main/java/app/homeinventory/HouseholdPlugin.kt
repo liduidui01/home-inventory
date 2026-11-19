@@ -6,10 +6,6 @@ import android.net.Uri
 import android.provider.Settings
 import android.app.Activity
 import android.content.Intent
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.activity.result.ActivityResult
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -29,9 +25,10 @@ class HouseholdPlugin:Plugin() {
     private lateinit var store:HouseholdStore
     private lateinit var syncClient:HouseholdSync
     private var filePickerOpen=false
-    private var recognizer:SpeechRecognizer?=null
-    private var speechCall:PluginCall?=null
-    private var systemSpeechOpen=false
+    private val dictation by lazy { HouseholdDictation(context.applicationContext) }
+    private var speechPermission:PluginCall?=null
+    private var permissionGranted=false
+    private var paused=false
     override fun load(){store=HouseholdStore(context);syncClient=HouseholdSync(context,store);ExportCache(context).cleanExpired();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
     private fun localOrigin():Boolean {
         val url=bridge.webView.url?:return false
@@ -57,66 +54,41 @@ class HouseholdPlugin:Plugin() {
         }
     }
     @PluginMethod fun speech(call:PluginCall) = authorized(call) {
-        if(speechCall!=null||systemSpeechOpen){call.reject("正在识别语音","busy");return@authorized}
-        val intent=speechIntent()
-        if(call.getBoolean("system",false)==true){
-            if(intent.resolveActivity(context.packageManager)==null){call.reject("设备没有可用的系统听写","unavailable");return@authorized}
-            systemSpeechOpen=true
-            try{startActivityForResult(call,intent,"speechResult")}catch(e:Exception){systemSpeechOpen=false;call.reject("无法打开系统听写","unavailable")}
-        }else if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)){
-            call.reject("设备暂无法在本机识别中文","system_required")
-        }else if(getPermissionState("microphone")!=com.getcapacitor.PermissionState.GRANTED)requestPermissionForAlias("microphone",call,"microphoneResult")
-        else startLocalSpeech(call)
+        if(paused||speechPermission!=null){call.reject("当前无法开始听写","busy");return@authorized}
+        if(getPermissionState("microphone")==com.getcapacitor.PermissionState.GRANTED)startDictation(call)
+        else {
+            speechPermission=call
+            requestPermissionForAlias("microphone",call,"microphoneResult")
+        }
     }
     @PermissionCallback private fun microphoneResult(call:PluginCall){
-        if(getPermissionState("microphone")==com.getcapacitor.PermissionState.GRANTED)startLocalSpeech(call)
-        else call.reject("需要麦克风权限才能听写，可继续使用键盘","permission")
-    }
-    private fun speechIntent()=Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_LANGUAGE,"zh-CN").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true)
-        .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1)
-    @ActivityCallback private fun speechResult(call:PluginCall?,result:ActivityResult){
-        systemSpeechOpen=false
-        val text=result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-        call?.resolve(JSObject().put("text",if(result.resultCode==Activity.RESULT_OK)text else ""))
-    }
-    private fun startLocalSpeech(call:PluginCall){
-        if(Build.VERSION.SDK_INT<31||!SpeechRecognizer.isOnDeviceRecognitionAvailable(context)){
-            call.reject("设备暂无法在本机识别中文","system_required");return
+        if(speechPermission!==call)return
+        if(getPermissionState("microphone")!=com.getcapacitor.PermissionState.GRANTED){
+            speechPermission=null
+            call.reject("需要麦克风权限才能听写，可继续使用键盘","permission")
+        }else{
+            permissionGranted=true
+            resumeDictation()
         }
-        if(speechCall!=null){call.reject("正在识别语音","busy");return}
-        speechCall=call
-        try{
-            val engine=SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            recognizer=engine
-            engine.setRecognitionListener(object:RecognitionListener{
-                override fun onResults(results:Bundle?){finishSpeech(results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())}
-                override fun onError(error:Int){when(error){
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,SpeechRecognizer.ERROR_CLIENT->finishSpeech("", "system_required")
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS->finishSpeech("", "permission")
-                    else->finishSpeech("", "no_speech")
-                }}
-                override fun onReadyForSpeech(params:Bundle?)=Unit
-                override fun onBeginningOfSpeech()=Unit
-                override fun onRmsChanged(rmsdB:Float)=Unit
-                override fun onBufferReceived(buffer:ByteArray?)=Unit
-                override fun onEndOfSpeech()=Unit
-                override fun onPartialResults(partialResults:Bundle?)=Unit
-                override fun onEvent(eventType:Int,params:Bundle?)=Unit
-            })
-            engine.startListening(speechIntent())
-        }catch(_:Exception){finishSpeech("", "system_required")}
     }
-    @PluginMethod fun stopSpeech(call:PluginCall) = authorized(call) {recognizer?.stopListening();call.resolve()}
-    @PluginMethod fun cancelSpeech(call:PluginCall) = authorized(call) {finishSpeech("");call.resolve()}
-    private fun finishSpeech(text:String,code:String?=null){
-        val call=speechCall
-        speechCall=null
-        val engine=recognizer
-        recognizer=null
-        engine?.destroy()
-        if(code==null)call?.resolve(JSObject().put("text",text))else call?.reject("语音识别未完成",code)
+    private fun resumeDictation(){
+        if(paused||!permissionGranted)return
+        val call=speechPermission?:return
+        permissionGranted=false
+        speechPermission=null
+        if(localOrigin())startDictation(call) else call.reject("当前页面无法听写","unavailable")
+    }
+    private fun startDictation(call:PluginCall){
+        dictation.start { text,code ->
+            if(code==null)call.resolve(JSObject().put("text",text))else call.reject("听写未完成",code)
+        }
+    }
+    @PluginMethod fun stopSpeech(call:PluginCall) = authorized(call) {endPendingDictation();dictation.stop();call.resolve()}
+    @PluginMethod fun cancelSpeech(call:PluginCall) = authorized(call) {endPendingDictation();dictation.cancel();call.resolve()}
+    private fun endPendingDictation(){
+        speechPermission?.resolve(JSObject().put("text",""))
+        speechPermission=null
+        permissionGranted=false
     }
     @PluginMethod fun notifications(call:PluginCall) = authorized(call) {
         when(call.getString("action","status")) {
@@ -145,8 +117,8 @@ class HouseholdPlugin:Plugin() {
         val route=preferences.getString("pending_route",null);preferences.edit().remove("pending_route").apply()
         call.resolve(JSObject().apply{if(route!=null)put("route",route)})
     }
-    override fun handleOnPause(){finishSpeech("");if(::syncClient.isInitialized)syncClient.foreground(false);super.handleOnPause()}
-    override fun handleOnResume(){if(::syncClient.isInitialized)syncClient.foreground(true);super.handleOnResume();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
+    override fun handleOnPause(){paused=true;dictation.cancel();if(::syncClient.isInitialized)syncClient.foreground(false);super.handleOnPause()}
+    override fun handleOnResume(){paused=false;resumeDictation();if(::syncClient.isInitialized)syncClient.foreground(true);super.handleOnResume();HouseholdNotifications.executor.execute{HouseholdNotifications.rebuild(context,false)}}
     @PluginMethod fun saveFile(call:PluginCall) = authorized(call) {
         if(filePickerOpen){call.reject("请先完成当前文件保存");return@authorized}
         val name=(call.getString("name")?:"家庭完整备份.json").map{if(it=='/'||it=='\\'||it.code<32)'_' else it}.joinToString("").take(150)
@@ -181,5 +153,5 @@ class HouseholdPlugin:Plugin() {
             finally{file.delete()}
         }
     }
-    override fun handleOnDestroy(){finishSpeech("");if(::syncClient.isInitialized)syncClient.close();networkExecutor.shutdownNow();if(::store.isInitialized)databaseExecutor.execute{store.close()};databaseExecutor.shutdown();super.handleOnDestroy()}
+    override fun handleOnDestroy(){endPendingDictation();dictation.close();if(::syncClient.isInitialized)syncClient.close();networkExecutor.shutdownNow();if(::store.isInitialized)databaseExecutor.execute{store.close()};databaseExecutor.shutdown();super.handleOnDestroy()}
 }
