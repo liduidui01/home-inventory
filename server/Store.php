@@ -277,9 +277,11 @@ class Store
     public function restore(array $body):array{return $this->restoreCurrent($body);}
     public function previewImport(array $d):array{
         require_once __DIR__.'/OrderImport.php';
-        return (new OrderImport($this))->preview($d);
+        if (($d['assistant_inspect']??false)!==true) return (new OrderImport($this))->preview($d);
+        return $this->transaction(fn()=>[...(new OrderImport($this))->preview($d),'revision'=>$this->revision()]);
     }
     public function commitImport(array $d):array{
+        if (isset($d['request_id'])) return $this->withImportReceipt('table',$d,fn($input)=>$this->commitImport($input));
         $records=$d['records']??[];
         if(!is_array($records)||!$records||count($records)>20000||!hash_equals(hash('sha256',json_encode($records)),(string)($d['hash']??'')))throw new InvalidArgumentException('预览已变化，请重新预览');
         return $this->transaction(fn()=>$this->withItemContext(function()use($records){
@@ -297,6 +299,44 @@ class Store
             }
             return ['count'=>$count,'skipped'=>$skipped,'total'=>count($records)];
         }));
+    }
+    public function withImportReceipt(string $kind,array $input,callable $commit):array{
+        $id=$this->aiId($input['request_id']??null);
+        $expected=$input['revision']??null;
+        return $this->transaction(function()use($kind,$input,$commit,$id,$expected){
+            $this->aiLock();$this->aiMember();
+            $generation=$this->aiExpected($input['generation']??null);
+            $fingerprint=hash('sha256',json_encode([$kind,$input['hash']??null,$expected],JSON_THROW_ON_ERROR));
+            $key='ai:import:'.$generation.':'.$id;
+            if($previous=$this->localValue($key)){
+                $saved=json_decode($previous,true,512,JSON_THROW_ON_ERROR);
+                if(!empty($saved['cancelled'])) throw new AiActionException('AI_REQUEST_CANCELLED','原导入请求已关闭',409);
+                if($saved['fingerprint']!==$fingerprint) throw new AiActionException('AI_REQUEST_CONFLICT','导入请求编号已用于其他内容',409);
+                return $saved['receipt'];
+            }
+            if(!is_string($expected)||!hash_equals($this->revision(),$expected)) throw new AiActionException('AI_PREVIEW_CHANGED','家庭数据已变化，请重新预览',409);
+            unset($input['request_id'],$input['generation'],$input['revision']);
+            $receipt=[...$commit($input),'request_id'=>$id,'generation'=>$generation];
+            $this->putLocal($key,json_encode(['fingerprint'=>$fingerprint,'receipt'=>$receipt],JSON_THROW_ON_ERROR));
+            return $receipt;
+        });
+    }
+    public function importReceipt(string $id,mixed $generation):array{
+        $this->aiMember();$generation=$this->aiExpected($generation);
+        $saved=$this->localValue('ai:import:'.$generation.':'.$this->aiId($id));
+        if($saved===null) throw new AiActionException('AI_RECEIPT_NOT_FOUND','未找到本次导入回执',404);
+        $entry=json_decode($saved,true,512,JSON_THROW_ON_ERROR);
+        if(!empty($entry['cancelled'])) throw new AiActionException('AI_REQUEST_CANCELLED','原导入请求已关闭',409);
+        return $entry['receipt'];
+    }
+    public function cancelImport(string $id,mixed $generation):array{
+        return $this->transaction(function()use($id,$generation){
+            $this->aiLock();$this->aiMember();$generation=$this->aiExpected($generation);$id=$this->aiId($id);
+            $key='ai:import:'.$generation.':'.$id;
+            if($saved=$this->localValue($key)) return json_decode($saved,true,512,JSON_THROW_ON_ERROR)['receipt']??['cancelled'=>true];
+            $this->putLocal($key,'{"cancelled":true}');
+            return ['cancelled'=>true];
+        });
     }
     private function ensureImportCategory(string $category):void{
         $defaults=match($category){

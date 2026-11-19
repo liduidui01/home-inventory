@@ -54,6 +54,12 @@ export function aiReasoningOptions(profile:AiProfile):Array<{value:string;label:
  for(const effort of cap?.efforts??[])options.push({value:'effort:'+effort,label:'推理强度：'+labels[effort]})
  return options
 }
+export function aiReasoningLabel(profile:AiProfile):string {
+ const reasoning=profile.reasoning
+ if(!reasoning||reasoning.mode==='default')return ''
+ const value=reasoning.mode==='effort'?'effort:'+reasoning.effort:reasoning.mode
+ return aiReasoningOptions(profile).find(option=>option.value===value)?.label.replace('推理强度：','')??''
+}
 export function aiReasoningParameters(profile:AiProfile):Record<string,unknown>{
  const reasoning=normalizeAiReasoning(profile.reasoning,profile)
  if(reasoning.mode==='default')return {}

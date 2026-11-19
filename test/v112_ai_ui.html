@@ -6,7 +6,7 @@
 const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[]
 const doc=()=>frame.contentDocument,win=()=>frame.contentWindow
 const find=selector=>doc()?.querySelector(selector)
-const button=text=>[...doc().querySelectorAll('button')].find(el=>el.textContent.trim()===text&&el.getClientRects().length)
+const button=text=>[...doc().querySelectorAll('button')].find(el=>(el.textContent.trim()===text||el.getAttribute('aria-label')===text)&&el.getClientRects().length)
 const mock=()=>win().__relayMock
 const calls=action=>mock().calls.filter(entry=>entry.action===action)
 async function wait(fn,name){
@@ -71,7 +71,7 @@ try{
  await wait(()=>find('.relay-fixed h3')?.textContent==='HX','v1.8.0 HX gets its canonical display name')
  check(!doc().body.textContent.includes('OpenAI 连接')&&!calls('config.save').length,'legacy HX display name changes without rewriting the saved configuration')
  find('.main-nav a[href="/assistant"]').click()
- await wait(()=>find('.ai-model-toggle')?.textContent.startsWith('HX'),'legacy HX picker label')
+ await wait(()=>find('.ai-model-toggle')?.textContent.includes('HX'),'legacy HX picker label')
  find('.ai-tools-trigger').click()
  await wait(()=>button('测试连接')&&!button('测试连接').disabled,'test legacy HX in assistant')
  button('测试连接').click()
@@ -149,7 +149,10 @@ try{
  set('ai-message','测试当前选择')
  await wait(()=>button('发送')&&!button('发送').disabled,'send ready')
  button('发送').click()
- await wait(()=>[...doc().querySelectorAll('.ai-message-model')].some(el=>el.textContent==='returned/synthetic-model'),'provider-returned model label')
+ await wait(()=>mock().getChat().conversations.some(c=>c.messages.some(m=>m.execution?.model==='returned/synthetic-model')),'provider-returned model recorded')
+ find('.ai-tools-trigger').click()
+ await wait(()=>find('.ai-message-model')?.textContent==='returned/synthetic-model','provider-returned model shown in tools')
+ find('dialog[open] header button').click()
  const sent=calls('chat.generate').at(-1).body
  check(sent.profile_id==='cherry'&&sent.request.body.model==='gpt-6.1-sol'&&sent.request.body.reasoning.effort==='max','next message uses selected provider, model and strength')
  mock().reply={version:3,action:'open_management',reply:'',payload:{kind:'restore_backup'}}
@@ -167,7 +170,7 @@ try{
  frame.width=1200;frame.height=780
  await boot('private-defaults')
  await wait(()=>find('#ai-message:not(:disabled)')&&find('.ai-model-toggle').textContent.includes('Cherry'),'assistant starts with Cherry ready')
- await wait(()=>find('.ai-welcome-art')?.naturalWidth===960,'local generated artwork is displayed on an empty conversation')
+ await wait(()=>find('.ai-welcome-art')?.naturalWidth===648,'local generated artwork is displayed on an empty conversation')
  find('.ai-tools-trigger').click()
  await wait(()=>button('测试连接')&&!button('测试连接').disabled,'Cherry test is available in the assistant')
  button('测试连接').click()

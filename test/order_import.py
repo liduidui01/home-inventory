@@ -77,6 +77,29 @@ def synthetic(c):
     c.call('/imports/commit',{'records':rollback_rows,'hash':hashlib.sha256(wire.encode()).hexdigest()},status=422)
     check(not any(i['name']=='必须回滚' for i in c.call('/state')['items']) and not any(r['source_key']=='a'*64 for r in c.call('/backup')['data']['import_sources']),'failed import rolls back both inventory and its source ledger')
 
+
+def assistant(c):
+    def preview(text):
+        return c.call('/imports/preview',{'assistant_inspect':True,'files':[{'name':'合成.csv','content_base64':base64.b64encode(text.encode()).decode()}]})
+    generation=c.call('/ai/context')['generation']
+    unknown=preview('货品信息,购入件数\n模拟零食,2')
+    invalid=preview('名称,数量\n合成物品,-2')
+    check(not unknown['recognized'] and invalid['recognized'] and invalid['errors'][0]['row']==2,
+          'assistant distinguishes unknown layout from an invalid row in a recognized file')
+    p=preview('名称,数量\n合成回执物品,2')
+    body={'request_id':'test-import-receipt','generation':generation,'records':p['records'],'hash':p['hash'],'revision':p['revision']}
+    check(not any(i['name']=='合成回执物品' for i in c.call('/state')['items']),'assistant preview has no side effects')
+    c.call('/items',{'name':'并发变动','quantity':1},status=201)
+    check(c.call('/imports/commit',body,status=409)['code']=='AI_PREVIEW_CHANGED','changed inventory rejects the old approval')
+    p=preview('名称,数量\n合成回执物品,2')
+    body.update({'records':p['records'],'hash':p['hash'],'revision':p['revision']})
+    receipt=c.call('/imports/commit',body)
+    check(receipt['count']==1 and receipt==c.call('/imports/commit',body)==c.call('/imports/receipts/test-import-receipt?generation='+generation),
+          'retried import returns the original database receipt, even for a table without order numbers')
+    body['request_id']='test-import-cancelled'
+    check(c.call('/imports/receipts/test-import-cancelled/cancel',{'generation':generation})['cancelled'] and
+          c.call('/imports/commit',body,status=409)['code']=='AI_REQUEST_CANCELLED','closing an uncommitted request prevents late writes')
+
 def real(c,paths):
     body=file_body(paths);p=c.call('/imports/preview',body);s=p['summary']
     check(not p['errors'] and s['source_rows']==1018 and len(p['records'])==1018,'all 1,018 real workbook item rows are recognized without filtering statuses or item types')
@@ -97,7 +120,7 @@ def real(c,paths):
     print('Real reference summary:',json.dumps(s,ensure_ascii=False),flush=True)
 
 if __name__=='__main__':
-    with checks.server() as (url,_):synthetic(Client(url))
+    with checks.server() as (url,_):synthetic(Client(url));assistant(Client(url))
     paths=[ROOT.parent/f'交易成功订单数据 ({n}).xlsx' for n in range(1,5)]
     if all(p.exists() for p in paths):
         with checks.server() as (url,_):real(Client(url),paths)

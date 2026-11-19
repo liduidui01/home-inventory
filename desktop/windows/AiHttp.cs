@@ -113,7 +113,7 @@ namespace HomeInventory.Desktop
                     AiData.Keys(body, "model", "instructions", "input", "store", "stream", "text", "reasoning", "reasoning_effort", "enable_thinking", "thinking");
                     if (!(AiData.Get(body, "store") is bool) || (bool)body["store"] ||
                         !(AiData.Get(body, "instructions") is string)) throw new AiFault("invalid_configuration");
-                    Conversation(AiData.Get(body, "input"), false);
+                    Conversation(AiData.Get(body, "input"), endpoint.Protocol, purpose);
                     if (purpose == "answer" || endpoint.CompatibilityMode)
                     {
                         if (body.ContainsKey("text")) throw new AiFault("invalid_configuration");
@@ -129,13 +129,13 @@ namespace HomeInventory.Desktop
                 {
                     AiData.Keys(body, "model", "system", "messages", "max_tokens", "stream");
                     if (!(AiData.Get(body, "system") is string) || !Object.Equals(AiData.Get(body, "max_tokens"), 4096)) throw new AiFault("invalid_configuration");
-                    Conversation(AiData.Get(body, "messages"), false);
+                    Conversation(AiData.Get(body, "messages"), endpoint.Protocol, purpose);
                     if (AiData.Array(body["messages"]).Length == 0) throw new AiFault("invalid_configuration");
                 }
                 else
                 {
                     AiData.Keys(body, "model", "messages", "stream", "response_format", "reasoning", "reasoning_effort", "enable_thinking", "thinking");
-                    Conversation(AiData.Get(body, "messages"), true);
+                    Conversation(AiData.Get(body, "messages"), endpoint.Protocol, purpose);
                     if (purpose == "answer" || endpoint.CompatibilityMode)
                     {
                         if (body.ContainsKey("response_format")) throw new AiFault("invalid_configuration");
@@ -164,17 +164,62 @@ namespace HomeInventory.Desktop
             if (!String.Equals(AiData.Get(format, "type"), "json_object")) throw new AiFault("invalid_configuration");
         }
 
-        private static void Conversation(object value, bool systemFirst)
+        private static void Conversation(object value, string protocol, string purpose)
         {
             var messages = AiData.Array(value);
+            bool systemFirst = protocol == "chat_completions";
             if (systemFirst && messages.Length == 0) throw new AiFault("invalid_configuration");
             for (int i = 0; i < messages.Length; i++)
             {
                 var message = AiData.Object(messages[i]);
                 AiData.Keys(message, "role", "content");
                 string role = AiData.Get(message, "role") as string;
-                if (!(AiData.Get(message, "content") is string) ||
-                    (systemFirst && i == 0 ? role != "system" : role != "user" && role != "assistant"))
+                if (systemFirst && i == 0 ? role != "system" : role != "user" && role != "assistant")
+                    throw new AiFault("invalid_configuration");
+                object content = AiData.Get(message, "content");
+                if (content is string) continue;
+                if (role != "user" || i != messages.Length - 1 || purpose != "intent") throw new AiFault("invalid_configuration");
+                var parts = AiData.Array(content);
+                if (parts.Length < 2 || parts.Length > 13) throw new AiFault("invalid_configuration");
+                ValidateImageMessage(parts, protocol);
+            }
+        }
+
+        private static void ValidateImageMessage(object[] values, string protocol)
+        {
+            var text = AiData.Object(values[0]);
+            AiData.Keys(text, "type", "text");
+            if (!Object.Equals(AiData.Get(text, "type"), protocol == "responses" ? "input_text" : "text") ||
+                !(AiData.Get(text, "text") is string)) throw new AiFault("invalid_configuration");
+            for (int index = 1; index < values.Length; index++)
+            {
+                var part = AiData.Object(values[index]);
+                string image;
+                if (protocol == "responses")
+                {
+                    AiData.Keys(part, "type", "image_url");
+                    if (!Object.Equals(AiData.Get(part, "type"), "input_image")) throw new AiFault("invalid_configuration");
+                    image = AiData.Get(part, "image_url") as string;
+                }
+                else if (protocol == "anthropic_messages")
+                {
+                    AiData.Keys(part, "type", "source");
+                    var source = AiData.Object(AiData.Get(part, "source"));
+                    AiData.Keys(source, "type", "media_type", "data");
+                    if (!Object.Equals(AiData.Get(part, "type"), "image") || !Object.Equals(AiData.Get(source, "type"), "base64") ||
+                        !(AiData.Get(source, "data") is string)) throw new AiFault("invalid_configuration");
+                    image = "data:" + (AiData.Get(source, "media_type") as string) + ";base64," + AiData.Get(source, "data");
+                }
+                else
+                {
+                    AiData.Keys(part, "type", "image_url");
+                    if (!Object.Equals(AiData.Get(part, "type"), "image_url")) throw new AiFault("invalid_configuration");
+                    var url = AiData.Object(AiData.Get(part, "image_url"));
+                    AiData.Keys(url, "url");
+                    image = AiData.Get(url, "url") as string;
+                }
+                if (image == null || image.Length > AiData.Limit ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(image, @"\Adata:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}\z"))
                     throw new AiFault("invalid_configuration");
             }
         }

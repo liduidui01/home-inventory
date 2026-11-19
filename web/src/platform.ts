@@ -6,6 +6,10 @@ interface HouseholdNative {
  sync(options:{action:string;body?:unknown}):Promise<{content:string}>
  notifications(options:{action:'status'|'enable'|'disable'|'requestExact'|'requestSettings'}):Promise<NotificationStatus>
  getLaunchRoute():Promise<{route?:string}>
+ pdfAttachment(options:{content:string}):Promise<{text:string;images:string[]}>
+ speech(options:{system:boolean}):Promise<{text:string}>
+ stopSpeech():Promise<void>
+ cancelSpeech():Promise<void>
 }
 export interface NotificationStatus {enabled:boolean;permission:'granted'|'denied'|'prompt';exact:boolean}
 const native=registerPlugin<HouseholdNative>('Household')
@@ -26,6 +30,10 @@ export function saveNativeBinary(bytes:Uint8Array,name:string,type:string){
 }
 export const notificationCommand=(action:'status'|'enable'|'disable'|'requestExact'|'requestSettings')=>native.notifications({action})
 export const getNotificationRoute=()=>native.getLaunchRoute()
+export const readNativePdf=(content:string)=>native.pdfAttachment({content})
+export const transcribeSpeech=(system=false)=>native.speech({system})
+export const stopSpeech=()=>native.stopSpeech()
+export const cancelSpeech=()=>native.cancelSpeech()
 export async function syncCommand<T=Record<string,unknown>>(action:string,body?:unknown):Promise<T>{
  if(isAndroid){const r=await native.sync({action,body});return JSON.parse(r.content) as T}
  const w=window as unknown as {CefSharp?:{BindObjectAsync:(name:string)=>Promise<void>};householdSync?:{invoke:(json:string)=>Promise<string>}}

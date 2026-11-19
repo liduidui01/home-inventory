@@ -332,7 +332,7 @@ internal open class AiHttp(
             if(endpoint.protocol=="responses"){
                 AiData.keys(body,"model","instructions","input","store","stream","text","reasoning")
                 if(body.opt("store")!=false||body.opt("instructions") !is String)throw AiFault("invalid_configuration")
-                conversation(body.opt("input"),false)
+                conversation(body.opt("input"),endpoint.protocol,purpose)
                 if(endpoint.compatibilityMode||purpose=="answer"){if(body.has("text"))throw AiFault("invalid_configuration")}
                 else{val text=AiData.obj(body.opt("text"));AiData.keys(text,"format");jsonFormat(text.opt("format"))}
             }else if(endpoint.protocol=="anthropic_messages"){
@@ -340,10 +340,10 @@ internal open class AiHttp(
                 if(body.opt("system") !is String||body.opt("max_tokens")!=4096)throw AiFault("invalid_configuration")
                 val messages=body.opt("messages") as? JSONArray?:throw AiFault("invalid_configuration")
                 if(messages.length()==0)throw AiFault("invalid_configuration")
-                conversation(messages,false)
+                conversation(messages,endpoint.protocol,purpose)
             }else{
                 AiData.keys(body,"model","messages","stream","response_format","reasoning_effort","thinking","enable_thinking")
-                conversation(body.opt("messages"),true)
+                conversation(body.opt("messages"),endpoint.protocol,purpose)
                 if(endpoint.compatibilityMode||purpose=="answer"){if(body.has("response_format"))throw AiFault("invalid_configuration")}
                 else if(AiReasoning.promptJsonOnly(endpoint)){if(body.has("response_format")){jsonFormat(body.opt("response_format"));body.remove("response_format")}}
                 else jsonFormat(body.opt("response_format"))
@@ -355,13 +355,38 @@ internal open class AiHttp(
         val format=AiData.obj(value);AiData.keys(format,"type")
         if(format.opt("type")!="json_object")throw AiFault("invalid_configuration")
     }
-    private fun conversation(value:Any?,systemFirst:Boolean){
+    private fun conversation(value:Any?,protocol:String,purpose:String){
         val messages=value as? JSONArray?:throw AiFault("invalid_configuration")
+        val systemFirst=protocol=="chat_completions"
         if(systemFirst&&messages.length()==0)throw AiFault("invalid_configuration")
         for(i in 0 until messages.length()){
             val message=AiData.obj(messages.opt(i));AiData.keys(message,"role","content")
             val role=message.opt("role")
-            if(message.opt("content") !is String||(if(systemFirst&&i==0)role!="system" else role!in setOf("user","assistant")))throw AiFault("invalid_configuration")
+            if(if(systemFirst&&i==0)role!="system" else role!in setOf("user","assistant"))throw AiFault("invalid_configuration")
+            val content=message.opt("content")
+            if(content is String)continue
+            if(role!="user"||i!=messages.length()-1||purpose!="intent"||content !is JSONArray||content.length() !in 2..13)throw AiFault("invalid_configuration")
+            for(p in 0 until content.length()){
+                val part=AiData.obj(content.opt(p))
+                if(p==0){
+                    AiData.keys(part,"type","text")
+                    if(part.opt("type")!=(if(protocol=="responses")"input_text" else "text")||part.opt("text") !is String)throw AiFault("invalid_configuration")
+                    continue
+                }
+                val image=when(protocol){
+                    "responses"->{AiData.keys(part,"type","image_url");if(part.opt("type")!="input_image")throw AiFault("invalid_configuration");part.opt("image_url")}
+                    "anthropic_messages"->{
+                        AiData.keys(part,"type","source");val source=AiData.obj(part.opt("source"));AiData.keys(source,"type","media_type","data")
+                        if(part.opt("type")!="image"||source.opt("type")!="base64"||source.opt("data") !is String)throw AiFault("invalid_configuration")
+                        "data:${source.opt("media_type")};base64,${source.opt("data")}"
+                    }
+                    else->{
+                        AiData.keys(part,"type","image_url");val url=AiData.obj(part.opt("image_url"));AiData.keys(url,"url")
+                        if(part.opt("type")!="image_url")throw AiFault("invalid_configuration");url.opt("url")
+                    }
+                }
+                if(image !is String||image.length>AiData.LIMIT||!Regex("data:image/(jpeg|png|webp);base64,[a-zA-Z0-9+/]+={0,2}").matches(image))throw AiFault("invalid_configuration")
+            }
         }
     }
 

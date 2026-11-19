@@ -54,11 +54,127 @@ async function emptyStateChecks(){
   }
  }
 }
+
+async function assistantChecks(){
+ await boot('private-defaults')
+ await wait(()=>find('.ai-composer-frame')&&win().__relayMock,'shared composer')
+ const android=!!win().__androidShellMock,mock=win().__relayMock
+ const state=async()=>(await (await fetch('/api/v1/state')).json()).items
+ const names=async()=>(await state()).map(item=>item.name)
+ const ready=()=>find('form.ai-composer button[type=submit]:not(:disabled)')
+ const send=async()=>{await wait(ready,'composer ready');ready().click()}
+ const add=async(name,text,type='text/csv')=>{
+  await wait(()=>find('button[aria-label="添加图片或文件"]:not(:disabled)'),'attachment button ready')
+  find('button[aria-label="添加图片或文件"]').click()
+  await wait(()=>find('dialog[open] .ai-attachment-sheet'),'attachment sheet')
+  const target=find('input[aria-label="选择文件"]')
+  const files=new (win().DataTransfer)()
+  files.items.add(new (win().File)([text],name,{type}))
+  target.files=files.files
+  target.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+  await wait(()=>find('.ai-attachment-chip')?.textContent.includes(name)||find('.ai-composer-note[role=alert]'),'attached '+name)
+  if(!find('.ai-attachment-chip')?.textContent.includes(name))throw Error(find('.ai-composer-note[role=alert]')?.textContent||'Unable to attach '+name)
+ }
+ const mockWrite=(name,quantity)=>({version:1,action:'add_items',reply:'',document:{format:'household-import',version:1,metadata:[],items:[{name,quantity,unit:'件'}]}})
+ const chooseMode=async(text)=>{
+  find('.ai-write-mode').click()
+  await wait(()=>find('.ai-write-options'),'write mode sheet')
+  ;[...doc().querySelectorAll('.ai-write-options button')].find(el=>el.querySelector('strong')?.textContent===text).click()
+  await wait(()=>!find('.ai-write-options'),'write mode persisted')
+ }
+ const answerAppeared=text=>[...doc().querySelectorAll('.ai-transcript article')].some(row=>row.textContent.includes(text))
+ check(find('.ai-write-mode').getAttribute('aria-label').includes('先批准'),'first launch defaults to approval')
+ if(android){
+  frame.width=320
+  await wait(()=>win().innerWidth===320,'320 px Android')
+  check(find('.mobile-bottom-nav a:nth-child(3)').textContent.trim()==='助手','assistant is the central Android tab')
+  find('button[aria-label="语音输入"]').click()
+  await wait(()=>find('#ai-message').value==='把纸巾放到客厅','speech returns editable text')
+  check(!answerAppeared('把纸巾放到客厅'),'dictation has not sent the message')
+  fill(find('#ai-message'),'')
+ }
+ await add('合成订单.csv','订单号,商品名称,商品数量\nSYNTHETIC-WEB-1,合成线稿纸巾,2')
+ check(find('.ai-attachment-chip').textContent.includes('本机导入'),'standard CSV is recognized on-device')
+ await send()
+ await wait(()=>find('.ai-inline-review')?.textContent.includes('合成线稿纸巾'),'approval preview')
+ check(!(await names()).includes('合成线稿纸巾'),'approval mode does not write before confirmation')
+ button('批准写入').click()
+ await wait(()=>answerAppeared('已导入 1 条物品'),'confirmed database receipt')
+ check((await names()).includes('合成线稿纸巾'),'approval imports inventory')
+ check(!mock.calls.some(call=>call.action==='chat.generate'&&JSON.stringify(call.body).includes('SYNTHETIC-WEB-1')),'recognized order contents never reach AI')
+ await add('仅读取.csv','名称,数量\n合成只读物品,1')
+ fill(find('#ai-message'),'看看这个文件能导入吗？')
+ await send()
+ await wait(()=>answerAppeared('识别到 1 条待导入物品'),'read-only standard file result')
+ check(!(await names()).includes('合成只读物品')&&!find('.ai-inline-review'),'read-only request does not stage a write')
+
+ await chooseMode('直接写入')
+ await add('合成备注.txt','收纳篮三只','text/plain')
+ mock.reply={version:1,action:'ask',reply:'请补充具体数量',document:null}
+ await send()
+ await wait(()=>answerAppeared('请补充具体数量'),'missing quantity clarification')
+ check(find('.ai-attachment-chip')?.textContent.includes('合成备注.txt')&&(await names()).length===1,'clarification retains attachment and does not write')
+ mock.reply=mockWrite('合成文件收纳篮',3)
+ fill(find('#ai-message'),'登记3个收纳篮')
+ await send()
+ await wait(()=>answerAppeared('已登记 1 条物品'),'direct extracted item receipt')
+ check(answerAppeared('由 AI 从附件「合成备注.txt」提取')&&(await names()).includes('合成文件收纳篮'),'nonstandard files are extracted and labeled')
+
+ mock.reply=mockWrite('合成饮水杯',4)
+ fill(find('#ai-message'),'买了四个合成饮水杯')
+ await send()
+ await wait(()=>answerAppeared('合成饮水杯')&&[...doc().querySelectorAll('.ai-receipt-items li')].some(li=>li.textContent.includes('合成饮水杯')),'direct text item receipt')
+ check(!find('.ai-inline-review'),'direct mode writes a validated item without an extra approval')
+ const cup=(await state()).find(item=>item.name==='合成饮水杯')
+ await wait(readyIdle,'ready for update')
+ function readyIdle(){return ready()||find('.ai-composer textarea:not([readonly])')}
+ mock.reply={version:3,action:'household_actions',reply:'',payload:{operations:[{resource:'items',action:'update',id:cup.id,values:{quantity:5}}]}}
+ fill(find('#ai-message'),'把合成饮水杯改成五个')
+ await send()
+ await wait(()=>answerAppeared('家庭操作'),'direct update settled')
+ check((await state()).find(item=>item.id===cup.id).quantity===5,'direct mode updates the selected stock in the database')
+ await wait(readyIdle,'ready for archive')
+ mock.reply={version:3,action:'household_actions',reply:'',payload:{operations:[{resource:'items',action:'archive',id:cup.id}]}}
+ fill(find('#ai-message'),'删除合成饮水杯')
+ await send()
+ await wait(()=>[...doc().querySelectorAll('.ai-message')].some(row=>row.textContent.includes('归档')),'direct archive result')
+
+ if(!android){
+  const stream='BT /F1 22 Tf 40 170 Td (Synthetic PDF inventory) Tj ET'
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+   '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 220] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+   '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'\nendstream']
+  let pdf='%PDF-1.4\n';const offsets=[]
+  objects.forEach((body,index)=>{offsets.push(pdf.length);pdf+=(index+1)+' 0 obj\n'+body+'\nendobj\n'})
+  const xref=pdf.length
+  pdf+='xref\n0 6\n0000000000 65535 f \n'+offsets.map(offset=>String(offset).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
+  await add('合成订单.pdf',pdf,'application/pdf')
+  mock.reply={version:1,action:'ask',reply:'PDF 已读取',document:null}
+  fill(find('#ai-message'),'总结这份 PDF')
+  await send()
+  await wait(()=>answerAppeared('PDF 已读取'),'PDF rendered and read')
+  check(mock.calls.some(call=>call.action==='chat.generate'&&JSON.stringify(call.body).includes('Synthetic PDF inventory')),'desktop PDF text is read by the local worker')
+ }
+
+ const canvas=doc().createElement('canvas')
+ canvas.width=80;canvas.height=60
+ const fixture=canvas.getContext('2d');fixture.font='16px sans-serif';fixture.fillText('3 items',4,20)
+ const response=await fetch(canvas.toDataURL('image/png'))
+ await add('合成图.png',await response.blob(),'image/png')
+ mock.mode='provider-rejected'
+ await send()
+ await wait(()=>answerAppeared('图片仍在输入框'),'image rejection leaves a retryable attachment')
+ check(find('.ai-attachment-chip')?.textContent.includes('合成图.png'),'the original attachment is not lost')
+ const multimodal=mock.calls.filter(call=>call.action==='chat.generate').at(-1).body.request.body.messages.at(-1).content
+ check(Array.isArray(multimodal)&&multimodal[1].image_url.url.startsWith('data:image/jpeg;base64,'),'image becomes an inline multimodal request')
+ check(doc().documentElement.scrollWidth<=win().innerWidth+1,'no horizontal overflow with all composer controls')
+}
+
 async function populatedChecks(){
  await boot('empty')
  await wait(()=>visible(find('[data-assistant-connect]')),'unconfigured assistant')
- check(!find('#ai-message')&&find('[data-assistant-connect]').textContent.trim()==='连接 AI 服务','first run presents one usable connection action')
- await wait(()=>find('.ai-welcome-art')?.naturalWidth===960,'local welcome image loads')
+ check(find('[aria-label="添加图片或文件"]')&&find('[data-assistant-connect]').textContent.trim()==='连接 AI 服务','first run presents one usable connection action')
+ await wait(()=>find('.ai-welcome-art')?.naturalWidth===648,'local welcome image loads')
  find('[data-assistant-connect]').click()
  await wait(()=>find('[data-section="ai"][aria-current="page"]'),'connection setup route')
  check(route()==='/settings','connection action leads to the right setting group')
@@ -123,11 +239,12 @@ async function populatedChecks(){
  frame.width=375;frame.height=400
  await go('/assistant','.ai-composer-frame')
  const editor=find('#ai-message')
- const send=button('发送')
+ const send=find('button[aria-label="发送"]')
  check(editor.getBoundingClientRect().height>0&&send.getBoundingClientRect().bottom<=win().innerHeight,'composer and send are reachable in a short viewport')
 }
 try{
- if(new URL(location.href).searchParams.has('empty'))await emptyStateChecks()
+ if(new URL(location.href).searchParams.has('assistant'))await assistantChecks()
+ else if(new URL(location.href).searchParams.has('empty'))await emptyStateChecks()
  else await populatedChecks()
  result.dataset.status='passed';result.textContent=checks.join('\n')
 }catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+error.stack}

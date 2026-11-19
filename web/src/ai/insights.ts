@@ -77,7 +77,8 @@ async function run(trigger:InsightTrigger){
  const from=new Date(now-30*86400000).toISOString().slice(0,10)
  const logs=await queryHousehold(gen,{resource:'history',from,limit:100})
  const history=readDailyHistory(await aiCommand('history.load'))
- const chat=history.conversations.flatMap(c=>c.messages).filter(m=>m.generation===gen&&m.content&&!m.action_id&&!m.id.startsWith('householdpending_')&&!m.id.startsWith('householdresult_')&&!m.id.startsWith('operationdraft_')&&!m.id.startsWith('queryresult_')&&!m.id.startsWith('organizedraft_')&&!m.id.startsWith('setupdraft_')).sort((a,b)=>(a.created_at??'').localeCompare(b.created_at??'')).slice(-100).map(m=>({role:m.role,content:m.content!.slice(0,1500)}))
+ const privatePrefixes=['householdpending_','householdresult_','operationdraft_','queryresult_','organizedraft_','setupdraft_','attachment_','importpending_','importresult_','dailyreview_']
+ const chat=history.conversations.flatMap(c=>c.messages).filter(m=>m.generation===gen&&m.content&&!m.action_id&&!privatePrefixes.some(prefix=>m.id.startsWith(prefix))).sort((a,b)=>(a.created_at??'').localeCompare(b.created_at??'')).slice(-100).map(m=>({role:m.role,content:m.content!.slice(0,1500)}))
  const inventory=state.value.items.filter(i=>!i.archived_at).map(i=>({id:i.id,name:i.name,location:i.location,category:i.category,brand:i.brand,quantity:i.quantity,unit:i.unit,min_quantity:i.min_quantity,purchased_date:i.purchased_date,due_date:i.due_date,shelf_life_days:i.shelf_life_days,price:i.price,season:i.season,tags:i.tags,custom_values:i.custom_values,note:i.note}))
  const data={local_date:today(),inventory,logs:logs.rows,chat,previous_summary:insightState.value.generation===gen?insightState.value.result?.summary??'':'',user_correction:insightState.value.profile_override??insightState.value.correction}
  const dataHash=await hash(JSON.stringify({inventory,logs:logs.rows,chat,correction:data.user_correction}))

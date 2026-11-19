@@ -12,6 +12,7 @@ import appIcon from './assets/home-inventory-icon.png'
 const route=useRoute(),router=useRouter()
 const assistantPage=computed(()=>route.path==='/assistant')
 const nav=[{to:'/assistant',label:'AI 助手',icon:MessageSquareText},{to:'/home',label:'概览',icon:Home},{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'待办',icon:CalendarCheck2},{to:'/lists',label:'清单',icon:ListChecks}]
+const mobileNav=isAndroid?[nav[1]!,nav[2]!,{...nav[0]!,label:'助手'},nav[3]!,nav[4]!]:nav
 const isPrimary=computed(()=>nav.some(n=>n.to===route.path))
 const addLabel=computed(()=>route.path==='/reminders'?'添加事项':route.path==='/lists'?'新建清单':'新增物品')
 function skipToMain(){document.getElementById('main-content')?.focus()}
@@ -93,7 +94,7 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
    </template>
   </main>
   <nav class="mobile-bottom-nav" aria-label="主导航">
-   <RouterLink v-for="n in nav" :key="n.to" :to="n.to" :class="{'router-link-active':route.path.startsWith(n.to)}">
+   <RouterLink v-for="n in mobileNav" :key="n.to" :to="n.to" :class="{'router-link-active':route.path.startsWith(n.to),'mobile-assistant-tab':isAndroid&&n.to==='/assistant'}">
     <component :is="n.icon" :size="23" aria-hidden="true"/><span>{{n.label}}</span>
    </RouterLink>
   </nav>

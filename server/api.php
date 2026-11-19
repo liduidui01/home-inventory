@@ -162,10 +162,12 @@ try{
     if($method==='POST'&&in_array($path,['/api/v1/household-import/preview','/api/v1/household-import/commit'],true)){
         $typed=json_decode($raw);if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('家庭整理文件应为对象');foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
     }
-    if($method==='POST'&&$path==='/api/v1/household-import/preview')respond($store->previewHouseholdImport($body));
-    if($method==='POST'&&$path==='/api/v1/household-import/commit')respond($store->commitHouseholdImport($body));
+    if($method==='POST'&&$path==='/api/v1/household-import/preview')respond(($body['assistant_inspect']??false)===true?$store->transaction(fn()=>[...$store->previewHouseholdImport($body),'revision'=>$store->revision()]):$store->previewHouseholdImport($body));
+    if($method==='POST'&&$path==='/api/v1/household-import/commit')respond(isset($body['request_id'])?$store->withImportReceipt('household',$body,fn($input)=>$store->commitHouseholdImport($input)):$store->commitHouseholdImport($body));
     if($method==='POST'&&$path==='/api/v1/imports/preview')respond($store->previewImport($body));
     if($method==='POST'&&$path==='/api/v1/imports/commit')respond($store->commitImport($body));
+    if($method==='GET'&&preg_match('#^/api/v1/imports/receipts/([a-zA-Z0-9_-]{1,80})$#',$path,$m))respond($store->importReceipt($m[1],$_GET['generation']??null));
+    if($method==='POST'&&preg_match('#^/api/v1/imports/receipts/([a-zA-Z0-9_-]{1,80})/cancel$#',$path,$m))respond($store->cancelImport($m[1],$body['generation']??null));
     respond(['error'=>'接口不存在'],404);
 }catch(Household\AiActionException $e){respond(['error'=>$e->getMessage(),'code'=>$e->codeName],$e->status);}
 catch(InvalidArgumentException|JsonException $e){respond(['error'=>$e->getMessage()],422);}

@@ -4,22 +4,23 @@ namespace Household;
 use DateTimeImmutable;
 use InvalidArgumentException;
 
+final class UnrecognizedOrderFormat extends InvalidArgumentException
+{
+    public function __construct(string $message, public readonly string $tableText='')
+    {
+        parent::__construct($message);
+    }
+}
+
 /** Local order/template normalization. Order headers, contacts and SKU text never enter items. */
 class OrderImport
 {
     public const MAX_RECORDS = 20000;
-    private const ALIASES = [
-        '名称'=>'name','物品名称'=>'name','商品名称'=>'name','商品标题'=>'name','宝贝名称'=>'name','标题'=>'name','name'=>'name','title'=>'name',
-        '数量'=>'quantity','商品数量'=>'quantity','购买数量'=>'quantity','宝贝数量'=>'quantity','件数'=>'quantity','quantity'=>'quantity','qty'=>'quantity',
-        '位置'=>'location','存放位置'=>'location','分类'=>'category','状态'=>'state','品牌'=>'brand','单位'=>'unit',
-        '库存下限'=>'min_quantity','提前提醒天数'=>'reminder_days','提醒天数'=>'reminder_days',
-        '到期日期'=>'due_date','到期时间'=>'due_date','有效期至'=>'due_date','失效日期'=>'due_date','expiry_date'=>'due_date',
-        '购买时间'=>'purchased_date','购买日期'=>'purchased_date','订单提交时间'=>'purchased_date','下单时间'=>'purchased_date','订单创建时间'=>'purchased_date','付款时间'=>'purchased_date','成交时间'=>'purchased_date','支付时间'=>'purchased_date',
-        '保质期天数'=>'shelf_life_days','保质期'=>'shelf_life_days','生产日期'=>'produced_date','生产时间'=>'produced_date',
-        '价格'=>'price','购买总价'=>'price','使用季节'=>'season','标签'=>'tags','备注'=>'note',
-        '订单号'=>'_order_id','订单编号'=>'_order_id','订单ID'=>'_order_id','order_id'=>'_order_id',
-        '型号款式'=>'_sku','规格'=>'_sku','商品规格'=>'_sku','规格型号'=>'_sku','sku'=>'_sku'
-    ];
+    private static function rules():array
+    {
+        static $rules=null;
+        return $rules??=json_decode(file_get_contents(__DIR__.'/order-import-rules.json'),true,512,JSON_THROW_ON_ERROR);
+    }
     public function __construct(private Store $store) {}
 
     public function preview(array $body): array
@@ -29,7 +30,7 @@ class OrderImport
 
     private function readPreview(array $body): array
     {
-        $errors=[]; $warnings=[]; $raw=[]; $files=[];
+        $errors=[]; $warnings=[]; $raw=[]; $files=[]; $unrecognized=null;
         if (isset($body['files'])) {
             if (!is_array($body['files']) || !$body['files'] || count($body['files'])>30) throw new InvalidArgumentException('请选择1至30个文件');
             $totalBytes=0;
@@ -44,14 +45,21 @@ class OrderImport
                     $format=strtolower(pathinfo($name,PATHINFO_EXTENSION));
                     $parsed=$this->parseFile($content,$format,$name);
                     foreach ($parsed as $row) $raw[]=$row;
-                } catch (\Throwable $error) { $errors[]=['row'=>0,'file'=>$name,'message'=>$error->getMessage()]; }
+                } catch (\Throwable $error) {
+                    if (count($body['files'])===1 && $error instanceof UnrecognizedOrderFormat) $unrecognized=$error;
+                    $errors[]=['row'=>0,'file'=>$name,'message'=>$error->getMessage()];
+                }
             }
         } elseif (isset($body['records'])) {
             if (!is_array($body['records']) || !array_is_list($body['records'])) throw new InvalidArgumentException('物品记录应为数组');
             foreach ($body['records'] as $index=>$record) $raw[]=['data'=>$record,'row'=>$index+2,'file'=>'手动记录','sheet'=>'','order'=>false];
         } else {
             $format=strtolower((string)($body['format']??'csv'));
-            $raw=$this->parseFile((string)($body['content']??''),$format,'粘贴内容');
+            try { $raw=$this->parseFile((string)($body['content']??''),$format,'粘贴内容'); }
+            catch (UnrecognizedOrderFormat $error) {
+                if (($body['assistant_inspect']??false)!==true) throw $error;
+                $unrecognized=$error; $errors[]=['row'=>0,'message'=>$error->getMessage()];
+            }
         }
         if (count($raw)>self::MAX_RECORDS) throw new InvalidArgumentException('一次最多导入20,000条物品');
         $knownSources=array_fill_keys(array_column($this->store->all('SELECT source_key FROM import_sources'),'source_key'),true);
@@ -82,6 +90,7 @@ class OrderImport
         if (!$raw && !$errors) $errors[]=['row'=>0,'message'=>'没有读取到物品记录'];
         return [
             'records'=>$normalized,'errors'=>$errors,'warnings'=>$warnings,
+            ...(($body['assistant_inspect']??false)===true ? ['recognized'=>$unrecognized===null,'extraction_text'=>$unrecognized?->tableText] : []),
             'hash'=>hash('sha256',json_encode($normalized)), 'can_commit'=>!$errors && count($normalized)>($duplicates+$already),
             'summary'=>['source_rows'=>count($raw),'records'=>count($normalized),'total_quantity'=>$quantity,
                 'uncategorized'=>$uncategorized,'duplicates'=>$duplicates,'already_imported'=>$already,
@@ -97,18 +106,24 @@ class OrderImport
             if ($path===false) throw new InvalidArgumentException('无法创建临时文件');
             try {
                 file_put_contents($path,$content);
-                $sheets=XlsxReader::read($path); $result=[];
+                $sheets=XlsxReader::read($path); $result=[]; $unrecognized=[]; $matched=false;
                 foreach ($sheets as $sheet) {
                     $nonempty=false;
                     foreach ($sheet['rows'] as $row) if (array_filter($row['cells'],fn($v)=>trim((string)$v)!=='')) { $nonempty=true; break; }
-                    if ($nonempty) $result=[...$result,...$this->table($sheet['rows'],$file,$sheet['name'])];
+                    if (!$nonempty) continue;
+                    try { $result=[...$result,...$this->table($sheet['rows'],$file,$sheet['name'])]; $matched=true; }
+                    catch (UnrecognizedOrderFormat $error) { $unrecognized[]=$error; }
+                }
+                if ($unrecognized) {
+                    if ($matched) throw new InvalidArgumentException($unrecognized[0]->getMessage());
+                    throw new UnrecognizedOrderFormat($unrecognized[0]->getMessage(),implode("\n",array_column($unrecognized,'tableText')));
                 }
                 return $result;
             } finally { unlink($path); }
         }
         if ($format==='json') {
             $rows=json_decode(preg_replace('/^\xEF\xBB\xBF/','',$content),true,512,JSON_THROW_ON_ERROR);
-            if (!is_array($rows)||!array_is_list($rows)) throw new InvalidArgumentException('JSON应为物品数组');
+            if (!is_array($rows)||!array_is_list($rows)||($rows&&!array_filter($rows,fn($row)=>is_array($row)&&array_filter(array_keys($row),fn($key)=>$this->key((string)$key)==='name')))) throw new UnrecognizedOrderFormat('JSON应为物品数组');
             $result=[]; foreach ($rows as $i=>$row) $result[]=['data'=>$row,'row'=>$i+1,'file'=>$file,'sheet'=>'','order'=>false];
             return $result;
         }
@@ -146,14 +161,24 @@ class OrderImport
             foreach ($headers as $column=>$header) if ($header!=='') $data[$header]=$cells[$column]??'';
             $result[]=['data'=>$data,'row'=>$row['row'],'file'=>$file,'sheet'=>$sheet,'order'=>$order];
         }
-        if ($headers===null) throw new InvalidArgumentException(($sheet!==''?'工作表“'.$sheet.'”：':'').'找不到物品名称列');
+        if ($headers===null) {
+            $tableText='';
+            if ($sheet!=='') {
+                $tableText=$sheet."\n";
+                foreach ($rows as $row) {
+                    if (strlen($tableText)>60000) break;
+                    $tableText.=implode("\t",$row['cells'])."\n";
+                }
+            }
+            throw new UnrecognizedOrderFormat(($sheet!==''?'工作表“'.$sheet.'”：':'').'找不到物品名称列',$tableText);
+        }
         return $result;
     }
 
     private function key(string $key):string
     {
         $key=trim(preg_replace('/^\xEF\xBB\xBF/','',$key));
-        return self::ALIASES[$key]??$key;
+        return self::rules()['aliases'][$key]??$key;
     }
 
     private function normalize(mixed $raw,array $source):array
@@ -232,27 +257,20 @@ class OrderImport
     public function classify(string $name):array
     {
         $text=function_exists('mb_strtolower')?mb_strtolower($name,'UTF-8'):strtolower($name);
-        if (preg_match('/充值|话费|流量包|电影票|影票|观影|会员续费|虚拟商品/u',$text)) return ['未分类','服务或虚拟记录，保留为未分类','none'];
-        $rules=[
-            '日用品'=>['洗衣液','洗衣凝珠','洗面奶','洁面乳','牙膏','牙线','牙刷','洗发','沐浴露','空气清新剂','抽纸','纸巾','卷纸','卫生纸','湿巾','厨房用纸','垃圾袋','保鲜袋','保鲜膜','咖啡杯','马克杯','保温杯','水杯','茶杯','茶壶','茶具','筷子','勺子','收纳盒','收纳箱','收纳架','收纳筐','置物架','储物架','衣架','内衣清洗','洁厕','洗洁精','消毒液','漱口水','护手霜','防晒霜','面霜','护肤','香皂','润肤','润唇膏','香水','漂白剂','清洁剂','清洗剂','清洁刷','洗手液','洗衣粉','洗衣皂','干燥剂','香薰','除臭','床单','枕套','被套','毛巾','枕头','枕芯','靠枕','靠垫','坐垫','椅垫','被子','被芯','夏凉被','凉席','地垫','门垫','防滑垫','餐垫','鼠标垫','手托','腕托','护腕垫','雨伞','天堂伞','拖把','扫把','百洁布','海绵擦','菜刀','砧板','菜板','梳子','化妆镜','指甲剪','指甲刀','指甲钳','蒸汽眼罩','蒸气眼罩','洗衣篮','脏衣篓','水桶','脸盆','手机壳','手机膜'],
-            '衣物'=>['羽绒服','卫衣','冲锋衣','连衣裙','长裤','短裤','牛仔裤','紧身裤','卫裤','内裤','内衣','袜子','棉袜','鞋垫','板鞋','外套','短袖','长袖','t恤','衬衫','睡衣','围巾','围脖','脖套','耳罩','耳套','耳包','手套','帽子','棒球帽','鸭舌帽','遮阳帽','背心','冰袖','袖套','围裙','罩衣','运动鞋','休闲鞋','拖鞋','运动裤','针织衫','毛衣','棉服','棉衣','棉裤','秋衣','秋裤','防晒衣','棉袄','马甲','打底衫'],
-            '药品'=>['咪康唑','藿香正气','参苓白术','石斛夜光丸','滴眼液','眼药水','药片','药膏','软胶囊','维生素a','维生素c','维生素e','维生素b','阿莫西林','布洛芬','对乙酰氨基酚','感冒药','感冒灵','口服液','止咳','氯雷他定','碘伏','医用棉签','医用口罩','医用凡士林'],
-            '食品'=>['大米','香米','糯米','小米粥','陈醋','米醋','食醋','酱油','蚝油','甜面酱','辣椒面','薯片','糕点','八珍糕','方便面','泡面','速食','食材','半成品','牛奶','酸奶','奶粉','饼干','巧克力','面包','包子','馒头','烧麦','汤圆','佛跳墙','燕麦','咖啡豆','咖啡粉','挂耳咖啡','火腿肠','食用油','花生油','玉米油','葡萄干','蓝莓干','红枣','板栗','蜂蜜','花生','瓜子','坚果','黄豆','绿豆','芝麻','螺蛳粉','火锅底料','午餐肉','黄桃罐头','午餐罐头','茶叶','茶包','饮料','矿泉水','啤酒','白酒','牛肉','鸡翅','鸡胸肉','鸡腿','烤肠','腊肠','肉松','卤蛋','鹌鹑蛋','豆干','豆腐干','辣条','魔芋爽','糖果','奶酪','鸭脖','鸭舌','休闲零食','休闲食品','即食'],
-            '工具'=>['螺丝','螺母','螺栓','轴承','钻头','扳手','内六角','焊锡','焊接','电烙铁','万用表','游标卡尺','砂纸','热缩管','杜邦线','硅胶管','气动接头','接插件','电容','电阻','步进电机','驱动板','单片机','3d打印','3d 打印','热熔胶','线性导轨','同步带','联轴器','卡簧','铝型材','直线导轨','挤出机','喷嘴','热敏电阻','电路板','限位开关'],
-            '家电'=>['电饭煲','电饭锅','电压力锅','电高压锅','空气炸锅','吹风机','吸尘器','净水器','加湿器','台灯','电风扇','小风扇','电水壶','电热水壶','烧水壶','电热棒','取暖器','电磁炉','洗衣机','冰箱','热水器','烤箱','路由器','平板电脑','显示器','鼠标','键盘','充电器','充电宝','数据线','转接头','耳机','网线','扩展坞','摄像头','电热毯','电动牙刷','电动剃须刀','蓝牙音箱','小音响','电子秤','智能手环','插座','插排','插线板','定时器']
-        ];
+        if (preg_match('/'.self::rules()['virtual'].'/u',$text)) return ['未分类','服务或虚拟记录，保留为未分类','none'];
+        $rules=self::rules()['keywords'];
         $scores=[]; $matched=[];
         foreach ($rules as $category=>$keywords) foreach ($keywords as $keyword) {
             if (!str_contains($text,$keyword)) continue;
             $score=10+min(8,preg_match_all('/./u',$keyword))/10;
             if (($scores[$category]??0)<$score) { $scores[$category]=$score; $matched[$category]=$keyword; }
         }
-        // Explicit modifiers resolve recurring catalog ambiguities in the supplied exports.
-        if (preg_match('/食材|半成品|牛肉卷|八珍糕/u',$text,$match)) { $scores['食品']=20; $matched['食品']=$match[0]; }
-        if (preg_match('/插座|插排|插线板|定时器/u',$text,$match)) { $scores['家电']=20; $matched['家电']=$match[0]; }
-        // Product nouns take precedence over things the product holds, cleans, or supports.
-        if (preg_match('/茶杯|水杯|咖啡杯|马克杯|保温杯|杯子|泡茶壶|茶壶|茶具|吐骨碟|碟子|筷子|勺子|餐垫|桌垫|鼠标垫|手托|腕托|护腕垫|收纳盒|收纳箱|收纳架|收纳筐|置物架|储物架|洗衣篮|脏衣篓/u',$text,$match)) { $scores['日用品']=25; $matched['日用品']=$match[0]; }
-        if (preg_match('/内衣清洗|空气清新剂|洗衣液|漂白剂|消毒液|洗洁精|清洁刷|清洁剂|清洗剂/u',$text,$match)) { $scores['日用品']=25; $matched['日用品']=$match[0]; }
+        foreach (self::rules()['overrides'] as $rule) {
+            if (preg_match('/'.$rule['pattern'].'/u',$text,$match)) {
+                $scores[$rule['category']]=$rule['score'];
+                $matched[$rule['category']]=$match[0];
+            }
+        }
         if (preg_match('/(?<![a-z])(?:pla|petg|tpu|abs)(?![a-z])/iu',$text)) { $scores['工具']=max($scores['工具']??0,11); $matched['工具']='打印材料'; }
         if (!$scores) return ['未分类','未匹配明确商品关键词','none'];
         arsort($scores); $categories=array_keys($scores);
@@ -265,7 +283,7 @@ class OrderImport
     {
         if ($category==='衣物'||$category==='家电'||$category==='工具') return 'purchase_only';
         if ($category==='食品'||$category==='药品') return 'needs_expiry';
-        if ($category==='日用品') return preg_match('/杯|茶壶|茶具|吐骨碟|碟子|筷子|勺子|收纳|置物架|储物架|衣架|床单|枕套|被套|毛巾|枕头|枕芯|靠枕|靠垫|坐垫|椅垫|被子|被芯|夏凉被|凉席|地垫|门垫|防滑垫|餐垫|桌垫|鼠标垫|手托|腕托|护腕垫|雨伞|天堂伞|拖把|扫把|清洁刷|百洁布|海绵擦|菜刀|砧板|菜板|梳子|化妆镜|指甲剪|指甲刀|指甲钳|洗衣篮|脏衣篓|水桶|脸盆|手机壳|手机膜/u',$name)?'purchase_only':'needs_expiry';
+        if ($category==='日用品') return preg_match('/'.self::rules()['durable_daily'].'/u',$name)?'purchase_only':'needs_expiry';
         return 'none';
     }
 }

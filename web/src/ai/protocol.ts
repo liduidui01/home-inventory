@@ -28,9 +28,18 @@ export function buildAiGenerationRequest(profile:AiProfile,messages:AiMessage[],
  return buildStructuredRequest(profile,conversation,instructions.content)
 }
 
-export function buildStructuredRequest(profile:AiProfile,messages:AiMessage[],instructions:string):AiHttpRequest{
+export function buildStructuredRequest(profile:AiProfile,messages:AiMessage[],instructions:string,images:readonly string[]=[]):AiHttpRequest{
  if(!text(profile.model))throw new AiError('invalid_configuration','请先选择或填写模型编号。')
- const conversation=messages.map(m=>({role:m.role,content:m.content}))
+ const conversation=messages.map((m,index)=>{
+  if(!images.length||index!==messages.length-1||m.role!=='user')return {role:m.role,content:m.content}
+  if(profile.protocol==='responses')return {role:m.role,content:[{type:'input_text',text:m.content},...images.map(image_url=>({type:'input_image',image_url}))]}
+  if(profile.protocol==='anthropic_messages')return {role:m.role,content:[{type:'text',text:m.content},...images.map(image=>{
+   const match=/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/u.exec(image)
+   if(!match)throw new AiError('invalid_configuration','图片编码不正确。')
+   return {type:'image',source:{type:'base64',media_type:match[1],data:match[2]}}
+  })]}
+  return {role:m.role,content:[{type:'text',text:m.content},...images.map(url=>({type:'image_url',image_url:{url}}))]}
+ })
  if(profile.protocol==='anthropic_messages')return {path:'/messages',body:{model:profile.model,system:instructions,messages:conversation,max_tokens:4096,stream:false}}
  if(profile.protocol==='responses'){
   const body:Record<string,unknown>={model:profile.model,instructions,input:conversation,store:false,stream:false}

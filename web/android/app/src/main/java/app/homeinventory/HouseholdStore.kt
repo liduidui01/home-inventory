@@ -113,6 +113,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     internal fun local(key:String):String?=one("SELECT value FROM local_state WHERE key=?",key)?.getString("value")
     internal fun putLocal(key:String,value:String) { exec("INSERT OR REPLACE INTO local_state(key,value) VALUES(?,?)",key,value) }
     internal fun aiQueryRules():JSONObject=context.assets.open("ai-query-rules.json").bufferedReader(Charsets.UTF_8).use{JSONObject(it.readText())}
+    internal fun orderImportRules():JSONObject=context.assets.open("order-import-rules.json").bufferedReader(Charsets.UTF_8).use{JSONObject(it.readText())}
     internal fun aiMemberId():Long {
         val selected=local("member").let{if(it==null)1L else it.toLongOrNull()}
         if(selected==null||selected<1||one("SELECT id FROM members WHERE id=? AND joined_at IS NOT NULL",selected)==null)
@@ -262,8 +263,18 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         if(path.startsWith("/family/")||path.startsWith("/invitations/"))throw Forbidden("请在设备与通知中扫码连接。已有成员可在电脑上管理。")
         if(path=="/sync/status"&&method=="GET")return json("revision" to revision(),"recovery" to recoveryInfo(),"devices" to JSONArray())
         if(path=="/sync/undo"&&method=="POST")return undoSnapshot(d.optString("expected_revision"))
-        if(path=="/household-import/preview"&&method=="POST")return HouseholdImport(this).preview(d)
-        if(path=="/household-import/commit"&&method=="POST")return HouseholdImport(this).commit(d)
+        if(path=="/household-import/preview"&&method=="POST")return transaction {
+            HouseholdImport(this).preview(d).also{if(d.optBoolean("assistant_inspect"))it.put("revision",revision())}
+        }
+        if(path=="/household-import/commit"&&method=="POST")return withImportReceipt("household",d){HouseholdImport(this).commit(d)}
+        if(path=="/imports/preview"&&method=="POST")return transaction{HouseholdOrderImport(this).preview(d)}
+        if(path=="/imports/commit"&&method=="POST")return withImportReceipt("table",d){HouseholdOrderImport(this).commit(d)}
+        if(method=="GET")Regex("^/imports/receipts/([a-zA-Z0-9_-]{1,80})$").matchEntire(path.substringBefore('?'))?.let{
+            return importReceipt(it.groupValues[1],android.net.Uri.parse(path).getQueryParameter("generation")?:"")
+        }
+        if(method=="POST")Regex("^/imports/receipts/([a-zA-Z0-9_-]{1,80})/cancel$").matchEntire(path)?.let{
+            return cancelImport(it.groupValues[1],d.optString("generation"))
+        }
         if(path=="/items/batch"&&method=="POST")return batchItems(d)
         if(path=="/items/clear-archive"&&method=="POST"){
             val expected=idArray(d.value("expected_ids"),true)
@@ -282,7 +293,6 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             }
             if(method=="DELETE"){exec("DELETE FROM item_photos WHERE item_id=?",id);exec("UPDATE items SET updated_at=CURRENT_TIMESTAMP,updated_by=? WHERE id=?",memberId(),id);return json("deleted" to true)}
         }
-        if(path.startsWith("/imports/"))throw Forbidden("请在电脑导入订单或表格，再同步到手机")
         if(path=="/items"&&method=="POST")return saveItem(d,null)
         Regex("^/items/([1-9][0-9]*)(?:/(consume|archive|restore|history))?$").matchEntire(path)?.let { m ->
             val id=m.groupValues[1].toLong();val action=m.groupValues[2]
@@ -354,12 +364,52 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             "members" to query("SELECT id,name,joined_at,CASE WHEN joined_at IS NOT NULL THEN 'active' WHEN invite_token IS NOT NULL THEN 'pending' ELSE 'removed' END AS status FROM members WHERE joined_at IS NOT NULL OR invite_token IS NOT NULL ORDER BY id"),
             "current_member_id" to memberId(),"family_name" to (setting("family_name")?:"我的家"),"reminder_days" to (setting("reminder_days")?.toLongOrNull()?:7),"demo" to false,"can_manage_members" to false,"units" to configuredUnits())
     }
-    internal fun saveItem(d:JSONObject,oldId:Long?):JSONObject {
-        if(oldId!=null)requiredItem(oldId)
+    internal fun validateItem(d:JSONObject){itemValues(d)}
+    private fun importGeneration(expected:String):String {
+        aiMemberId()
+        if(!Regex("[a-f0-9]{32}").matches(expected)||local("ai:generation")!=expected)
+            throw AiActionException("AI_STALE_GENERATION","家庭数据已被替换，请重新预览",409)
+        return expected
+    }
+    private fun importReceipt(id:String,expected:String):JSONObject {
+        val generation=importGeneration(expected)
+        val saved=local("ai:import:$generation:$id")?:throw AiActionException("AI_RECEIPT_NOT_FOUND","未找到本次导入回执",404)
+        val entry=JSONObject(saved)
+        if(entry.optBoolean("cancelled"))throw AiActionException("AI_REQUEST_CANCELLED","原导入请求已关闭",409)
+        return entry.getJSONObject("receipt")
+    }
+    private fun cancelImport(id:String,expected:String):JSONObject=transaction{
+        val generation=importGeneration(expected)
+        val key="ai:import:$generation:$id"
+        local(key)?.let{return@transaction JSONObject(it).optJSONObject("receipt")?:json("cancelled" to true)}
+        putLocal(key,json("cancelled" to true).toString())
+        json("cancelled" to true)
+    }
+    private fun withImportReceipt(kind:String,input:JSONObject,commit:()->JSONObject):JSONObject=transaction {
+        if(!input.has("request_id"))return@transaction commit()
+        val id=input.optString("request_id")
+        require(Regex("[a-zA-Z0-9_-]{1,80}").matches(id)){"AI 请求编号不正确"}
+        val generation=importGeneration(input.optString("generation"))
+        val expected=input.optString("revision")
+        val key="ai:import:$generation:$id"
+        val fingerprint=sha(JSONArray(listOf(kind,input.optString("hash"),expected)).toString())
+        local(key)?.let {
+            val saved=JSONObject(it)
+            if(saved.optBoolean("cancelled"))throw AiActionException("AI_REQUEST_CANCELLED","原导入请求已关闭",409)
+            if(saved.getString("fingerprint")!=fingerprint)throw AiActionException("AI_REQUEST_CONFLICT","导入请求编号已用于其他内容",409)
+            return@transaction saved.getJSONObject("receipt")
+        }
+        if(expected!=revision())throw AiActionException("AI_PREVIEW_CHANGED","家庭数据已变化，请重新预览",409)
+        val receipt=commit().put("request_id",id).put("generation",generation)
+        putLocal(key,json("fingerprint" to fingerprint,"receipt" to receipt).toString())
+        receipt
+    }
+    private data class ItemValues(val columns:List<Any?>, val tags:List<String>)
+    private fun itemValues(d:JSONObject):ItemValues {
         val name=text(d,"name","名称");val quantity=number(d.value("quantity",1),0.0,"数量")
         val category=optional(d.value("category"),"分类")
         val rawTags=d.value("tags")?:JSONArray();require(rawTags is JSONArray&&rawTags.length()<=30){"标签格式不正确"}
-        val tags=JSONArray(rawTags.values().map{optional(it,"标签")}.filter{it.isNotEmpty()}.distinct())
+        val tags=rawTags.values().map{optional(it,"标签")}.filter{it.isNotEmpty()}.distinct()
         val custom=d.value("custom_values")?:JSONObject();require(custom is JSONObject || (custom is JSONArray&&custom.length()==0)){"自定义字段格式不正确"}
         val customObject=if(custom is JSONObject)custom else JSONObject()
         customObject.keys().forEach { optional(customObject.value(it),"自定义字段",false) }
@@ -368,15 +418,21 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             val value=customObject.value(field.getString("key"))?:""
             if(value!="")when(field.getString("type")){"number"->number(value,-Double.MAX_VALUE,field.getString("label"));"date"->date(value)}
         }
-        val values=listOf<Any?>(name,optional(d.value("location"),"位置"),category,optional(d.value("state"),"状态"),optional(d.value("brand"),"品牌"),quantity,
+        val columns=listOf(name,optional(d.value("location"),"位置"),category,optional(d.value("state"),"状态"),optional(d.value("brand"),"品牌"),quantity,
             optional(d.value("unit"),"单位").ifEmpty{"件"},nullableNumber(d.value("min_quantity"),"库存下限"),integer(d.value("reminder_days",setting("reminder_days")?:7),0,"提前天数"),
             date(d.value("due_date")),date(d.value("purchased_date")),if(d.value("shelf_life_days")==null||d.value("shelf_life_days")=="")null else integer(d.value("shelf_life_days"),0,"保质期"),
-            nullableNumber(d.value("price"),"购买总价"),optional(d.value("season"),"使用季节"),tags.toString(),customObject.toString(),optional(d.value("note"),"备注",false),memberId(),reminderTime(d.value("reminder_time")))
+            nullableNumber(d.value("price"),"购买总价"),optional(d.value("season"),"使用季节"),JSONArray(tags).toString(),customObject.toString(),optional(d.value("note"),"备注",false),memberId(),reminderTime(d.value("reminder_time")))
+        return ItemValues(columns,tags)
+    }
+    internal fun saveItem(d:JSONObject,oldId:Long?):JSONObject {
+        if(oldId!=null)requiredItem(oldId)
+        val item=itemValues(d)
+        val values=item.columns
         val columns=listOf("name","location","category","state","brand","quantity","unit","min_quantity","reminder_days","due_date","purchased_date","shelf_life_days","price","season","tags_json","custom_json","note","updated_by","reminder_time")
         val id=oldId?:insert("INSERT INTO items(${columns.joinToString(",")}) VALUES(${columns.joinToString(","){"?"}})",*values.toTypedArray())
         if(oldId!=null)exec("UPDATE items SET ${columns.joinToString(","){"$it=?"}},updated_at=CURRENT_TIMESTAMP WHERE id=?",*(values+id).toTypedArray())
-        mapOf("location" to values[1],"category" to category,"state" to values[3],"brand" to values[4]).forEach{(kind,value)->registerMetadata(kind,value.toString())}
-        tags.values().forEach{registerMetadata("tag",it.toString())}
+        mapOf("location" to values[1],"category" to values[2],"state" to values[3],"brand" to values[4]).forEach{(kind,value)->registerMetadata(kind,value.toString())}
+        item.tags.forEach{registerMetadata("tag",it)}
         if(d.has("photo")){
             val photo=d.value("photo")
             if(photo==null)exec("DELETE FROM item_photos WHERE item_id=?",id)
@@ -627,7 +683,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     @Synchronized override fun close(){db.close()}
     companion object {
-        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/ai/household/query","/ai/household/preview","/household-import/preview"))
+        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/ai/household/query","/ai/household/preview","/household-import/preview","/imports/preview"))
         fun json(vararg pairs:Pair<String,Any?>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second?:JSONObject.NULL)}}
         fun sha(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
         fun randomId():String=UUID.randomUUID().toString().replace("-","")

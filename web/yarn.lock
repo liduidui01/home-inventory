@@ -171,6 +171,28 @@
   resolved "https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.6.0.tgz"
   integrity sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==
 
+"@napi-rs/canvas-linux-x64-gnu@1.1.1":
+  version "1.1.1"
+  resolved "https://registry.npmjs.org/@napi-rs/canvas-linux-x64-gnu/-/canvas-linux-x64-gnu-1.1.1.tgz"
+  integrity sha512-7bZfDI9lxKqj9wJRHiSQBimCRanxDGHYE7TugnOmFJ9ScpgFSsLHFQtOH9wvmbQvBwv5nBuDBGJlG0+7iGkN+w==
+
+"@napi-rs/canvas@^1.0.0":
+  version "1.1.1"
+  resolved "https://registry.npmjs.org/@napi-rs/canvas/-/canvas-1.1.1.tgz"
+  integrity sha512-UyNspnx0rXclATMOBXiWgy1xtWUSUDm4UOO6+YO8xzyVKaZRpvK+SlJSCtRoSI9J/mEqklJiPYtroN1B+hgLXg==
+  optionalDependencies:
+    "@napi-rs/canvas-android-arm64" "1.1.1"
+    "@napi-rs/canvas-darwin-arm64" "1.1.1"
+    "@napi-rs/canvas-darwin-x64" "1.1.1"
+    "@napi-rs/canvas-linux-arm-gnueabihf" "1.1.1"
+    "@napi-rs/canvas-linux-arm64-gnu" "1.1.1"
+    "@napi-rs/canvas-linux-arm64-musl" "1.1.1"
+    "@napi-rs/canvas-linux-riscv64-gnu" "1.1.1"
+    "@napi-rs/canvas-linux-x64-gnu" "1.1.1"
+    "@napi-rs/canvas-linux-x64-musl" "1.1.1"
+    "@napi-rs/canvas-win32-arm64-msvc" "1.1.1"
+    "@napi-rs/canvas-win32-x64-msvc" "1.1.1"
+
 "@napi-rs/lzma-linux-x64-gnu@1.5.1":
   version "1.5.1"
   resolved "https://registry.npmjs.org/@napi-rs/lzma-linux-x64-gnu/-/lzma-linux-x64-gnu-1.5.1.tgz"
@@ -830,6 +852,13 @@ path-scurry@^2.0.2:
   dependencies:
     lru-cache "^11.0.0"
     minipass "^7.1.2"
+
+pdfjs-dist@6.3.289:
+  version "6.3.289"
+  resolved "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.3.289.tgz"
+  integrity sha512-ZHjSVpDa3D6izMq8/04lvkhkATUmL9px6ChPaXc1k6nU2Mrhlg1/7F0bdUqCwUjw3NsPTfPZsMDUU6ZIcRaeQw==
+  optionalDependencies:
+    "@napi-rs/canvas" "^1.0.0"
 
 pend@~1.2.0:
   version "1.2.0"

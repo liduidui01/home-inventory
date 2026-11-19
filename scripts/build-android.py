@@ -48,7 +48,8 @@ def main():
     apk=ROOT/'web/android/app/build/outputs/apk/release/app-release.apk'
     subprocess.run([str(setup.TOOLS/'sdk/build-tools/36.0.0/apksigner'),'verify','--verbose','--print-certs',str(apk)],env=env,check=True)
     version=json.loads((ROOT/'web/package.json').read_text())['version']
-    name='android-arm64v8-小范围测试.apk' if private_defaults else 'android-arm64v8.apk'
+    label='-小范围测试' if private_defaults else ''
+    name=f'家中物品-安装包-Android-arm64-v8a-v{version}{label}.apk'
     output=ROOT/'dist'/f'v{version}'/name;output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(apk,output)
     digest=hashlib.file_digest(output.open('rb'),'sha256').hexdigest()
     output.with_suffix('.apk.sha256').write_text(digest+'  '+output.name+'\n')

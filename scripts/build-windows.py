@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.12.6'
+VERSION = '1.13.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -194,7 +194,7 @@ def main():
         shutil.copyfile(ROOT/'LICENSE', stage/'LICENSE.txt')
         notices = stage / 'licenses'
         notices.mkdir()
-        for dependency in ('vue', 'vue-router', 'lucide-vue-next'):
+        for dependency in ('vue', 'vue-router', 'lucide-vue-next', 'pdfjs-dist'):
             shutil.copyfile(ROOT/'web/node_modules'/dependency/'LICENSE', notices/(dependency+'-LICENSE.txt'))
         for dependency, filename in (('qrcode', 'license'), ('@capacitor/core', 'LICENSE'),
                                      ('@capacitor/barcode-scanner', 'LICENSE'), ('html5-qrcode', 'LICENSE')):
@@ -204,7 +204,7 @@ def main():
             '本程序包含 PHP 及 SQLite、libzip 等运行组件。PHP 及其依赖许可详见 runtime/php/license.txt 和 readme-redist-bins.txt。\n'
             '同时附带 Microsoft Visual C++ 运行时文件。\n'
             '桌面窗口使用 CefSharp 和 Chromium Embedded Framework，自带内嵌浏览器内核。\n'
-            '页面使用 Vue、Vue Router、Lucide、QR Code、Capacitor；许可文件位于本目录。\n'
+            '页面使用 Vue、Vue Router、Lucide、QR Code、Capacitor 和 PDF.js；许可文件位于本目录。\n'
             '局域网联动使用独立的 .NET Framework TLS 组件，家庭数据不经过云端。\n', encoding='utf-8')
         copy_desktop_runtime(options.nuget_root, stage)
         shutil.copyfile(ROOT/'desktop/windows/App.config', stage/(NAME+'.exe.config'))

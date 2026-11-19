@@ -48,7 +48,7 @@ $testBuild=__BUILD__;
 if(str_starts_with($path,"/app/")){
  $asset=realpath($testBuild.($path==="/app/"?"/index.html":substr($path,4)));
  if(!$asset||!str_starts_with($asset,$testBuild.DIRECTORY_SEPARATOR)||!is_file($asset)){http_response_code(404);return;}
- $types=["js"=>"text/javascript","css"=>"text/css","svg"=>"image/svg+xml","json"=>"application/json","html"=>"text/html","zip"=>"application/zip","png"=>"image/png"];
+ $types=["js"=>"text/javascript","mjs"=>"text/javascript","css"=>"text/css","svg"=>"image/svg+xml","json"=>"application/json","html"=>"text/html","zip"=>"application/zip","png"=>"image/png","webp"=>"image/webp"];
  header("Content-Type:".($types[pathinfo($asset,PATHINFO_EXTENSION)]??"application/octet-stream"));readfile($asset);return;
 }
 if(in_array($path,["/","/app/","/items","/reminders","/lists","/settings","/assistant","/ai","/ai/setup"],true)||str_starts_with($path,"/join/")){header("Content-Type:text/html;charset=utf-8");readfile($testBuild."/index.html");return;}

@@ -42,7 +42,7 @@ export async function api<T = Record<string, unknown>>(
   path: string, method = 'GET', body?: unknown,
 ): Promise<T> {
   const encoded = body === undefined ? undefined : JSON.stringify(body)
-  const readOnlyPost = method === 'POST' && ['/imports/preview','/ai/actions/preview','/ai/query','/ai/household/query','/ai/household/preview'].includes(path)
+  const readOnlyPost = method === 'POST' && ['/imports/preview','/household-import/preview','/ai/actions/preview','/ai/query','/ai/household/query','/ai/household/preview'].includes(path)
   const changesData = method !== 'GET' && method !== 'HEAD' && !readOnlyPost
   if (changesData) pendingWrites.value++
   try {

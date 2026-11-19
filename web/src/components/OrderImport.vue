@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { FileSpreadsheet, Upload } from 'lucide-vue-next'
 import { api, download, load, messageOf } from '../store'
 import {useSuccessMessage} from '../lib/feedback'
+import {encodeImportFile} from '../ai/attachments'
 
 interface ImportIssue { row:number; message:string; file?:string; sheet?:string }
 interface ImportSummary {
@@ -104,12 +105,6 @@ async function selectText(event:Event) {
   } catch (e) { if (id === operationId) { error.value = messageOf(e); void focusError() } }
   finally { if (id === operationId) stage.value = 'idle' }
 }
-async function encodeFile(file:File) {
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  const chunks:string[] = []
-  for (let start = 0; start < bytes.length; start += 0x8000) chunks.push(String.fromCharCode(...bytes.subarray(start, start + 0x8000)))
-  return { name:file.name, content_base64:btoa(chunks.join('')) }
-}
 async function makePreview() {
   if (busy.value || !canPreview.value) return
   const id = ++operationId, version = inputVersion
@@ -118,7 +113,7 @@ async function makePreview() {
   stage.value = source.value === 'orders' ? 'reading' : 'preview'
   try {
     let body:unknown
-    if (source.value === 'orders') body = { files:await Promise.all(files.value.map(encodeFile)) }
+    if (source.value === 'orders') body = { files:await Promise.all(files.value.map(encodeImportFile)) }
     else {
       if (new Blob([content.value]).size > 5 * 1024 * 1024) throw new Error('导入内容不能超过 5 MB。')
       body = { format:format.value, content:content.value }

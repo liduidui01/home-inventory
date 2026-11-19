@@ -167,7 +167,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   <div v-show="section==='ai'" class="settings-group" data-settings-group="ai"><AiSettings @busy="childBusy.ai=$event"/></div>
   <div v-show="section==='data'" class="settings-group" data-settings-group="data">
    <HouseholdImport @busy="childBusy.household=$event"/>
-   <OrderImport v-if="!isAndroid" id="order-import" @busy="childBusy.orders=$event"/>
+   <OrderImport id="order-import" @busy="childBusy.orders=$event"/>
    <section id="backup-settings" class="panel">
     <div class="section-heading"><h2>导出与完整备份</h2></div>
     <div class="settings-data-action">

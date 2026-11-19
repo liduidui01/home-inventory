@@ -14,8 +14,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 20
-        versionName "1.12.6"
+        versionCode 21
+        versionName "1.13.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -77,6 +77,7 @@ dependencies {
 tasks.register('copyHouseholdSchema', Copy) {
     from rootProject.file('../../server/schema.sql')
     from rootProject.file('../../server/ai-query-rules.json')
+    from rootProject.file('../../server/order-import-rules.json')
     into layout.buildDirectory.dir('generated/householdAssets')
 }
 tasks.named('preBuild').configure { dependsOn 'copyHouseholdSchema' }

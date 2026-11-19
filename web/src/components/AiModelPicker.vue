@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {ChevronDown,RefreshCw} from 'lucide-vue-next'
-import {aiModelChoices,aiReasoningOptions} from '../ai/models'
+import {aiModelChoices,aiReasoningLabel,aiReasoningOptions} from '../ai/models'
 import {fixedAiConnectionNames,preferredInitialModel} from '../ai/config'
 import type {AiProfile,AiReasoning} from '../ai/types'
 const props=defineProps<{profile:AiProfile|null;profiles:AiProfile[];canSelect:boolean;busy:boolean;apply:(selection:{profile_id:string;model:string;reasoning:AiReasoning})=>Promise<boolean>;refreshModels:(profileId:string)=>Promise<boolean>}>()
@@ -10,8 +10,16 @@ const trigger=ref<HTMLButtonElement>(),panelHeight=ref(320)
 const selected=computed(()=>props.profiles.find(value=>value.id===profileId.value)??null)
 const options=computed(()=>selected.value?aiReasoningOptions({...selected.value,model:model.value}):[])
 const fixedNames=computed(()=>fixedAiConnectionNames(props.profiles))
+const fixedProfiles=computed(()=>props.profiles.filter(value=>fixedNames.value.has(value.id)))
+const otherProfiles=computed(()=>props.profiles.filter(value=>!fixedNames.value.has(value.id)))
 const models=computed(()=>aiModelChoices(selected.value?.model_catalog??[],selected.value?.model))
 function connectionName(profile:AiProfile){return fixedNames.value.get(profile.id)??profile.name}
+function modelName(profile:AiProfile){
+ if(profile.model==='deepseek-v4.1-flash')return 'DeepSeek'
+ if(profile.model==='gpt-6.1-sol')return 'GPT‑6.1 Sol'
+ return profile.model||connectionName(profile)
+}
+const description=computed(()=>selected.value&&({Cherry:'适合日常查找、登记和分类。',HX:'适合复杂整理与多步骤任务。'}[fixedNames.value.get(selected.value.id)??'Cherry']))
 
 function adopt(){profileId.value=props.profile?.id??props.profiles[0]?.id??'';changeProfile()}
 function fitPanel(){const transcript=trigger.value?.closest('.ai-chat')?.querySelector('.ai-transcript');if(transcript)panelHeight.value=Math.max(44,Math.floor(transcript.getBoundingClientRect().height)-12)}
@@ -50,10 +58,11 @@ async function refresh(){
 </script>
 <template>
  <div class="ai-model-picker">
-  <button ref="trigger" type="button" class="ai-model-toggle" aria-controls="ai-model-panel" :aria-expanded="open" @click="toggle"><span><strong>{{profile?connectionName(profile):'选择连接'}}</strong><span v-if="profile?.model">{{profile.model}}</span></span><ChevronDown :size="15" aria-hidden="true"/></button>
+  <button ref="trigger" type="button" class="ai-model-toggle" aria-controls="ai-model-panel" :aria-label="profile?.model?'选择模型与推理强度，当前 '+modelName(profile):'选择模型与推理强度'" :aria-expanded="open" :title="profile?.model" @click="toggle"><span><strong>{{profile?modelName(profile):'选择模型'}}</strong><span v-if="profile?.model">{{connectionName(profile)}}<template v-if="aiReasoningLabel(profile)"> · {{aiReasoningLabel(profile)}}</template></span></span><ChevronDown :size="14" aria-hidden="true"/></button>
   <section v-if="open" id="ai-model-panel" class="ai-model-panel" :style="{'--ai-model-panel-height':panelHeight+'px'}" aria-label="选择连接与模型" @keydown.esc.stop="close">
    <template v-if="profiles.length&&(canSelect||busy)">
-    <label>连接<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile"><option v-for="value in profiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></select></label>
+    <label>服务<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile"><option v-for="value in fixedProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option><optgroup v-if="otherProfiles.length" label="更多连接"><option v-for="value in otherProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></optgroup></select></label>
+    <p v-if="selected&&fixedNames.has(selected.id)">{{description}}</p>
     <div class="ai-model-row">
      <label>模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying||!models.length"><option value="" disabled>{{models.length?'选择模型':'暂无可选模型'}}</option><option v-for="value in models" :key="value.id" :value="value.id">{{value.name}}</option></select></label>
      <button v-if="selected?.has_key" type="button" class="icon-button ai-model-refresh" :disabled="busy||applying" aria-label="刷新模型目录" title="刷新模型目录" @click="refresh"><RefreshCw :size="17" aria-hidden="true"/></button>

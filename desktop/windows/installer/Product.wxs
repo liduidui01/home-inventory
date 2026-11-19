@@ -6,7 +6,7 @@
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
              InstallPrivileges="limited" Platform="x64" SummaryCodepage="936"
              Description="家中物品独立窗口安装包" />
-    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的家中物品。" Schedule="afterInstallInitialize" />
+    <MajorUpgrade DowngradeErrorMessage="已安装更新版本的家中物品。" Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="HomeInventory.ico" SourceFile="$(var.AppIcon)" />
     <Property Id="ARPPRODUCTICON" Value="HomeInventory.ico" />
