@@ -1,14 +1,39 @@
 <script setup lang="ts">
-import {insightState,insightAvailable,insightBusy,insightNotice,refreshInsights,foregroundAiBusy} from '../ai/insights'
+import {computed} from 'vue'
+import {insightState} from '../ai/insights'
+import {fallbackQuestions} from '../ai/insight-data'
+import {state} from '../store'
+
+const props=defineProps<{generation:string;disabled:boolean}>()
 defineEmits<{question:[text:string]}>()
+const questions=computed(()=>{
+ const saved=insightState.value.result
+ return props.generation&&insightState.value.generation===props.generation&&saved?.scope&&saved.questions.length===3
+  ?saved.questions:fallbackQuestions(state.value)
+})
 </script>
+
 <template>
- <details v-if="insightAvailable" class="ai-insights"><summary><span>猜你想问</span><span class="muted small" role="status">{{insightBusy?'正在分析…':insightState.result?'已更新 · 展开看看':'根据你的家庭记录生成'}}</span></summary>
-  <div class="insight-body"><template v-if="insightState.result"><div class="insight-questions"><button v-for="q in insightState.result.questions" :key="q" type="button" class="button secondary" @click="$emit('question',q)">{{q}}</button></div><p class="muted small">{{new Date(insightState.result.generated_at).toLocaleString()}} · {{insightState.result.source}}</p></template><p v-else class="muted small">保存 AI 配置后，打开应用会自动生成建议，也可以立即分析。</p>
-   <div class="insight-actions"><button class="button secondary" :disabled="insightBusy||foregroundAiBusy" @click="refreshInsights()">{{insightBusy?'正在分析…':'刷新建议'}}</button><RouterLink class="button secondary" to="/settings?section=ai&amp;ai=habits">习惯画像与自动更新</RouterLink></div><p v-if="insightNotice" class="muted small" role="status">{{insightNotice}}</p>
+ <section class="ai-insights" aria-labelledby="suggestion-title">
+  <h3 id="suggestion-title">猜你想问</h3>
+  <div class="insight-questions">
+   <button v-for="question in questions" :key="question" type="button" :disabled="disabled" @click="$emit('question',question)">{{question}}</button>
   </div>
- </details>
+ </section>
 </template>
+
 <style scoped>
-.ai-insights{padding:0 14px;border-bottom:1px solid var(--line);min-width:0;flex-shrink:0}.ai-insights summary{display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer;min-height:44px;font-weight:600}.ai-insights summary:before{content:'›';color:var(--green)}.ai-insights summary>span:first-child{flex:1}.ai-insights[open] summary:before{transform:rotate(90deg)}.insight-body{max-height:27vh;overflow:auto;padding:0 0 12px}.insight-questions,.insight-actions{display:flex;flex-wrap:wrap;gap:8px}.insight-questions button{min-height:44px;white-space:normal;text-align:left;font-size:13px}.insight-actions .button{font-size:12px;min-height:44px}.insight-body p{line-height:1.7}
+.ai-insights{width:min(calc(100% - 32px),800px);margin:0 auto 10px;flex-shrink:0;min-width:0}
+.ai-insights h3{font-size:12px;font-weight:600;color:var(--muted);margin:0 0 5px}
+.insight-questions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.insight-questions button{display:block;min-width:0;min-height:40px;padding:6px 9px;border:1px solid var(--line);border-radius:10px;background:var(--surface-muted);color:var(--ink);font:inherit;font-size:13px;text-align:left;overflow-wrap:anywhere;line-height:1.35}
+.insight-questions button:hover:not(:disabled){border-color:var(--line-strong);background:var(--green-soft)}
+.insight-questions button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(max-width:620px){
+ .ai-insights{width:calc(100% - 16px);margin-bottom:6px}
+ .insight-questions button{min-height:44px;padding:5px 6px;font-size:12px}
+}
+@media(max-height:500px){
+ .ai-insights{max-height:28vh;overflow-y:auto;overscroll-behavior:contain}
+}
 </style>

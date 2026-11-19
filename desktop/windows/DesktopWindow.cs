@@ -25,6 +25,8 @@ namespace HomeInventory.Desktop
         private bool serviceStopped;
         private readonly SyncBridge syncBridge;
         private readonly AiBridge aiBridge;
+        private readonly SpeechBridge speechBridge;
+        private volatile bool minimized;
 
         public ChromiumWebBrowser Browser { get; private set; }
 
@@ -117,6 +119,12 @@ namespace HomeInventory.Desktop
             status.Items.Add(statusText);
 
             aiBridge = new AiBridge(dataDirectory);
+            speechBridge = new SpeechBridge();
+            Resize += delegate
+            {
+                minimized = WindowState == FormWindowState.Minimized;
+                if (minimized) speechBridge.Cancel();
+            };
             var aiBrowser = new AiChromiumWebBrowser(url);
             Browser = aiBrowser;
             Browser.Dock = DockStyle.Fill;
@@ -271,6 +279,7 @@ namespace HomeInventory.Desktop
             {
                 System.Threading.Interlocked.Increment(ref aiNavigationGeneration);
                 aiBridge.CancelAll();
+                speechBridge.Cancel();
             }
         }
         private async void AiMessageReceived(object sender, JavascriptMessageReceivedEventArgs args)
@@ -288,26 +297,38 @@ namespace HomeInventory.Desktop
             try
             {
                 var message = AiData.Decode(raw);
-                if (SyncJson.Text(message, "channel") != "household-ai-v1") return;
+                string channel = SyncJson.Text(message, "channel");
+                if (channel == "household-speech-v1")
+                {
+                    AiData.Keys(message, "channel", "id", "action");
+                    string speechId = AiData.Id(AiData.Get(message, "id"));
+                    string action = AiData.Text(AiData.Get(message, "action"), 8);
+                    var response = SyncJson.Object(await speechBridge.Invoke(action,
+                        delegate { return !minimized && IsAiFrameAllowed(identifier, generation); }));
+                    response["id"] = speechId;
+                    PublishLocal(identifier, generation, "household-speech-response", response);
+                    return;
+                }
+                if (channel != "household-ai-v1") return;
                 AiData.Keys(message, "channel", "id", "request");
                 string id = AiData.Id(AiData.Get(message, "id"));
                 string request = AiData.Get(message, "request") as string;
                 if (String.IsNullOrEmpty(request) || request.Length > AiData.Limit) return;
                 string reply = await aiBridge.Invoke(request, delegate { return IsAiFrameAllowed(identifier, generation); },
-                    delegate(object value) { PublishAi(identifier, generation, SyncJson.Map("id", id, "event", value)); });
-                PublishAi(identifier, generation, SyncJson.Map("id", id, "reply", reply));
+                    delegate(object value) { PublishLocal(identifier, generation, "household-ai-response", SyncJson.Map("id", id, "event", value)); });
+                PublishLocal(identifier, generation, "household-ai-response", SyncJson.Map("id", id, "reply", reply));
             }
             catch { /* Invalid/unrelated renderer messages never reach local AI storage. */ }
         }
 
-        private void PublishAi(string identifier, long generation, object value)
+        private void PublishLocal(string identifier, long generation, string eventName, object value)
         {
             if (!IsAiFrameAllowed(identifier, generation)) return;
             try {
                 string detail = SyncJson.Encode(value).Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
                 using (IFrame current = Browser.GetBrowser().GetFrameByIdentifier(identifier)) {
                     if (!IsAiFrameAllowed(current) || System.Threading.Interlocked.Read(ref aiNavigationGeneration) != generation) return;
-                    current.ExecuteJavaScriptAsync("window.dispatchEvent(new CustomEvent('household-ai-response',{detail:" + detail + "}));");
+                    current.ExecuteJavaScriptAsync("window.dispatchEvent(new CustomEvent('" + eventName + "',{detail:" + detail + "}));");
                 }
             } catch { /* Navigation or renderer disposal drops old callbacks. */ }
         }
@@ -364,6 +385,7 @@ namespace HomeInventory.Desktop
                 if (activationTimer != null) activationTimer.Dispose();
                 if (serviceTimer != null) serviceTimer.Dispose();
                 if (aiBridge != null) aiBridge.Dispose();
+                if (speechBridge != null) speechBridge.Dispose();
                 if (syncBridge != null) syncBridge.Dispose();
                 if (Browser != null)
                 {

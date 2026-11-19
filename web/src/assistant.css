@@ -87,8 +87,6 @@
 .ai-assistant-page .ai-query-shortcuts button{display:inline-flex;align-items:center;gap:7px;width:auto;min-height:44px;padding:7px 10px;margin:0;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface);font-size:13px;color:var(--ink);text-align:left}
 .ai-assistant-page .ai-query-shortcuts button:hover:not(:disabled){background:var(--green-soft);color:var(--green-dark)}
 .ai-assistant-page .ai-query-shortcuts svg{flex-shrink:0;color:var(--green-dark);stroke-width:1.75}
-.ai-assistant-page .ai-transcript>.ai-insights{width:min(100%,800px);margin:0 auto 14px;padding:0;border-bottom:1px solid var(--line)}
-.ai-assistant-page .ai-transcript .insight-body{max-height:none;overflow:visible}
 .ai-assistant-page .ai-availability{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
 .ai-assistant-page .ai-availability h2{font-size:18px;margin:0}
 .ai-assistant-page .ai-composer{padding:0 16px 14px;border:0}

@@ -8,8 +8,8 @@ import type {WriteMode} from '../ai/daily'
 import {attachmentAccept,prepareAttachment} from '../ai/attachments'
 import type {PreparedAttachment} from '../ai/attachments'
 import {fixedAiConnectionNames} from '../ai/config'
-import {isAndroid} from '../platform'
-import AndroidDictation from '../components/AndroidDictation.vue'
+import {isAndroid,hasNativeDictation} from '../platform'
+import AiDictation from '../components/AiDictation.vue'
 import {useAiConnectionTest} from '../ai/connection-test'
 import AiHouseholdTools from '../components/AiHouseholdTools.vue'
 import type {HouseholdReceipt} from '../ai/household'
@@ -239,7 +239,6 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       </div>
       <img v-if="!messages.length" class="ai-welcome-art" :src="isOrganize?homeOrganizer:isSetup?setupArt:welcomeArt" width="648" height="550" alt="" decoding="async"/>
      </div>
-     <AiInsights v-if="!isSetup" @question="inventoryExample"/>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
       <p class="ai-speaker">{{message.role==='user'?'我':message.action_id||message.id.startsWith('householdresult_')||message.id.startsWith('importresult_')?'操作结果':message.id.startsWith('queryresult_')?'本机库存':'助手'}}</p>
       <AiHouseholdTools v-if="message.id.startsWith('householdresult_')&&householdReceiptOf(message.content)" :receipt="householdReceiptOf(message.content)" :busy="busy" @undo="ai.undoHouseholdResult"/>
@@ -301,6 +300,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
      <div ref="end" class="ai-transcript-end"/>
     </div>
+    <AiInsights v-if="!isSetup" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
     <form v-if="profile?.has_key||!isSetup" class="ai-composer" @submit.prevent="send">
      <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><div class="ai-composer-frame">
       <div v-if="files.length" class="ai-attachments-list" aria-label="待发送附件">
@@ -315,7 +315,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
        <button v-if="!isSetup" type="button" class="icon-button ai-composer-icon" aria-label="添加图片或文件" title="添加图片或文件" :disabled="!canAttach||reading" @click="attachmentOpen=true"><Plus :size="22" aria-hidden="true"/></button>
        <button v-if="!isSetup" type="button" class="ai-write-mode" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
        <AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
-       <AndroidDictation v-if="isAndroid" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
+       <AiDictation v-if="hasNativeDictation" :key="current?.id??taskMode" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
        <p id="ai-message-hint" class="sr-only">Ctrl／⌘ + Enter 发送</p>
        <button v-if="canStop" type="button" class="button primary ai-send-button" aria-label="停止" @click="ai.stop()"><Square :size="16" aria-hidden="true"/></button>
        <button v-else class="button primary ai-send-button" :disabled="!canSubmit" type="submit" aria-label="发送" title="发送"><ArrowUp :size="21" aria-hidden="true"/></button>

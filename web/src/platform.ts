@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
+import {desktopDictation,hasDesktopDictation} from './lib/desktop-dictation'
 
 interface HouseholdNative {
  request(options:{path:string;method:string;body?:unknown}):Promise<{status:number;content:string;etag?:string}>
@@ -31,9 +32,10 @@ export function saveNativeBinary(bytes:Uint8Array,name:string,type:string){
 export const notificationCommand=(action:'status'|'enable'|'disable'|'requestExact'|'requestSettings')=>native.notifications({action})
 export const getNotificationRoute=()=>native.getLaunchRoute()
 export const readNativePdf=(content:string)=>native.pdfAttachment({content})
-export const transcribeSpeech=()=>native.speech()
-export const stopSpeech=()=>native.stopSpeech()
-export const cancelSpeech=()=>native.cancelSpeech()
+export const hasNativeDictation=isAndroid||hasDesktopDictation
+export const transcribeSpeech=()=>isAndroid?native.speech():desktopDictation('start')
+export const stopSpeech=()=>isAndroid?native.stopSpeech():desktopDictation('stop')
+export const cancelSpeech=()=>isAndroid?native.cancelSpeech():desktopDictation('cancel')
 export async function syncCommand<T=Record<string,unknown>>(action:string,body?:unknown):Promise<T>{
  if(isAndroid){const r=await native.sync({action,body});return JSON.parse(r.content) as T}
  const w=window as unknown as {CefSharp?:{BindObjectAsync:(name:string)=>Promise<void>};householdSync?:{invoke:(json:string)=>Promise<string>}}

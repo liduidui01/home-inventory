@@ -75,6 +75,10 @@ async function startupChecks(){
   check(visible(find('button[aria-label="添加图片或文件"]')),'attachment button is available from the daily entry')
  }
  await wait(()=>mock.releaseAnalysis,'startup AI starts')
+ const scope=call=>JSON.parse(call.body.request.body.messages.at(-1).content)
+ const recent=scope(generated('insights_')[0])
+ check(recent.scope==='recent'&&recent.inventory.length===20&&!recent.inventory.some(row=>row.name==='合成旧衣物'),
+  'startup supplies only the 20 most recently updated active items')
  mock.mode='hold'
  await send('合成测试，先处理我这条消息')
  await wait(()=>mock.calls.some(call=>call.action==='chat.cancel'&&call.body.request_id.startsWith('insights_')),'startup cancellation')
@@ -90,6 +94,7 @@ async function startupChecks(){
  await wait(()=>find('.ai-transcript')?.textContent.includes('连接正常')&&!find('button[aria-label="停止"]'),'foreground reply arrives')
  await pause(1250)
  check(generated('insights_').length===1,'startup analysis does not restart after interruption')
+ win().dispatchEvent(new (win().Event)('household-ai-resumed'))
 
  mock.mode='provider-rejected'
  await send('合成测试，可安全重试')
@@ -119,6 +124,23 @@ async function startupChecks(){
  check(find('.habit-analysis-error').getBoundingClientRect().width>120&&visible(button('重试分析')),'analysis error wraps above a local retry')
  await go('/home','.overview-tasks')
  check(!find('.insight-global-error')&&!find('.habit-analysis-error'),'analysis error stays out of other pages')
+ await go('/settings?section=ai&ai=habits','.habit-profile')
+ const questions=['这次全库统计了多少件衣物？','用品主要放在哪里？','哪些分类的库存最多？']
+ mock.analysisReply={questions,summary:'合成全库分析'}
+ await wait(()=>button('重试分析')&&!button('重试分析').disabled,'manual analysis retry enabled')
+ button('重试分析').click()
+ await wait(()=>find('.habit-reference'),'successful full analysis')
+ const full=scope(generated('insights_').at(-1))
+ check(full.scope==='full'&&full.totals.records===64&&full.totals.clothing.by_unit[0].quantity===7,'full analysis accounts for older records')
+ await go('/assistant','.ai-composer-frame')
+ if(find('.ai-setup-page')){
+  find('button[aria-label="更多助手工具"]').click()
+  await wait(()=>find('.assistant-tools'),'daily conversation tool')
+  ;[...doc().querySelectorAll('.assistant-tools button')].find(el=>el.textContent.trim()==='新对话').click()
+ }
+ await wait(()=>find('.ai-insights button')?.textContent.trim()===questions[0],'show model-generated questions')
+ check([...doc().querySelectorAll('.ai-insights button')].map(el=>el.textContent.trim()).join()===questions.join(),
+  'exactly three fresh model-generated questions displayed at the bottom')
 }
 
 async function assistantChecks(){
@@ -233,6 +255,19 @@ async function assistantChecks(){
  check(find('.ai-attachment-chip')?.textContent.includes('合成图.png'),'the original attachment is not lost')
  const multimodal=mock.calls.filter(call=>call.action==='chat.generate').at(-1).body.request.body.messages.at(-1).content
  check(Array.isArray(multimodal)&&multimodal[1].image_url.url.startsWith('data:image/jpeg;base64,'),'image becomes an inline multimodal request')
+ const suggestions=find('.ai-insights'),transcript=find('.ai-transcript')
+ check(suggestions?.previousElementSibling===transcript&&suggestions.nextElementSibling===find('.ai-composer'),
+  'suggestions stay between the scrolling conversation and composer')
+ check(suggestions.querySelectorAll('button').length===3,'exactly three contextual suggestions after a long conversation')
+ transcript.scrollTop=0
+ const strip=suggestions.getBoundingClientRect()
+ check(strip.bottom<=find('.ai-composer').getBoundingClientRect().top+1&&strip.height>0,'history scroll does not move the suggestion strip')
+ fill(find('#ai-message'),'')
+ await wait(()=>suggestions.querySelector('button:not(:disabled)'),'suggestion enabled')
+ const suggested=suggestions.querySelector('button')
+ suggested.click()
+ await wait(()=>find('#ai-message').value===suggested.textContent.trim(),'suggestion fills editor')
+ check(find('#ai-message').value===suggested.textContent.trim(),'suggestion fills the editable composer')
  check(doc().documentElement.scrollWidth<=win().innerWidth+1,'no horizontal overflow with all composer controls')
 }
 

@@ -66,12 +66,18 @@ class HouseholdAiPlugin:Plugin(){
         foreground=false
         // Pause may just be a permission sheet or file picker. Keep same-page replies
         // valid, while the renderer stops only its automatic analysis.
-        if(installed&&!destroyed)try{bridge.webView.evaluateJavascript("window.dispatchEvent(new Event('household-ai-paused'))",null)}catch(_:Exception){}
+        notifyLifecycle("household-ai-paused")
         super.handleOnPause()
     }
     override fun handleOnResume(){
         foreground=true;super.handleOnResume()
+        notifyLifecycle("household-ai-resumed")
         while(deferredReplies.isNotEmpty())deferredReplies.removeFirst().invoke()
+    }
+    private fun notifyLifecycle(event:String){
+        if(installed&&!destroyed&&AiOrigin.local(bridge.webView.url))try{
+            bridge.webView.evaluateJavascript("window.dispatchEvent(new Event('$event'))",null)
+        }catch(_:Exception){}
     }
     override fun handleOnDestroy(){
         destroyed=true;deferredReplies.clear();generation.incrementAndGet();if(::engine.isInitialized)engine.close()

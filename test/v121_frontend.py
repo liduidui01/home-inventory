@@ -57,6 +57,10 @@ def main():
         router.write_text(code + 'return require ' + json.dumps(str(ROOT / 'router.php')) + ';')
         with api.server(router) as (url, _):
             owner = api.Client(url)
+            if options.startup_flow:
+                owner.call('/items', dict(name='合成旧衣物', category='衣物', quantity=7, unit='件'), status=201)
+                for index in range(63):
+                    owner.call('/items', dict(name='合成近期物品'+str(index), category='用品', quantity=1, unit='个'), status=201)
             if not (options.empty_states or options.assistant_flow or options.startup_flow):
                 for name, category, location, quantity in [('厨房纸巾', '日用品', '厨房', 2), ('燕麦片', '食品', '食物柜', 1)]:
                     owner.call('/items', dict(name=name, category=category, location=location,

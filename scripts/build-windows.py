@@ -16,8 +16,10 @@ import sys
 import tempfile
 import zipfile
 
+from speech_assets import MODEL, prepare_speech_model
+
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.13.1'
+VERSION = '1.14.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'
@@ -70,6 +72,7 @@ def compile_launcher(output, private_ai_defaults=None):
         '/out:' + windows_path(output), windows_path(source),
         windows_path(ROOT/'desktop/windows/DesktopWindow.cs'),
         windows_path(ROOT/'desktop/windows/StartupWindow.cs'),
+        windows_path(ROOT/'desktop/windows/SpeechBridge.cs'),
         windows_path(ROOT/'desktop/windows/SyncCommon.cs'),
         windows_path(ROOT/'desktop/windows/SyncBridge.cs'),
         *[windows_path(ROOT/'desktop/windows'/name) for name in ('AiCommon.cs','AiStore.cs','AiHttp.cs','AiBridge.cs')],
@@ -85,12 +88,13 @@ def compile_launcher(output, private_ai_defaults=None):
         subprocess.run([powershell, '-NoProfile', '-NonInteractive', '-Command', command], check=True)
 
 
-def compile_sync_host(output):
+def compile_console(output, sources, dependencies=()):
     compiler = Path(os.environ['WINDIR'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe' if os.name == 'nt' else Path('/mnt/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe')
     arguments = ['/nologo', '/target:exe', '/platform:x64', '/optimize+', '/codepage:65001',
                  '/reference:System.Web.Extensions.dll', '/reference:System.Security.dll',
-                 '/out:'+windows_path(output), windows_path(ROOT/'desktop/windows/SyncCommon.cs'),
-                 windows_path(ROOT/'desktop/windows/SyncHost.cs')]
+                 '/out:'+windows_path(output),
+                 *['/reference:'+windows_path(dep) for dep in dependencies],
+                 *[windows_path(ROOT/'desktop/windows'/source) for source in sources]]
     if os.name == 'nt':
         subprocess.run([str(compiler), *arguments], check=True)
     else:
@@ -112,6 +116,50 @@ def check_x64(path):
     pe = struct.unpack_from('<I', binary, 0x3c)[0]
     if binary[pe:pe+4] != b'PE\0\0' or struct.unpack_from('<H', binary, pe+4)[0] != 0x8664:
         raise RuntimeError('运行时必须为 Windows x64：' + str(path))
+
+
+SPEECH_PACKAGES = {
+    'vosk.0.3.38.nupkg': ('d01f96e306f3b6abd68bd0eef6d8aacb15c870b7873a74074c775b13dd50397f', [
+        'lib/netstandard2.0/Vosk.dll', 'build/lib/win-x64/libvosk.dll', 'build/lib/win-x64/libstdc++-6.dll',
+        'build/lib/win-x64/libwinpthread-1.dll', 'build/lib/win-x64/libgcc_s_seh-1.dll']),
+    'naudio.core.2.2.1.nupkg': ('794645dbfd30e4880663d52d9d9224d55c301fa54228ff623c95d572c7887347', [
+        'lib/netstandard2.0/NAudio.Core.dll']),
+    'naudio.wasapi.2.2.1.nupkg': ('c8396b8dbab86a2619edfd9158beaf18c21cb86677099b5594950fd8651b9d1a', [
+        'lib/netstandard2.0/NAudio.Wasapi.dll']),
+}
+
+def copy_speech_runtime(cache, stage):
+    speech = stage/'speech'
+    speech.mkdir()
+    for name, (digest, entries) in SPEECH_PACKAGES.items():
+        package = cache/name
+        if not package.is_file() or sha256(package) != digest:
+            raise RuntimeError('缺少或无法核对固定版本的 Windows 听写依赖：'+name)
+        with zipfile.ZipFile(package) as source:
+            for entry in entries:
+                target = speech/Path(entry).name
+                target.write_bytes(source.read(entry))
+                if '/win-x64/' in entry:
+                    check_x64(target)
+    prefix = MODEL.removesuffix('.zip')+'/'
+    with zipfile.ZipFile(prepare_speech_model()) as source:
+        for entry in source.infolist():
+            relative = Path(entry.filename.removeprefix(prefix))
+            if not entry.filename.startswith(prefix) or relative.is_absolute() or '..' in relative.parts:
+                raise RuntimeError('听写模型资源路径无效')
+            if not entry.is_dir():
+                output = speech/'model'/relative
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_bytes(source.read(entry))
+    licenses = stage/'licenses'
+    shutil.copyfile(ROOT/'licenses/Apache-2.0.txt', licenses/'Vosk-Apache-2.0.txt')
+    for name in ('NAudio-LICENSE.txt','GCC-GPL-3.txt','GCC-Runtime-Exception.txt','Winpthreads-LICENSE.txt'):
+        shutil.copyfile(ROOT/'licenses'/name, licenses/name)
+    windows = Path(os.environ['ProgramFiles(x86)']) if os.name == 'nt' else Path('/mnt/c/Program Files (x86)')
+    facade = windows/'Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8/Facades/netstandard.dll'
+    compile_console(speech/'HomeInventory.Speech.exe', ['SpeechHost.cs','SyncCommon.cs'],
+                    [facade,speech/'Vosk.dll',speech/'NAudio.Core.dll',speech/'NAudio.Wasapi.dll'])
+    check_x64(speech/'HomeInventory.Speech.exe')
 
 
 def copy_desktop_runtime(nuget, stage):
@@ -146,6 +194,8 @@ def main():
     parser.add_argument('--vc-zip', type=Path, required=True)
     parser.add_argument('--nuget-root', type=Path, default=Path.home()/'.nuget/packages',
                         help='Offline NuGet cache containing pinned CefSharp and CEF packages')
+    parser.add_argument('--speech-cache', type=Path, default=ROOT/'.release/windows-speech',
+                        help='Directory of checksum-pinned Windows speech NuGet packages')
     parser.add_argument('--skip-web-build', action='store_true', help='Use already-built public/app assets')
     parser.add_argument('--no-archive', action='store_true', help='Build the payload only, for the MSI installer')
     parser.add_argument('--private-ai-defaults', type=Path, help='Override the local release input for the two preinstalled connections')
@@ -209,11 +259,12 @@ def main():
             '页面使用 Vue、Vue Router、Lucide、QR Code、Capacitor 和 PDF.js；许可文件位于本目录。\n'
             '局域网联动使用独立的 .NET Framework TLS 组件，家庭数据不经过云端。\n', encoding='utf-8')
         copy_desktop_runtime(options.nuget_root, stage)
+        copy_speech_runtime(options.speech_cache, stage)
         shutil.copyfile(ROOT/'desktop/windows/App.config', stage/(NAME+'.exe.config'))
         (stage/'data').mkdir()
         (stage/'.package-build').write_text('home-inventory-windows-portable\n', encoding='ascii')
         compile_launcher(stage/(NAME+'.exe'), private_defaults)
-        compile_sync_host(stage/'HomeInventory.Sync.exe')
+        compile_console(stage/'HomeInventory.Sync.exe', ['SyncHost.cs','SyncCommon.cs'])
         check_x64(stage/(NAME+'.exe'))
         manifest = {
             'application': 'home-inventory', 'version': VERSION, 'platform': 'windows-x64',

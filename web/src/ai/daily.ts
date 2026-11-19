@@ -1,4 +1,4 @@
-import {acquireForegroundAi,pauseInsights,insightPreferences} from './insights'
+import {acquireForegroundAi,pauseInsights,insightPreferences,markInsightTopic} from './insights'
 import {prepareAiDocument,parseHouseholdIntent,readHouseholdPlan,previewHousehold,commitHousehold,receiptHousehold,undoHousehold,cancelHousehold,queryHousehold,managementPage} from './household'
 import type {HouseholdPending,HouseholdReceipt} from './household'
 import {confirmAction} from '../lib/confirm'
@@ -982,6 +982,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
     }
    }
   }finally{
+   if(alive(token)&&accepted&&!error.value&&taskMode.value==='daily')markInsightTopic(generation.value,input)
    if(!disposed&&owned===work){phase.value='idle';activeConversation=null;activeInput='';requestId='';activeQuery=false;activeOperation=false}
   }
   return accepted&&retryInput.value!==input

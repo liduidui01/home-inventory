@@ -47,13 +47,13 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.13.1/家中物品-安装包-Android-arm64-v8a-v1.13.1.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.14.0/家中物品-安装包-Android-arm64-v8a-v1.14.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.13.1/家中物品-安装包-Windows-x64-v1.13.1.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.14.0/家中物品-安装包-Windows-x64-v1.14.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -97,6 +97,10 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
+
+## v1.14.0 Windows 离线听写
+
+Windows 构建还需要官方 NuGet 的 Vosk 0.3.38、NAudio.Core 2.2.1 和 NAudio.Wasapi 2.2.1。保留原始 `.nupkg` 文件名，放到 `.release/windows-speech`，或用 `--speech-cache` 指定构建缓存。构建校验包的 SHA-256，只取 Windows x64 和 .NET Standard 资源。普通话模型与安卓共用官方归档和校验值。Windows 编译使用 .NET Framework 4.8 的 netstandard 引用程序集。
 
 ## v1.13.1 助手与正式安装包
 

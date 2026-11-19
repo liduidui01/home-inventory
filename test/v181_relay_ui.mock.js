@@ -90,6 +90,7 @@
    }
    case 'chat.generate':{
     if(startup&&body.request_id.startsWith('insights_')){
+     if(mock.analysisReply)return ok({request_id:body.request_id,response:{choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify(mock.analysisReply)}}]}})
      if(!mock.analysisError)await new Promise(resolve=>{mock.releaseAnalysis=resolve})
      return JSON.stringify({ok:false,error:{code:mock.analysisError?'network_error':'cancelled'}})
     }

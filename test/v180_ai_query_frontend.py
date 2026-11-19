@@ -10,7 +10,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='household-query-contract-') as directory:
         temp = Path(directory)
         store = temp / 'store.ts'
-        store.write_text('export const api=(...args)=>globalThis.__queryApi(...args);\n')
+        store.write_text('export const api=(...args)=>globalThis.__queryApi(...args); export const state={value:{items:[],metadata:[],reminders:[],lists:[]}};export const today=()=>"2026-11-06";\n')
         entry = temp / 'entry.ts'
         entry.write_text('\n'.join('export * from '+json.dumps(str(ROOT/'web/src/ai'/name))+';' for name in ['query.ts','errors.ts']))
         config = dict(root=str(ROOT/'web'), configFile=False, logLevel='warn', build=dict(outDir=str(temp/'module'),emptyOutDir=True,minify=False,lib=dict(entry=str(entry),formats=['es'],fileName='query-test')))
