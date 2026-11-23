@@ -12,6 +12,7 @@ export const ready = ref(false)
 export const refreshing = ref(false)
 export const loadError = ref('')
 export const pendingWrites = ref(0)
+export const businessRevision = ref(0)
 
 let mutationEpoch = 0
 let generation = 0
@@ -53,7 +54,7 @@ export async function api<T = Record<string, unknown>>(
     })
     const data = await response.json().catch(() => { throw new Error('服务返回了无法识别的内容，请刷新确认后重试。') })
     if (!response.ok) throw new ApiError(typeof data?.error === 'string' ? data.error : '操作失败，请重试。',response.status,typeof data?.code==='string'?data.code:undefined)
-    if (changesData) mutationEpoch++
+    if (changesData) { mutationEpoch++; businessRevision.value++ }
     return data as T
   } catch (error) {
     if(error instanceof ApiError)throw error
@@ -135,7 +136,7 @@ export async function load(): Promise<void> {
 }
 export const refreshState = (): Promise<void> => readState(true)
 // Native sync writes outside api(); an older in-flight read must not win afterward.
-export function reloadAfterExternalChange():Promise<void>{mutationEpoch++;etag=null;return load()}
+export function reloadAfterExternalChange():Promise<void>{mutationEpoch++;businessRevision.value++;etag=null;return load()}
 export const currentMember = computed(() => state.value.members.find(m => m.id === state.value.current_member_id)?.name || '我')
 export const messageOf = (error: unknown): string => connectionMessage(error)
 

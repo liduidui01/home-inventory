@@ -6,7 +6,7 @@ interface NativeBackDetail {
 }
 
 /** One native back press dismisses a dialog, navigates, or backgrounds the app. */
-export function installAndroidInteraction(router: Router): () => void {
+export function installAndroidInteraction(router: Router, home = '/assistant'): () => void {
   if (!isAndroid) return () => {}
   const root=document.documentElement
   root.classList.add('android-app')
@@ -42,14 +42,14 @@ export function installAndroidInteraction(router: Router): () => void {
     const overlay=new Event('household-dismiss-overlay',{cancelable:true})
     if(!window.dispatchEvent(overlay))return
 
-    if (router.currentRoute.value.path === '/assistant') {
+    if (router.currentRoute.value.path === home) {
       // Returning an explicit action prevents native WebView history reopening tabs.
       if (nativeEvent.detail) nativeEvent.detail.action = 'exit'
       return
     }
     const back = router.options.history.state.back
     if (typeof back === 'string' && back.startsWith('/')) router.back()
-    else void router.replace('/assistant')
+    else void router.replace(home)
   }
 
   window.addEventListener('household-back', handleBack)

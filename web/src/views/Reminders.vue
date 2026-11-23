@@ -16,6 +16,7 @@ import { useSuccessMessage } from '../lib/feedback'
 import {useFormDraft,saveUiForm} from '../lib/drafts'
 import {matchesText} from '../lib/search'
 import {runUiAction,uiMessage,uiPending,uiReceipt,matchesUiForm} from '../lib/ui-actions'
+const props=defineProps<{androidEditor?:boolean}>()
 const route=useRoute(),router=useRouter(),restored=takeReminderView(route.fullPath)
 const query=ref(restored?.query??''),completed=ref(restored?.completed??false),show=ref(false),editing=ref<Reminder>(),busy=ref(false),error=ref(''),formError=ref('')
 const message=useSuccessMessage()
@@ -48,17 +49,29 @@ watch(uiPending,async(value,previous)=>{if(!value&&previous?.action==='save_remi
 let initial='',formSession=0,closingForm=false
 function open(r?:Reminder){formSession++;editing.value=r;formError.value='';Object.assign(form,{name:r?.name||'',due_date:r?.due_date||'',reminder_days:r?.reminder_days??state.value.reminder_days,reminder_time:r?.reminder_time||'09:00',period_unit:r?.period_unit||'none',period_interval:r?.period_interval||1,note:r?.note||''});initial=JSON.stringify(form);show.value=true;void draft.begin(r?.id,r)}
 async function close(){if(busy.value||closingForm)return;const session=formSession;closingForm=true;try{if(JSON.stringify(form)!==initial&&!await draft.flush()&&!await confirmAction({title:'草稿未能保存',message:'离开会丢失本次输入。',confirmText:'放弃修改',danger:true}))return;if(session!==formSession)return;show.value=false;await clearFormRoute()}finally{closingForm=false}}
-async function clearFormRoute(){if(route.query.add||route.query.edit){const q={...route.query};delete q.add;delete q.edit;await router.replace({path:route.path,query:q})}}
+async function clearFormRoute(){if(props.androidEditor){const {edit:_edit,...query}=route.query;await router.replace({path:'/reminders',query});return}if(route.query.add||route.query.edit){const q={...route.query};delete q.add;delete q.edit;await router.replace({path:route.path,query:q})}}
 let formRoute=''
 watch(()=>route.fullPath,async()=>{if(formRoute===route.fullPath)return;formRoute=route.fullPath;if(route.query.add==='1')open();else if(route.query.edit){const r=state.value.reminders.find(r=>String(r.id)===route.query.edit);if(r)open(r)}if(route.query.focus){const r=state.value.reminders.find(r=>String(r.id)===route.query.focus);if(r){completed.value=Boolean(r.done);await nextTick();document.querySelector(`[data-reminder-id="${r.id}"]`)?.scrollIntoView({block:'center'})}}},{immediate:true})
 onBeforeRouteLeave(async()=>{if(busy.value)return false;if(show.value&&JSON.stringify(form)!==initial&&!await draft.flush())return confirmAction({title:'草稿未能保存',message:'离开会丢失输入。',confirmText:'放弃修改'});return true})
-async function save(){if(busy.value)return;busy.value=true;formError.value='';try{await saveUiForm('reminder',editing.value?.id,{...form},editing.value,draft.context.value?.generation);await draft.discard();show.value=false;clearFormRoute();message.value='事项已保存';await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}}
+async function save(){
+ if(busy.value)return
+ busy.value=true;formError.value=''
+ let saved=false
+ try{
+  await saveUiForm('reminder',editing.value?.id,{...form},editing.value,draft.context.value?.generation)
+  await draft.discard();show.value=false;message.value='事项已保存';saved=true
+  await load()
+ }catch(e){formError.value=messageOf(e)}finally{busy.value=false}
+ if(saved)await clearFormRoute()
+}
 async function complete(r:Reminder){if(busy.value)return;busy.value=true;error.value='';try{const receipt=await runUiAction('complete',[r.id]);const next=receipt.results[0]?.next_date;uiMessage.value=next?'已完成本次，下次日期：'+next:'事项已完成';message.value=uiMessage.value}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
 const renewTarget=ref<Reminder>(),renewDate=ref('')
 async function renew(){if(!renewTarget.value||busy.value)return;busy.value=true;formError.value='';try{await api('/reminders/'+renewTarget.value.id+'/complete','POST',{renew_date:renewDate.value});renewTarget.value=undefined;message.value='已续期，原记录保留在已完成事项中';await load()}catch(e){formError.value=messageOf(e)}finally{busy.value=false}}
 async function remove(r:Reminder){if(busy.value||!await confirmAction({title:'删除家庭事项',message:`删除“${r.name}”及其完成记录？此操作无法撤销。`,confirmText:'删除事项',danger:true})||busy.value)return;busy.value=true;try{await api('/reminders/'+r.id,'DELETE');message.value='事项已删除';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
 </script>
 <template>
+ <p v-if="props.androidEditor&&!show" class="android-note">请选择要编辑的待办。</p>
+ <template v-if="!props.androidEditor">
  <div class="reminder-workbar">
   <div class="section-tabs" role="group" aria-label="提醒展示方式">
    <button :aria-pressed="!calendarView" @click="changeView(false)">待处理</button>
@@ -93,6 +106,7 @@ async function remove(r:Reminder){if(busy.value||!await confirmAction({title:'�
     <RouterLink class="button secondary" :to="{path:'/reminders',query:{add:'1'}}">添加事项</RouterLink>
    </IllustratedEmpty>
   </template>
+ </template>
  </template>
  <Modal v-if="show" :title="editing?'编辑事项':'添加事项'" :busy="busy" @close="close"><form @submit.prevent="save"><p v-if="draft.restored.value" class="draft-notice">已恢复本机草稿，尚未保存。<button type="button" @click="draft.discard(true)">清空草稿</button></p><p v-if="draft.conflict.value" class="draft-notice">{{draft.conflictMessage.value}}<button type="button" @click="draft.restoreConflict">恢复旧草稿并核对</button></p><p v-if="draft.error.value" class="field-error">{{draft.error.value}}</p><fieldset class="plain-fieldset" :disabled="busy"><div class="form-grid"><label class="full"><span>要记住什么 *</span><input v-model.trim="form.name" name="name" required placeholder="例如：更换滤芯"/></label><label><span>日期 *</span><input v-model="form.due_date" name="due-date" type="date" required/></label><label><span>提前提醒天数</span><input v-model.number="form.reminder_days" name="reminder-days" type="number" min="0" step="1" required/></label><label><span>每天提醒时刻</span><input v-model="form.reminder_time" name="reminder-time" type="time" required/></label><label class="full"><span>重复</span><select v-model="form.period_unit" name="period-unit"><option value="none">不重复</option><option value="day">每隔几天</option><option value="week">每隔几周</option><option value="month">每隔几个月</option><option value="year">每隔几年</option></select></label><label v-if="form.period_unit!=='none'"><span>间隔</span><input v-model.number="form.period_interval" name="period-interval" type="number" min="1" step="1" required/></label><label class="full"><span>备注</span><textarea v-model="form.note" rows="2"/></label></div></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal>
 <Modal v-if="renewTarget" :title="'续期'+renewTarget.name" :busy="busy" @close="renewTarget=undefined"><form @submit.prevent="renew"><label class="standalone-field"><span>新的到期日期 *</span><input v-model="renewDate" name="renew-date" type="date" required :disabled="busy"/></label><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button primary" :disabled="busy">保存新日期</button></footer></form></Modal>

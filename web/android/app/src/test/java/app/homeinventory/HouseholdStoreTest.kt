@@ -58,6 +58,33 @@ class HouseholdStoreTest {
         val before=backupData();call("/items/$id/consume","POST",obj("quantity" to 2),422);assertEquals(before,backupData())
         call("/items/$id/consume","POST",obj("quantity" to 1));assertEquals(0.0,rows().getJSONObject(0).getDouble("quantity"),0.0)
     }
+    @Test fun timelineFiltersByHouseholdDayAndPreservesScheduledCompletion(){
+        val id=item(obj("name" to "合成纸巾","location" to "客厅","quantity" to 3,"unit" to "包",
+            "purchased_date" to "2026-10-01"))
+        call("/items/$id/consume","POST",obj("quantity" to 1))
+        call("/items/$id/archive","POST")
+        store.exec("UPDATE items SET created_at=? WHERE id=?","2026-11-22 16:00:00",id)
+        store.exec("UPDATE item_history SET created_at=? WHERE item_id=?","2026-11-23 15:59:59",id)
+        store.exec("INSERT INTO item_history(item_id,action,detail,created_at) VALUES(?,?,?,?)",
+            id,"restock","补货 2 包","2026-11-23 16:00:00")
+        val reminder=call("/reminders","POST",obj("name" to "换滤芯","due_date" to "2026-11-23"),201).getLong("id")
+        call("/reminders/$reminder/complete","POST")
+        store.exec("UPDATE reminder_logs SET completed_at=? WHERE reminder_id=?","2026-11-23 16:30:00",reminder)
+        fun read(day:String)=call("/timeline?from=$day&to=$day").getJSONArray("entries").objects()
+        val events=read("2026-11-23").associateBy{it.getString("kind")}
+        assertEquals(setOf("created","consume","archive","completed"),events.keys)
+        assertEquals("00:00",events.getValue("created").getString("time"))
+        assertEquals("用掉 1 包",events.getValue("consume").getString("detail"))
+        assertEquals("2026-11-24",events.getValue("completed").getString("completedDate"))
+        assertEquals("restock",read("2026-11-24").single().getString("kind"))
+        val markers=call("/timeline?from=2026-11-01&to=2026-11-30&view=markers")
+        assertEquals(listOf("2026-11-23","2026-11-24"),markers.getJSONArray("dates").values())
+        assertEquals(0,markers.getJSONArray("entries").length())
+        call("/items/$id","DELETE")
+        assertEquals(listOf("completed"),read("2026-11-23").map{it.getString("kind")})
+        call("/timeline?from=2026-02-30",status=422)
+        call("/timeline?from=2026-11-01&to=2026-11-30",status=422)
+    }
     @Test fun invalidInputNeverPartiallyWrites(){
         val invalid=listOf(obj("name" to "坏数量","quantity" to -1),obj("name" to "坏日期","due_date" to "2026-02-30"),obj("name" to "坏标签","tags" to JSONArray().put(JSONObject())),obj("name" to "坏字段","custom_values" to obj("bad" to JSONArray())),obj("name" to "坏期限","shelf_life_days" to 1.5),obj("name" to "坏数字","price" to "1e999"))
         val before=backupData();invalid.forEach{call("/items","POST",it,422)};assertEquals(before,backupData())

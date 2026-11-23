@@ -25,6 +25,7 @@ import { photoUrl, preparePhoto, readPhoto } from '../lib/photos'
 import type { PhotoData } from '../lib/photos'
 import '../v150.css'
 import '../views.css'
+const props=defineProps<{androidEditor?:boolean}>()
 const route=useRoute(),router=useRouter()
 const query=ref(''),location=ref(''),category=ref(''),tag=ref(''),brand=ref(''),itemState=ref(''),filter=ref('all')
 const showFilters=ref(false)
@@ -191,7 +192,7 @@ function openForm(item?:Item,seed?:Partial<typeof form>){
   initial=JSON.stringify(form);showForm.value=true;void draft.begin(item?.id,item)
   if(item?.photo_hash)readPhoto(item.id,item.photo_hash).then(url=>{if(request===photoRequest&&photoDraft.value===undefined)photoPreview.value=url}).catch(()=>{if(request===photoRequest)photoError.value='原图片未能读取，保存其他信息不会删除原图。'})
 }
-async function clearItemRoute(){const returnPath=reminderReturnPath(route.query.item,route.query.source);if(returnPath){await router.replace(returnPath);return}if(route.query.item!==undefined||route.query.add!==undefined||route.query.edit!==undefined){const next={...route.query};delete next.item;delete next.add;delete next.edit;delete next.from;delete next.quantity;await router.replace({path:route.params.id?'/items/'+route.params.id:'/items',query:next})}}
+async function clearItemRoute(){if(props.androidEditor){await router.replace({path:'/items/'+route.params.id,query:route.query});return}const returnPath=reminderReturnPath(route.query.item,route.query.source);if(returnPath){await router.replace(returnPath);return}if(route.query.item!==undefined||route.query.add!==undefined||route.query.edit!==undefined){const next={...route.query};delete next.item;delete next.add;delete next.edit;delete next.from;delete next.quantity;await router.replace({path:route.params.id?'/items/'+route.params.id:'/items',query:next})}}
 async function closeForm(){
  if(busy.value||photoBusy.value||closingForm)return
  const session=formSession;closingForm=true
@@ -213,7 +214,7 @@ watch([()=>route.fullPath,()=>state.value.items,ready],async()=>{
   const scope=['archive','due','upcoming','expired','low'].includes(String(route.query.scope))?String(route.query.scope):'all'
   const token=JSON.stringify([route.query,route.params.id])
   if(token===handledRoute||!ready.value)return
-  if(route.params.id&&!route.query.edit){handledRoute=token;return}
+  if(!props.androidEditor&&route.params.id&&!route.query.edit){handledRoute=token;return}
   handledRoute=token;emptyFields.value=new Set(['location','category','state'].includes(String(route.query.empty))?[String(route.query.empty)]:[]);query.value=term;location.value='';category.value='';brand.value='';tag.value='';itemState.value=''
   location.value=typeof route.query.location==='string'?route.query.location:'';category.value=typeof route.query.category==='string'?route.query.category:'';itemState.value=typeof route.query.state==='string'?route.query.state:''
   if(!id){
@@ -230,7 +231,7 @@ watch([()=>route.fullPath,()=>state.value.items,ready],async()=>{
   filter.value=item.archived_at?'archive':'all'
   // A precise result must remain reachable even when an earlier keyword differs.
   if(searchQuery.value&&!matchesText(searchIndex.value.get(item.id)||'',searchQuery.value))query.value=''
-  if(route.query.edit==='1')openForm(item)
+  if(props.androidEditor||route.query.edit==='1')openForm(item)
   await nextTick();const index=filtered.value.findIndex(i=>i.id===item.id);page.value=Math.floor(Math.max(0,index)/pageSize)+1
 },{immediate:true})
 function itemFormValues(){return {...form,tags:form.tagsText.split(/[、,，|]/).map(t=>t.trim()).filter(Boolean),...(photoDraft.value!==undefined?{photo:photoDraft.value}:{})}}
@@ -278,7 +279,8 @@ async function changePage(delta:number,absolute=false) {
 function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fullPath);forgetInventoryView('/items');if(Object.keys(route.query).length)void router.replace('/items');query.value='';location.value='';category.value='';brand.value='';tag.value='';itemState.value='';filter.value='all'}
 </script>
 <template>
- <div class="inventory-workspace" :class="{'detail-open':detailId>0}"><div class="inventory-list-pane">
+ <p v-if="props.androidEditor&&error" class="android-note" role="alert">{{error}}</p>
+ <div v-if="!props.androidEditor" class="inventory-workspace" :class="{'detail-open':detailId>0}"><div class="inventory-list-pane">
   <div class="toolbar inventory-toolbar inventory-search-bar">
    <label class="search-field"><span class="sr-only">搜索物品</span><Search :size="19" aria-hidden="true"/>
     <input v-model="query" name="item-search" type="search" autocomplete="off" placeholder="搜索名称、位置、标签或备注…"/>

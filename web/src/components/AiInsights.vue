@@ -3,13 +3,16 @@ import {computed} from 'vue'
 import {insightState} from '../ai/insights'
 import {fallbackQuestions} from '../ai/insight-data'
 import {state} from '../store'
+import {isAndroid} from '../platform'
 
 const props=defineProps<{generation:string;disabled:boolean}>()
 defineEmits<{question:[text:string]}>()
 const questions=computed(()=>{
  const saved=insightState.value.result
- return props.generation&&insightState.value.generation===props.generation&&saved?.scope&&saved.questions.length===3
-  ?saved.questions:fallbackQuestions(state.value)
+ const fallback=fallbackQuestions(state.value,!isAndroid)
+ if(!props.generation||insightState.value.generation!==props.generation||!saved?.scope||saved.questions.length!==3)return fallback
+ if(!isAndroid)return saved.questions
+ return [...new Set([...saved.questions.filter(question=>!/(清单|穿搭|搭配)/u.test(question)),...fallback])].slice(0,3)
 })
 </script>
 

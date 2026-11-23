@@ -48,7 +48,7 @@ export function insightContext(scope:InsightScope,snapshot:State,date:string,top
  }
 }
 
-export function fallbackQuestions(snapshot:State):string[]{
+export function fallbackQuestions(snapshot:State,includeLists=true):string[]{
  const nearby=recentItems(snapshot.items)
  const candidates:string[]=[]
  if(nearby.some(item=>item.attention))candidates.push('家里有哪些物品快到期了？')
@@ -58,5 +58,5 @@ export function fallbackQuestions(snapshot:State):string[]{
  if(snapshot.reminders.some(row=>!row.done))candidates.push('接下来有哪些待办？')
  const location=nearby.find(item=>item.location&&Array.from(item.location).length<=32)?.location
  if(location)candidates.push(`「${location}」放了哪些物品？`)
- return [...candidates,'家里登记了多少条在库物品？','有哪些已登记的收纳位置？','有哪些随时可用的家庭清单？'].slice(0,3)
+ return [...candidates,'家里登记了多少条在库物品？','有哪些已登记的收纳位置？',includeLists?'有哪些随时可用的家庭清单？':'最近登记了哪些物品？'].slice(0,3)
 }

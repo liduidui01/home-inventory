@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue'
 import {ChevronDown,RefreshCw} from 'lucide-vue-next'
 import {aiModelChoices,aiReasoningLabel,aiReasoningOptions} from '../ai/models'
 import {fixedAiConnectionNames,preferredInitialModel} from '../ai/config'
@@ -37,6 +37,7 @@ watch(options,value=>{if(!value.some(option=>option.value===reasoning.value))rea
 watch(()=>props.profile,()=>{if(!open.value)adopt()})
 function dismissPanel(event:Event){if(open.value){event.preventDefault();if(!applying.value)close()}}
 onMounted(()=>{window.addEventListener('resize',fitPanel);window.addEventListener('household-dismiss-overlay',dismissPanel)})
+onDeactivated(()=>{open.value=false})
 onBeforeUnmount(()=>{window.removeEventListener('resize',fitPanel);window.removeEventListener('household-dismiss-overlay',dismissPanel)})
 async function apply(){
  if(!props.canSelect||applying.value||!selected.value?.has_key||!models.value.some(choice=>choice.id===model.value))return

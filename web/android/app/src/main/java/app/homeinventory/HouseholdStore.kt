@@ -205,6 +205,8 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         catch(e:Exception){json("status" to if(e is NoRoute)404 else 422,"content" to json("error" to (if(e is SQLiteException)"数据写入失败，本次操作已取消" else e.message?:"操作失败")).toString())}
     }
     internal fun dispatch(path:String,method:String,d:JSONObject):Any {
+        if(method=="GET"&&path.substringBefore('?')=="/timeline")
+            return HouseholdTimeline(this,zone).read(android.net.Uri.parse(path))
         if(path.startsWith("/ai/")||path.startsWith("/ui/")){
             val uri=android.net.Uri.parse(path);val route=path.substringBefore('?')
             if(route=="/ui/context"&&method=="GET")return HouseholdUiActions(this).context()
@@ -362,7 +364,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         lists.objects().forEach { it.put("entries",JSONArray(grouped[it.getLong("id")]?:emptyList<JSONObject>())) }
         json("items" to items,"metadata" to metadata,"reminders" to reminders,"lists" to lists,
             "members" to query("SELECT id,name,joined_at,CASE WHEN joined_at IS NOT NULL THEN 'active' WHEN invite_token IS NOT NULL THEN 'pending' ELSE 'removed' END AS status FROM members WHERE joined_at IS NOT NULL OR invite_token IS NOT NULL ORDER BY id"),
-            "current_member_id" to memberId(),"family_name" to (setting("family_name")?:"我的家"),"reminder_days" to (setting("reminder_days")?.toLongOrNull()?:7),"demo" to false,"can_manage_members" to false,"units" to configuredUnits())
+            "current_member_id" to memberId(),"family_name" to (setting("family_name")?:"我的家"),"reminder_days" to (setting("reminder_days")?.toLongOrNull()?:7),"today" to now.toString(),"demo" to false,"can_manage_members" to false,"units" to configuredUnits())
     }
     internal fun validateItem(d:JSONObject){itemValues(d)}
     private fun importGeneration(expected:String):String {

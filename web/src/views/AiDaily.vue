@@ -172,7 +172,7 @@ async function removeConversation(conversation:DailyConversation){
 async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;const label=operationLabel(receipt),message=label==='登记'?`将撤销本批新增的 ${receipt.items.length} 条物品、${receipt.summary.metadata} 项专属收纳资料${receipt.mode==='organize'?'、'+receipt.summary.reminders+' 条事项和 '+receipt.summary.lists+' 张清单':''}。其他数据保留；本批已有后续修改时会停止撤销。`:`将恢复本批 ${receipt.items.length} 条物品${label==='归档'?'归档前的状态':'修改前的信息'}，其他物品保留。本批物品已有后续修改时会停止撤销。`;if(!await confirmAction({title:`撤销这批${label}？`,message,confirmText:`撤销这批${label}`}))return;await ai.undo(id);focusComposer()}
 const receiptState=(id:string)=>receipts.value[id]
 const issueText=(issue:unknown)=>typeof issue==='string'?issue:issue&&typeof issue==='object'&&'message' in issue?String(issue.message):'有选填信息未采用，请查看物品详情。'
-function dismissHistory(event:Event){if(historyOpen.value){event.preventDefault();closeHistory()}}
+function dismissHistory(event:Event){if(route.path==='/assistant'&&historyOpen.value){event.preventDefault();closeHistory()}}
 const wantsComposerFocus=ref(false)
 function requestComposerFocus(){wantsComposerFocus.value=true}
 watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=>{
@@ -181,7 +181,24 @@ watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=
  const target=enabled?composer.value:pageElement.value?.querySelector<HTMLElement>('[data-assistant-connect],.ai-model-toggle')
  if(target){target.focus({preventScroll:true});wantsComposerFocus.value=false}
 },{flush:'post'})
-onMounted(()=>{window.addEventListener('household-focus-assistant',requestComposerFocus);window.addEventListener('household-dismiss-overlay',dismissHistory);void ai.init().then(()=>{if(typeof route.query.prompt==='string')text.value=route.query.prompt;if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()})})
+let initialized=false,lastPrompt=''
+function applyRoutePrompt(){
+ if(route.path!=='/assistant'){lastPrompt='';return}
+ if(!initialized||typeof route.query.prompt!=='string'||!route.query.prompt||route.query.prompt===lastPrompt)return
+ lastPrompt=route.query.prompt
+ if(text.value.split('\n').includes(lastPrompt))return
+ if(isAndroid&&text.value.trim())text.value=text.value.trimEnd()+'\n'+lastPrompt
+ else text.value=lastPrompt
+}
+watch(()=>route.fullPath,()=>{if(isAndroid)applyRoutePrompt()})
+onMounted(()=>{
+ window.addEventListener('household-focus-assistant',requestComposerFocus)
+ window.addEventListener('household-dismiss-overlay',dismissHistory)
+ void ai.init().then(()=>{
+  initialized=true;applyRoutePrompt()
+  if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()
+ })
+})
 onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
 onBeforeUnmount(()=>{testing.value?.abort();fileBatch++;window.removeEventListener('household-focus-assistant',requestComposerFocus);window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
 watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
