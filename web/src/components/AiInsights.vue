@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed,useId} from 'vue'
 import {insightState} from '../ai/insights'
 import {fallbackQuestions} from '../ai/insight-data'
 import {state} from '../store'
@@ -7,6 +7,7 @@ import {isAndroid} from '../platform'
 
 const props=defineProps<{generation:string;disabled:boolean}>()
 defineEmits<{question:[text:string]}>()
+const headingId=useId()
 const questions=computed(()=>{
  const saved=insightState.value.result
  const fallback=fallbackQuestions(state.value,!isAndroid)
@@ -17,8 +18,8 @@ const questions=computed(()=>{
 </script>
 
 <template>
- <section class="ai-insights" aria-labelledby="suggestion-title">
-  <h3 id="suggestion-title">猜你想问</h3>
+ <section class="ai-insights" :aria-labelledby="headingId">
+  <h3 :id="headingId">猜你想问</h3>
   <div class="insight-questions">
    <button v-for="question in questions" :key="question" type="button" :disabled="disabled" @click="$emit('question',question)">{{question}}</button>
   </div>

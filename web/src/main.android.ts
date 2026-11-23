@@ -9,7 +9,6 @@ import './shell.css'
 import './v170-ai.css'
 import './assistant.css'
 import './mobile.css'
-import './assistant.android.css'
 import './android/android.css'
 
 const scrollByPage = new Map<string,number>()
@@ -30,7 +29,7 @@ const router = createRouter({
   {path:'/items',component:()=>import('./android/AndroidItems.vue'),meta:{title:'物品'}},
   {path:'/items/:id(\\d+)',component:()=>import('./android/AndroidItems.vue'),meta:{title:'物品'}},
   {path:'/items/:id(\\d+)/edit',component:()=>import('./views/Items.vue'),props:{androidEditor:true},meta:{title:'编辑物品'}},
-  {path:'/assistant',component:()=>import('./views/AiDaily.vue'),props:route=>({mode:route.query.task==='setup'?'setup':route.query.task==='organize'?'organize':'daily'}),meta:{title:'助手'}},
+  {path:'/assistant/:pane(chat)?',component:()=>import('./views/AiDaily.vue'),props:route=>({androidWorkspace:true,mode:route.query.task==='setup'?'setup':route.query.task==='organize'?'organize':'daily'}),meta:{title:'助手'}},
   {path:'/settings',component:()=>import('./views/Settings.vue'),props:{androidWorkspace:true},meta:{title:'设置'}},
   {path:'/mine',redirect:'/settings'},
   {path:'/ai',redirect:'/assistant'},
@@ -40,6 +39,7 @@ const router = createRouter({
  ],
 })
 router.beforeEach((to,from)=>{
+ if(to.path==='/assistant'&&(to.query.prompt||to.query.task||to.query.start||to.query.session))return {path:'/assistant/chat',query:to.query}
  const base=tabPath(from.path)
  if(tabPath(to.path)!==base)scrollByPage.set(base,window.scrollY)
  if(to.path==='/items'&&(to.query.item||to.query.add||to.query.edit)){

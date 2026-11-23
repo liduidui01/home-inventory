@@ -283,7 +283,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   history.value.conversations.push(conversation);currentId.value=conversation.id;setupPreview.value=null;setupReview.value=null
   return current.value
  }
- function newConversation(chosen:AiMode=taskMode.value){
+ function newConversation(chosen:AiMode=taskMode.value,force=false){
   if(disposed||busy.value||!['daily','setup','organize'].includes(chosen))return
   if(chosen==='organize'&&!organizerAvailable.value){error.value='此安装组件暂不支持完整家庭整理，请更新应用或使用技能包文件导入。';return}
   if(chosen==='organize'&&history.value.version<3)history.value.version=3
@@ -292,7 +292,7 @@ export function useDailyAi(initialMode:AiMode='daily',options:{unified?:boolean;
   operationPreview.value=null;operationReview.value=null;operationCandidates.value=[]
   answerMessageId.value='';queryTiming.value=null
   error.value='';notice.value='';retryInput.value='';stoppedMessageId=''
-  if(current.value?.messages.length===0&&!current.value.draft){
+  if(!force&&current.value?.messages.length===0&&!current.value.draft){
    if(current.value.mode!==chosen){current.value.mode=chosen;taskMode.value=chosen;setupPreview.value=null;setupReview.value=null;remember()}
    return
   }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Archive,ArrowDownUp,ChevronRight,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
+import {Archive,ArrowDown,ArrowDownUp,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
 import {api,load,messageOf,state} from '../store'
 import {validDate} from '../lib/calendar'
 import {matchesItem,matchesText} from '../lib/search'
@@ -14,6 +14,7 @@ import type {Item} from '../types'
 import {monthTitle,newPurchasePrompt,shortDate,weekday} from './timeline'
 
 type Mode='purchase'|'updated'
+type Sort='newest'|'oldest'|'modified'
 type Filter='category'|'location'|'scope'
 type Scope='all'|'archive'|'low'|'due'|'upcoming'|'expired'
 const scopeLabels:Record<Scope,string>={all:'在库',archive:'已移除',low:'低库存',due:'到期提醒',upcoming:'即将到期',expired:'已过期'}
@@ -25,14 +26,37 @@ const item=computed(()=>state.value.items.find(row=>row.id===details.value))
 const query=ref(''),category=ref(''),location=ref(''),scope=ref<Scope>('all')
 const legacy=ref({state:'',empty:''})
 const mode=ref<Mode>('purchase')
+const sorting=ref<Record<Mode,Sort>>({purchase:'newest',updated:'modified'})
+const viewDraft=ref<{mode:Mode;sorting:Record<Mode,Sort>}>()
+const viewOptions=[{value:'purchase' as const,label:'时间线',icon:GitCommitVertical},{value:'updated' as const,label:'信息流',icon:LayoutList}]
+const sortOptions=[
+ {value:'newest' as const,label:'最近购买',icon:ArrowDown},
+ {value:'oldest' as const,label:'最早购买',icon:ArrowUp},
+ {value:'modified' as const,label:'最近修改',icon:CalendarClock}
+]
+const choices=computed(()=>viewDraft.value?.mode==='purchase'?sortOptions.slice(0,2):sortOptions)
 const showSearch=ref(false),searchBox=ref<HTMLInputElement>(),chooser=ref<'view'|'filters'>()
 const filterKind=ref<Filter>('category'),filterQuery=ref('')
 const quantity=ref<'restock'|'consume'>(),error=ref(''),busy=ref(false),limit=ref(30)
-try{if(localStorage.getItem('household-android-item-mode')==='updated')mode.value='updated'}catch{/* Default purchase timeline. */}
-function setMode(value:Mode){
- mode.value=value
+try{
+ if(localStorage.getItem('household-android-item-mode')==='updated')mode.value='updated'
+ const stored=JSON.parse(localStorage.getItem('household-android-item-sorting')||'null')
+ if(stored?.purchase==='oldest')sorting.value.purchase='oldest'
+ if(stored?.updated==='oldest'||stored?.updated==='newest')sorting.value.updated=stored.updated
+}catch{/* Default purchase timeline. */}
+function editView(){
+ viewDraft.value={mode:mode.value,sorting:{...sorting.value}}
+ chooser.value='view'
+}
+function applyView(){
+ if(!viewDraft.value)return
+ mode.value=viewDraft.value.mode
+ sorting.value=viewDraft.value.sorting
  chooser.value=undefined
- try{localStorage.setItem('household-android-item-mode',value)}catch{/* Apply to current session. */}
+ try{
+  localStorage.setItem('household-android-item-mode',mode.value)
+  localStorage.setItem('household-android-item-sorting',JSON.stringify(sorting.value))
+ }catch{/* Apply to current session. */}
 }
 function stringValue(value:unknown){return typeof value==='string'?value:''}
 watch(()=>route.fullPath,()=>{
@@ -45,7 +69,7 @@ watch(()=>route.fullPath,()=>{
  if(route.query.state||route.query.empty)legacy.value={state:stringValue(route.query.state),empty:stringValue(route.query.empty)}
  error.value=''
 },{immediate:true})
-watch([query,category,location,scope,mode],()=>{limit.value=30})
+watch([query,category,location,scope,mode,sorting],()=>{limit.value=30})
 async function toggleSearch(){
  if(showSearch.value&&query.value){query.value='';searchBox.value?.focus();return}
  showSearch.value=!showSearch.value
@@ -93,7 +117,14 @@ function updatedTime(value:string){
 const matched=computed(()=>state.value.items.filter(row=>hitsScope(row)&&(!category.value||row.category===category.value)&&
  (!location.value||row.location===location.value)&&(!legacy.value.state||row.state===legacy.value.state)&&
  (!(legacy.value.empty==='location'||legacy.value.empty==='category'||legacy.value.empty==='state')||!row[legacy.value.empty])&&matchesItem(row,query.value))
- .sort((a,b)=>mode.value==='purchase'?(b.purchased_date||'').localeCompare(a.purchased_date||'')||b.id-a.id:updatedTime(b.updated_at)-updatedTime(a.updated_at)||b.id-a.id))
+ .sort((a,b)=>{
+  const sortingMode=sorting.value[mode.value]
+  if(sortingMode==='modified')return updatedTime(b.updated_at)-updatedTime(a.updated_at)||b.id-a.id
+  const left=validDate(a.purchased_date)?a.purchased_date:''
+  const right=validDate(b.purchased_date)?b.purchased_date:''
+  if(!left||!right)return Number(!!right)-Number(!!left)||b.id-a.id
+  return (sortingMode==='oldest'?left.localeCompare(right):right.localeCompare(left))||b.id-a.id
+ }))
 const monthGroups=computed(()=>{
  const months=new Map<string,Map<string,Item[]>>()
  for(const row of matched.value.slice(0,limit.value)){
@@ -155,7 +186,7 @@ function modified(row:Item){
    <h1>物品</h1>
    <div class="android-tools">
     <button class="android-icon" type="button" aria-label="搜索物品" :aria-expanded="showSearch" @click="toggleSearch"><Search :size="21"/></button>
-    <button class="android-icon" type="button" aria-label="切换物品视图" @click="chooser='view'"><ArrowDownUp :size="20"/></button>
+    <button class="android-icon" type="button" aria-label="切换物品视图" @click="editView"><ArrowDownUp :size="20"/></button>
     <button class="android-icon" type="button" aria-label="筛选物品" @click="openFilter()"><SlidersHorizontal :size="20"/></button>
     <RouterLink class="android-icon" to="/settings" aria-label="设置"><Settings2 :size="21"/></RouterLink>
    </div>
@@ -165,7 +196,7 @@ function modified(row:Item){
    <button class="android-icon" type="button" aria-label="关闭搜索" @click="query='';showSearch=false;cleanRoute(['q'])"><X :size="18"/></button>
   </div>
   <div class="android-inventory-meta">
-   <span>{{mode==='purchase'?'购买时间线':'最近修改'}} · {{matched.length}} 件</span>
+   <span>{{mode==='purchase'?'购买时间线':'信息流'}} · {{sortOptions.find(option=>option.value===sorting[mode])?.label}} · {{matched.length}} 件</span>
    <button v-if="category" class="android-pill" type="button" @click="category='';cleanRoute(['category'])">{{category}} <X :size="13" aria-hidden="true"/></button>
    <button v-if="location" class="android-pill" type="button" @click="location='';cleanRoute(['location'])">{{location}} <X :size="13" aria-hidden="true"/></button>
    <button v-if="scope!=='all'" class="android-pill" type="button" @click="scope='all';cleanRoute(['scope'])">{{scopeLabels[scope]}} <X :size="13" aria-hidden="true"/></button>
@@ -201,8 +232,18 @@ function modified(row:Item){
    <RouterLink v-else-if="!query" to="/assistant" class="android-text-button">打开助手登记</RouterLink>
   </div>
 
-  <Modal v-if="active&&chooser==='view'" title="物品视图" @close="chooser=undefined">
-   <div class="android-choice-list"><button v-for="option in ([['purchase','购买时间线'],['updated','最近修改']] as const)" :key="option[0]" type="button" :aria-pressed="mode===option[0]" @click="setMode(option[0])">{{option[1]}}<span v-if="mode===option[0]">✓</span></button></div>
+  <Modal v-if="active&&chooser==='view'&&viewDraft" title="视图模式" @close="chooser=undefined">
+   <div class="android-view-segments" role="group" aria-label="视图模式">
+    <button v-for="option in viewOptions" :key="option.value" type="button" :aria-pressed="viewDraft.mode===option.value" @click="viewDraft.mode=option.value"><component :is="option.icon" :size="17" aria-hidden="true"/>{{option.label}}</button>
+   </div>
+   <p class="android-view-sorting-title">排序</p>
+   <div class="android-choice-list" role="group" aria-label="排序">
+    <button v-for="option in choices" :key="option.value" type="button" :aria-pressed="viewDraft.sorting[viewDraft.mode]===option.value" @click="viewDraft.sorting[viewDraft.mode]=option.value">
+     <span class="android-sort-option"><component :is="option.icon" :size="17" aria-hidden="true"/>{{option.label}}</span>
+     <Check v-if="viewDraft.sorting[viewDraft.mode]===option.value" :size="16" aria-hidden="true"/>
+    </button>
+   </div>
+   <footer><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyView">确定</button></footer>
   </Modal>
   <Modal v-if="active&&chooser==='filters'" title="筛选物品" @close="chooser=undefined">
    <div class="android-filter-tabs" aria-label="筛选类型"><button v-for="(label,key) in filters" :key="key" type="button" class="android-pill" :aria-pressed="filterKind===key" @click="filterKind=key;filterQuery=''">{{label}}</button></div>

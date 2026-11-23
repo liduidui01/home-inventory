@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
-import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
+import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
-import {MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
+import {ArrowLeft,Maximize2,MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
 import type {WriteMode} from '../ai/daily'
 import {attachmentAccept,prepareAttachment} from '../ai/attachments'
@@ -14,6 +14,8 @@ import {useAiConnectionTest} from '../ai/connection-test'
 import AiHouseholdTools from '../components/AiHouseholdTools.vue'
 import type {HouseholdReceipt} from '../ai/household'
 import AiInsights from '../components/AiInsights.vue'
+import AndroidConversationList from '../android/AndroidConversationList.vue'
+import {backAndroidPage} from '../lib/android-interaction'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
 import AiModelPicker from '../components/AiModelPicker.vue'
 import {managementMessage} from '../ai/household'
@@ -32,8 +34,10 @@ import setupArt from '../assets/home-shelf-line-art.webp'
 import welcomeArt from '../assets/assistant-basket.webp'
 import attachmentArt from '../assets/assistant-attachments.webp'
 
-const props=withDefaults(defineProps<{mode?:AiMode}>(),{mode:'daily'})
+const props=withDefaults(defineProps<{mode?:AiMode;androidWorkspace?:boolean}>(),{mode:'daily'})
 const route=useRoute(),router=useRouter()
+const androidChat=computed(()=>props.androidWorkspace&&route.path==='/assistant/chat')
+const androidList=computed(()=>props.androidWorkspace&&!androidChat.value)
 const writeMode=ref<WriteMode>('approve')
 try{if(localStorage.getItem('household-assistant-write-mode')==='direct')writeMode.value='direct'}catch{/* Use the default when local preferences are unavailable. */}
 watch(writeMode,value=>{try{localStorage.setItem('household-assistant-write-mode',value)}catch{/* The selection still applies to this session. */}})
@@ -72,8 +76,25 @@ async function beginOrganizer(resume=false){
 }
 async function organizerShortcut(value:string){if(!canSend.value)return;const previous=setupDraft.value?.id;await ai.send(value);if(setupDraft.value&&setupDraft.value.id!==previous)focusPreview();else focusComposer()}
 const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>(),historyPanel=ref<HTMLElement>()
-const attachmentOpen=ref(false),modeOpen=ref(false),fileInput=ref<HTMLInputElement>(),imageInput=ref<HTMLInputElement>()
+const attachmentOpen=ref(false),modeOpen=ref(false),expandedInput=ref(false),suggestionsOpen=ref(false),fileInput=ref<HTMLInputElement>(),imageInput=ref<HTMLInputElement>()
 const files=ref<Array<{source:File;prepared:PreparedAttachment}>>([]),reading=ref(false),composerError=ref('')
+const transcript=ref<HTMLElement>(),following=ref(true)
+const sessionDrafts=new Map<string,{text:string;files:typeof files.value}>()
+const sessionScroll=new Map<string,{top:number;following:boolean}>()
+watch(()=>current.value?.id,(id,previous)=>{
+ if(!props.androidWorkspace||id===previous)return
+ if(previous&&(text.value||files.value.length))sessionDrafts.set(previous,{text:text.value,files:[...files.value]})
+ else if(previous)sessionDrafts.delete(previous)
+ resetAttachments()
+ text.value=id?sessionDrafts.get(id)?.text||'':''
+ files.value=id?sessionDrafts.get(id)?.files||[]:[]
+ following.value=id?sessionScroll.get(id)?.following??true:true
+},{flush:'sync'})
+watch(generation,(id,previous)=>{
+ if(props.androidWorkspace&&previous&&id&&id!==previous){
+  sessionDrafts.clear();sessionScroll.clear();text.value='';resetAttachments()
+ }
+})
 const reviewPages=ref<Record<string,number>>({})
 const reviewPageSize=12
 const listening=ref(false)
@@ -152,22 +173,29 @@ function operationOf(receipt:AiReceipt){return 'operation' in receipt?receipt.op
 function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update_items'?'修改':operationOf(receipt)==='archive_items'?'归档':'登记'}
 function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已归档 ${receipt.items.length} 条物品`:receipt.mode==='organize'?`已保存 ${receipt.items.length} 条物品、${receipt.summary.reminders} 条事项、${receipt.summary.lists} 张清单`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
 const metadataText=(row:Record<string,unknown>)=>`${({location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'} as Record<string,string>)[String(row.kind)]||'资料'}：${String(row.value)}`
-function syncTaskRoute(){const task=taskMode.value==='daily'?undefined:taskMode.value;if(route.path==='/assistant'&&route.query.task!==task){const query:LocationQueryRaw={...route.query,task};if(!startOpen.value&&!organizerIntent())delete query.start;void router.replace({path:route.path,query})}}
-async function fresh(mode:AiMode='daily'){toolsOpen.value=false;if(busy.value||pending.value||importPending.value){syncTaskRoute();return}resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
+function syncTaskRoute(){if(props.androidWorkspace){if(androidChat.value&&current.value)void router.replace({path:'/assistant/chat',query:{session:current.value.id,...(taskMode.value==='daily'?{}:{task:taskMode.value})}});return}const task=taskMode.value==='daily'?undefined:taskMode.value;if(route.path==='/assistant'&&route.query.task!==task){const query:LocationQueryRaw={...route.query,task};if(!startOpen.value&&!organizerIntent())delete query.start;void router.replace({path:route.path,query})}}
+async function fresh(mode:AiMode='daily'){toolsOpen.value=false;if(props.androidWorkspace){if(androidChat.value){ai.newConversation(mode,!!text.value||!!files.value.length);syncTaskRoute()}else void openAndroidChat(undefined,mode);return}if(busy.value||pending.value||importPending.value){syncTaskRoute();return}resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function selectConversation(id:string){if(importPending.value)return;resetAttachments();await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
-async function clear(){if(busy.value)return;if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return;await ai.clearHistory();focusComposer()}
+async function clear(){
+ if(busy.value)return
+ if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return
+ const cleared=await ai.clearHistory()
+ if(cleared&&props.androidWorkspace){sessionDrafts.clear();sessionScroll.clear()}
+ if(!androidList.value)focusComposer()
+}
 async function removeConversation(conversation:DailyConversation){
  if(busy.value||ai.deletionBlocked(conversation))return
  const title=conversation.title||'新对话'
  if(!await confirmAction({title:`删除「${title}」？`,message:'将删除这条本机对话。家庭数据和操作回执会保留。',confirmText:'删除对话',danger:true}))return
  const wasCurrent=current.value?.id===conversation.id
  if(!await ai.deleteConversation(conversation.id))return
- if(wasCurrent){text.value='';syncTaskRoute()}
+ if(props.androidWorkspace){sessionDrafts.delete(conversation.id);sessionScroll.delete(conversation.id)}
+ else if(wasCurrent){text.value='';syncTaskRoute()}
  await nextTick()
  const next=historyPanel.value?.querySelector<HTMLElement>('.ai-history-select[aria-current=true],.ai-history-select:not(:disabled)')
  if(next)next.focus({preventScroll:true})
  else if(historyOpen.value)closeHistory()
- else focusComposer()
+ else if(!androidList.value)focusComposer()
 }
 async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;const label=operationLabel(receipt),message=label==='登记'?`将撤销本批新增的 ${receipt.items.length} 条物品、${receipt.summary.metadata} 项专属收纳资料${receipt.mode==='organize'?'、'+receipt.summary.reminders+' 条事项和 '+receipt.summary.lists+' 张清单':''}。其他数据保留；本批已有后续修改时会停止撤销。`:`将恢复本批 ${receipt.items.length} 条物品${label==='归档'?'归档前的状态':'修改前的信息'}，其他物品保留。本批物品已有后续修改时会停止撤销。`;if(!await confirmAction({title:`撤销这批${label}？`,message,confirmText:`撤销这批${label}`}))return;await ai.undo(id);focusComposer()}
 const receiptState=(id:string)=>receipts.value[id]
@@ -181,28 +209,111 @@ watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=
  const target=enabled?composer.value:pageElement.value?.querySelector<HTMLElement>('[data-assistant-connect],.ai-model-toggle')
  if(target){target.focus({preventScroll:true});wantsComposerFocus.value=false}
 },{flush:'post'})
-let initialized=false,lastPrompt=''
-function applyRoutePrompt(){
- if(route.path!=='/assistant'){lastPrompt='';return}
- if(!initialized||typeof route.query.prompt!=='string'||!route.query.prompt||route.query.prompt===lastPrompt)return
- lastPrompt=route.query.prompt
- if(text.value.split('\n').includes(lastPrompt))return
- if(isAndroid&&text.value.trim())text.value=text.value.trimEnd()+'\n'+lastPrompt
- else text.value=lastPrompt
+let initialized=false
+let routeTask=0
+async function openAndroidChat(id?:string,mode:AiMode='daily'){
+ if(busy.value||reading.value||listening.value)return
+ await router.push({path:'/assistant/chat',query:id?{session:id}:{fresh:'1',...(mode==='daily'?{}:{task:mode})}})
 }
-watch(()=>route.fullPath,()=>{if(isAndroid)applyRoutePrompt()})
+async function applyAndroidRoute(){
+ const token=++routeTask
+ if(!initialized||!androidChat.value)return
+ const {session,prompt,start,fresh:isFresh}=route.query
+ if(typeof session==='string'&&session!==current.value?.id){
+  if(!conversations.value.some(row=>row.id===session)){
+   await router.replace('/assistant')
+   return
+  }
+  await ai.selectConversation(session)
+  if(token!==routeTask)return
+  if(current.value?.id!==session){
+   if(current.value&&token===routeTask)syncTaskRoute()
+   return
+  }
+ }else if(!session&&(isFresh==='1'||typeof prompt==='string'||!current.value)){
+  ai.newConversation(props.mode,!!text.value||!!files.value.length)
+ }
+ if(token!==routeTask||!androidChat.value)return
+ if(typeof prompt==='string'&&prompt&&!text.value.split('\n').includes(prompt)){
+  text.value=[text.value.trimEnd(),prompt].filter(Boolean).join('\n').slice(0,12000)
+ }
+ if(start==='1'){openOrganizer();return}
+ const task=taskMode.value==='daily'?undefined:taskMode.value
+ if(current.value&&(session!==current.value.id||typeof prompt==='string'||isFresh||route.query.task!==task))syncTaskRoute()
+}
+watch(()=>route.fullPath,()=>{if(props.androidWorkspace)void applyAndroidRoute()})
+function sizeComposer(){
+ if(!props.androidWorkspace||!composer.value)return
+ const input=composer.value
+ input.style.height='auto'
+ input.style.height=input.scrollHeight+'px'
+}
+function scrollLatest(){
+ following.value=true
+ if(transcript.value)transcript.value.scrollTop=transcript.value.scrollHeight
+}
+function afterViewportChange(){
+ if(!androidChat.value)return
+ const follow=following.value
+ requestAnimationFrame(()=>{sizeComposer();if(follow)scrollLatest()})
+}
+function readTranscript(){
+ const node=transcript.value
+ if(props.androidWorkspace&&node){
+  following.value=node.scrollHeight-node.scrollTop-node.clientHeight<=28
+  if(current.value)sessionScroll.set(current.value.id,{top:node.scrollTop,following:following.value})
+ }
+ void markAnswerVisible()
+}
+function chooseSuggestion(value:string){
+ suggestionsOpen.value=false
+ inventoryExample(value)
+}
+function closeExpandedInput(){
+ expandedInput.value=false
+ focusComposer()
+}
+async function leaveAssistant(){
+ if(busy.value&&!canStop.value||props.androidWorkspace&&(reading.value||listening.value))return false
+ if(canStop.value)ai.stop()
+ await ai.flushHistory()
+ return true
+}
 onMounted(()=>{
  window.addEventListener('household-focus-assistant',requestComposerFocus)
  window.addEventListener('household-dismiss-overlay',dismissHistory)
+ window.addEventListener('resize',afterViewportChange)
+ window.visualViewport?.addEventListener('resize',afterViewportChange)
  void ai.init().then(()=>{
-  initialized=true;applyRoutePrompt()
+  initialized=true
+  if(props.androidWorkspace){void applyAndroidRoute();return}
+  if(typeof route.query.prompt==='string')text.value=route.query.prompt
   if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()
  })
 })
-onBeforeRouteLeave(async()=>{if(busy.value&&!canStop.value)return false;if(canStop.value)ai.stop();await ai.flushHistory();return true})
-onBeforeUnmount(()=>{testing.value?.abort();fileBatch++;window.removeEventListener('household-focus-assistant',requestComposerFocus);window.removeEventListener('household-dismiss-overlay',dismissHistory);ai.dispose()})
-watch(()=>props.mode,(mode,previous)=>{if(mode!==previous&&mode!==taskMode.value)void fresh(mode)})
-watch([()=>messages.value.length,()=>visibleReviews.value.length,phase],async()=>{await nextTick();end.value?.scrollIntoView({block:'nearest',behavior:'auto'})})
+onBeforeRouteLeave(leaveAssistant)
+onBeforeRouteUpdate((to,from)=>props.androidWorkspace&&from.path==='/assistant/chat'&&to.path!==from.path?leaveAssistant():true)
+onBeforeUnmount(()=>{
+ testing.value?.abort();fileBatch++
+ window.removeEventListener('household-focus-assistant',requestComposerFocus)
+ window.removeEventListener('household-dismiss-overlay',dismissHistory)
+ window.removeEventListener('resize',afterViewportChange)
+ window.visualViewport?.removeEventListener('resize',afterViewportChange)
+ ai.dispose()
+})
+watch(()=>props.mode,(mode,previous)=>{if(!props.androidWorkspace&&mode!==previous&&mode!==taskMode.value)void fresh(mode)})
+watch([text,composer],sizeComposer,{flush:'post'})
+watch([transcript,()=>current.value?.id],([node,id])=>{
+ if(!props.androidWorkspace||!node||!id)return
+ const saved=sessionScroll.get(id)
+ if(saved&&!saved.following){following.value=false;node.scrollTop=saved.top}
+ else scrollLatest()
+},{flush:'post'})
+watch([()=>messages.value.length,()=>visibleReviews.value.length,phase,answerText,androidChat],async()=>{
+ await nextTick()
+ if(props.androidWorkspace){if(androidChat.value&&following.value)scrollLatest()}
+ else end.value?.scrollIntoView({block:'nearest',behavior:'auto'})
+})
 async function markAnswerVisible(){
  await nextTick()
  if(!answerMessageId.value||!answerText.value)return
@@ -215,18 +326,24 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
 </script>
 
 <template>
- <section ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid}" aria-label="AI 助手对话" :aria-busy="loading">
+ <AndroidConversationList v-if="androidList" :conversations="conversations" :loading="loading"
+  :available="!!support?.available" :locked="busy||reading||listening" :error="error" :notice="notice"
+  :can-clear="!loading&&!!support?.available&&!pending&&(!!conversations.length||!!error)"
+  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @create="openAndroidChat()" @remove="removeConversation" @clear="clear"/>
+ <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
+  <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div><img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
-   <aside ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
+   <aside v-if="!androidChat" ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
     <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
     <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button type="button" class="ai-history-select" :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}<small>{{conversation.mode==='organize'?'家庭整理':conversation.mode==='setup'?'整理房间':'登记物品'}}</small></span></button><button type="button" class="ai-history-delete" :aria-label="'删除对话「'+(conversation.title||'新对话')+'」'" :title="ai.deletionBlocked(conversation)?'请先核对这条对话中的家庭操作':'删除对话'" :disabled="busy||ai.deletionBlocked(conversation)" @click="removeConversation(conversation)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul>
     <p class="ai-history-note">对话保存于本机。</p>
    </aside>
    <div class="ai-chat" :class="{'is-new-chat':!messages.length&&connectionReady&&!householdPending}">
     <header class="ai-connection">
-     <button ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="toggleHistory">
+     <button v-if="androidChat" type="button" class="android-icon" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
+     <button v-else ref="historyTrigger" class="icon-button ai-history-toggle" aria-label="本机对话历史" :aria-expanded="historyOpen" aria-controls="ai-history-panel" @click="toggleHistory">
       <PanelLeftOpen :size="19" aria-hidden="true"/>
      </button>
      <div class="ai-conversation-caption"><h2>{{current?.title||(isOrganize?'家庭整理':isSetup?'整理房间':'新对话')}}</h2></div>
@@ -235,7 +352,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
      </div>
     </header>
 
-    <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="markAnswerVisible">
+    <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div ref="transcript" class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="readTranscript">
      <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length,'has-welcome-art':!messages.length}">
       <div class="ai-welcome-copy">
       <template v-if="!connectionReady">
@@ -317,20 +434,23 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
      <div ref="end" class="ai-transcript-end"/>
     </div>
-    <AiInsights v-if="!isSetup" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
+    <button v-if="androidChat&&!following" type="button" class="android-jump-latest android-text-button" @click="scrollLatest">回到最新消息</button>
+    <button v-if="androidChat&&!isSetup" class="android-compact-suggestions android-text-button" type="button" @click="suggestionsOpen=true">猜你想问</button>
+    <AiInsights v-if="!isSetup" :class="{'android-wide-suggestions':androidChat}" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
     <form v-if="profile?.has_key||!isSetup" class="ai-composer" @submit.prevent="send">
      <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><div class="ai-composer-frame">
       <div v-if="files.length" class="ai-attachments-list" aria-label="待发送附件">
        <div v-for="(file,index) in files" :key="index" class="ai-attachment-chip"><FileText :size="18" aria-hidden="true"/><span><strong>{{file.source.name}}</strong><small>{{file.prepared.kind==='extract'?attachmentService?'发送给 '+attachmentService:'请先选择 AI 服务':'本机导入'}}</small></span><button type="button" class="icon-button" :disabled="busy" :aria-label="'移除 '+file.source.name" @click="files.splice(index,1)"><X :size="16" aria-hidden="true"/></button></div>
       </div>
       <label for="ai-message" class="sr-only">{{isSetup?'补充整理内容':'给 AI 助手发消息'}}</label>
-      <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" rows="2" maxlength="12000" autocomplete="off"
+      <textarea id="ai-message" ref="composer" v-model="text" name="ai-message" :class="{'android-input-expandable':androidChat&&text.length>55}" rows="2" maxlength="12000" autocomplete="off"
        :placeholder="isSetup?'补充房间、位置或物品…':'想查什么，或记一笔？'" :readonly="busy||(!canSend&&!canAttach)" aria-describedby="ai-message-hint" @keydown="shortcut"/>
+      <button v-if="androidChat&&text.length>55" type="button" class="android-icon android-expand-input" aria-label="全屏编辑消息" @click="expandedInput=true"><Maximize2 :size="16" aria-hidden="true"/></button>
       <p v-if="reading||listening" class="ai-composer-note" role="status">{{reading?'正在读取附件…':'正在听写…'}}</p>
       <p v-if="composerError" class="ai-composer-note field-error" role="alert">{{composerError}}</p>
       <div class="ai-composer-actions">
        <button v-if="!isSetup" type="button" class="icon-button ai-composer-icon" aria-label="添加图片或文件" title="添加图片或文件" :disabled="!canAttach||reading" @click="attachmentOpen=true"><Plus :size="22" aria-hidden="true"/></button>
-       <button v-if="!isSetup" type="button" class="ai-write-mode" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
+       <button v-if="!isSetup" type="button" class="ai-write-mode" :class="{'android-inline-write':androidChat}" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
        <AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
        <AiDictation v-if="hasNativeDictation" :key="current?.id??taskMode" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
        <p id="ai-message-hint" class="sr-only">Ctrl／⌘ + Enter 发送</p>
@@ -341,8 +461,15 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     </form>
    </div>
   </div>
+  <Modal v-if="suggestionsOpen" title="猜你想问" @close="suggestionsOpen=false">
+   <AiInsights :generation="generation" :disabled="busy||listening" @question="chooseSuggestion"/>
+  </Modal>
+  <Modal v-if="expandedInput" class="android-compose-full" title="编辑消息" @close="closeExpandedInput">
+   <textarea v-model="text" maxlength="12000" aria-label="编辑消息" :readonly="busy"/>
+   <footer><button type="button" class="button primary" @click="closeExpandedInput">完成</button></footer>
+  </Modal>
   <Modal v-if="toolsOpen" title="助手工具" @close="toolsOpen=false">
-   <div class="assistant-tools"><button class="button secondary" aria-label="开始家庭整理" :disabled="busy||!!pending" @click="toolsOpen=false;openOrganizer()"><MessageSquareText :size="19" aria-hidden="true"/>家庭整理</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="19" aria-hidden="true"/>新对话</button><button class="button secondary ai-legacy-setup" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="19" aria-hidden="true"/>整理房间与柜层</button><button class="button secondary ai-test-connection" :disabled="busy||!!pending||!connectionReady" @click="testConnection"><PlugZap :size="19" aria-hidden="true"/>测试连接</button><RouterLink class="button secondary" to="/settings?section=ai" @click="toolsOpen=false"><Settings2 :size="19" aria-hidden="true"/>连接设置</RouterLink></div>
+   <div class="assistant-tools"><button v-if="androidChat&&!isSetup" class="button secondary" :disabled="busy" @click="toolsOpen=false;modeOpen=true"><ShieldCheck :size="19" aria-hidden="true"/>写入模式</button><button class="button secondary" aria-label="开始家庭整理" :disabled="busy||!!pending" @click="toolsOpen=false;openOrganizer()"><MessageSquareText :size="19" aria-hidden="true"/>家庭整理</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="19" aria-hidden="true"/>新对话</button><button class="button secondary ai-legacy-setup" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="19" aria-hidden="true"/>整理房间与柜层</button><button class="button secondary ai-test-connection" :disabled="busy||!!pending||!connectionReady" @click="testConnection"><PlugZap :size="19" aria-hidden="true"/>测试连接</button><RouterLink class="button secondary" to="/settings?section=ai" @click="toolsOpen=false"><Settings2 :size="19" aria-hidden="true"/>连接设置</RouterLink></div>
     <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
    <p v-if="latestModel" class="muted small">上轮模型 <span class="ai-message-model">{{latestModel}}</span></p>
    <p v-if="lastTiming&&!busy" class="muted small">最近一次请求 {{(lastTiming.total_ms/1000).toFixed(1)}} 秒<span v-if="queryTiming"> · 本机检索 {{(queryTiming.local_ms/1000).toFixed(2)}} 秒</span></p>

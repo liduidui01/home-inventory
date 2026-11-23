@@ -47,7 +47,7 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.15.0/家中物品-安装包-Android-arm64-v8a-v1.15.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.15.1/家中物品-安装包-Android-arm64-v8a-v1.15.1.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
@@ -98,9 +98,9 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 启动器源码为 `desktop/windows/Launcher.cs`，内嵌窗口为 `DesktopWindow.cs`，采用与旧桌面项目相同的 WinForms＋CefSharp 方式承载现有页面。启动时自动选空闲本机端口；Windows Job Object 负责在退出时关闭自己的 PHP 服务。`--check` 只检查包内组件与 PHP 环境，不创建数据库；`--no-browser` 保留为不打开界面的后台验证模式，正常使用无需传参数。
 
 
-## v1.15.0 安卓时间线验证
+## 安卓时间线与对话验证
 
-运行 `npm --prefix web run build:android` 生成安卓界面，然后运行 `python3 test/v115_android_ui.py`。该测试使用 Windows Chrome 和临时数据验证安卓界面，原生日期查询由 Android API 26／36 单元测试验证。验收结果和安装限制见 [v1.15.0](V1.15.0.md)。
+运行 `npm --prefix web run build:android` 生成安卓界面，然后运行 `python3 test/v115_android_ui.py`。该测试使用 Windows Chrome 和临时数据在六组视口模拟安卓界面与软键盘。设置 `HOME_INVENTORY_V115_SCREENSHOTS=1` 可生成本地截图。验收结果和实机范围见 [v1.15.1](V1.15.1.md)。
 
 ## v1.14.0 Windows 离线听写
 

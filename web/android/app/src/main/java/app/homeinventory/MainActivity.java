@@ -2,6 +2,7 @@ package app.homeinventory;
 
 import com.getcapacitor.BridgeActivity;
 import android.os.Bundle;
+import android.os.Build;
 import android.content.Intent;
 import android.graphics.Color;
 import android.view.WindowManager;
@@ -13,6 +14,17 @@ import androidx.core.view.WindowInsetsCompat;
 
 public class MainActivity extends BridgeActivity {
     private boolean backRequestPending;
+
+    private void publishImeVisibility() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        View decor = getWindow().getDecorView();
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decor);
+        if (insets == null) return;
+        boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
+        getBridge().getWebView().evaluateJavascript(
+            "(function(v){if(window.householdImeVisible===v)return;window.householdImeVisible=v;window.dispatchEvent(new Event('household-ime'))})(" + visible + ")", null);
+    }
 
     private void rememberNotificationRoute(Intent intent) {
         if (intent != null && intent.getBooleanExtra("household_reminder_route", false)) {
@@ -32,7 +44,10 @@ public class MainActivity extends BridgeActivity {
         getWindow().setNavigationBarColor(Color.rgb(246,245,241));
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         // Capacitor 8's built-in SystemBars owns safe-area and IME insets.
-        // Adding content padding here applies the same system bars twice.
+        // Observe layout after Capacitor has applied its insets without replacing its listener.
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> view.post(this::publishImeVisibility));
+        }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
                 View decor = getWindow().getDecorView();

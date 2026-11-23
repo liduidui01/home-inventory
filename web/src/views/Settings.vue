@@ -36,7 +36,9 @@ const navigationBusy=computed(()=>busy.value||confirmingRestore.value||Object.va
 const sectionHeading=ref<HTMLElement>()
 async function selectSection(next:SettingsSection){
  if(navigationBusy.value||next===section.value)return
- await router.push({query:{...route.query,section:next}})
+ const location={query:{...route.query,section:next}}
+ if(props.androidWorkspace)await router.replace(location)
+ else await router.push(location)
  await nextTick();const heading=sectionHeading.value??document.getElementById('ai-settings-title');heading?.focus({preventScroll:true});if(next==='ai'&&window.innerWidth<=760)heading?.scrollIntoView({block:'start'})
 }
 // Router guards also cover the browser/Android back action while a transfer is active.

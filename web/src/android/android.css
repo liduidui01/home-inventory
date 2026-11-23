@@ -5,7 +5,6 @@
  min-height:100vh;background:var(--android-surface);color:var(--android-ink);
 }
 .android-workspace .android-main {width:100%;max-width:760px;min-width:0;left:auto;margin:0 auto;padding:0 16px calc(100px + var(--safe-area-inset-bottom,0px));}
-.android-workspace.assistant-shell .android-main {padding-bottom:calc(62px + var(--android-tab-bottom) + var(--safe-area-inset-bottom,0px));}
 .android-workspace :is(.android-icon,.android-pill,.android-text-button, .android-calendar-title,.android-row) {font-family:inherit;}
 .android-topbar {display:flex;min-height:63px;gap:6px;align-items:center;justify-content:space-between;}
 .android-topbar h1 {margin:0;font-size:30px;font-weight:720;line-height:1.18;letter-spacing:-.04em;}
@@ -30,7 +29,6 @@
 .android-keyboard .android-tabs {display:none;}
 .android-workspace .feedback-stack {bottom:calc(79px + var(--safe-area-inset-bottom,0px));}
 .android-keyboard .android-workspace .feedback-stack {bottom:8px;}
-.android-keyboard .android-workspace.assistant-shell .android-main {padding-bottom:0;}
 .android-calendar {background:#fff;border:1px solid var(--android-rule);border-radius:18px;padding:6px 8px 9px;}
 .android-calendar-top,.android-month-top,.android-section-bar {display:flex;justify-content:space-between;align-items:center;gap:8px;}
 .android-calendar-title {display:inline-flex;align-items:center;gap:7px;padding:4px 6px;font-size:.93rem;font-weight:680;text-align:left;}
@@ -103,10 +101,6 @@ a.android-row-copy {min-height:44px;display:flex;flex-direction:column;justify-c
 .android-item-facts dd {margin:0;overflow-wrap:break-word;overflow-wrap:anywhere;text-align:right;}
 .android-summary-actions {display:flex;justify-content:flex-start;flex-wrap:wrap;gap:7px;margin-top:12px;}
 .android-app .native-dialog {--android-ink:#202934;--android-muted:#566475;--android-rule:#e1e6ed;--android-tint:#e8eef6;--android-accent:#2b537c;--android-selected:#263e5b;}
-.android-workspace .ai-composer-dock {padding-bottom:0;}
-.android-workspace .android-assistant-header {min-height:50px;}
-.android-workspace .android-assistant-header h1 {font-size:23px;}
-.android-keyboard .android-workspace .android-assistant-header {display:none;}
 @media(max-width:360px){
  .android-workspace .android-main {padding-left:11px;padding-right:11px;}
  .android-calendar {padding-left:4px;padding-right:4px;}
@@ -114,3 +108,142 @@ a.android-row-copy {min-height:44px;display:flex;flex-direction:column;justify-c
  .android-day.week-group {grid-template-columns:36px minmax(0,1fr);gap:9px;}
  .android-topbar h1 {font-size:26px;}
 }
+
+/* The Android chat owns a single visible height. Its message list is the only
+   scrolling region between the toolbar and the composer. */
+.android-chat-active,.android-chat-active body {overflow:hidden;}
+.android-workspace.android-chat-shell {
+ display:flex;flex-direction:column;
+ height:var(--android-viewport-height,100vh);min-height:0;
+ padding-bottom:var(--safe-area-inset-bottom,0px);
+ overflow:hidden;
+}
+.android-keyboard .android-workspace.android-chat-shell {padding-bottom:0;}
+.android-workspace.android-chat-shell .android-main {
+ display:flex;flex-direction:column;flex:1;min-height:0;width:100%;max-width:none;
+ padding:0;margin:0;
+}
+.android-chat-shell .android-retry {flex-shrink:0;}
+.android-chat-page.ai-assistant-page,
+.android-chat-page.ai-assistant-page .ai-workspace,
+.android-chat-page.ai-assistant-page .ai-chat {
+ display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;
+ width:100%;margin:0;max-height:none;
+ border:0;border-radius:0;background:var(--android-surface);overflow:visible;
+}
+.android-chat-page.ai-assistant-page {max-width:none!important;}
+.android-chat-page .android-chat-loading-back {align-self:flex-start;margin:3px 9px;}
+.android-chat-page.ai-assistant-page .ai-connection {
+ display:flex;align-items:center;flex:0 0 auto;min-height:52px;padding:0 9px;gap:4px;
+ border-bottom:1px solid var(--android-rule);background:var(--android-surface);
+}
+.android-chat-page.ai-assistant-page .ai-conversation-caption {align-items:center;align-self:center;}
+.android-chat-page.ai-assistant-page .ai-conversation-caption h2 {
+ margin:0;font-size:1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.android-chat-page.ai-assistant-page .organizer-flow-hint {flex:0 0 auto;}
+.android-chat-page.ai-assistant-page .ai-transcript {
+ flex:1 1 0;min-height:0;min-width:0;max-height:none;
+ overflow:auto;overscroll-behavior:contain;
+ padding:12px 16px 8px;background:var(--android-surface);
+}
+.android-chat-page.ai-assistant-page .ai-empty {
+ display:flex;flex-direction:column;gap:14px;margin:8px auto;padding:4px 0;max-width:560px;background:none;
+}
+.android-chat-page.ai-assistant-page .ai-empty h3 {font-size:1.3rem;}
+.android-chat-page.ai-assistant-page .ai-welcome-art {
+ order:-1;width:100%;height:88px;max-height:88px;padding:5px;
+ border-radius:14px;
+}
+.android-keyboard .android-chat-page.ai-assistant-page .ai-welcome-art,
+.android-compact-height .android-chat-page.ai-assistant-page .ai-welcome-art {display:none;}
+.android-chat-page.ai-assistant-page .ai-composer,
+.android-chat-page.ai-assistant-page .ai-insights {flex:0 0 auto;}
+.android-chat-page.ai-assistant-page .ai-composer {
+ margin:0;padding:4px 8px 7px;border:0;background:var(--android-surface);z-index:4;
+}
+.android-chat-page.ai-assistant-page .ai-composer-frame {
+ position:relative;margin:0 auto;padding:4px 6px 3px;
+ border-radius:17px;background:#fff;box-shadow:none;
+}
+.android-chat-page.ai-assistant-page .ai-composer-frame:focus-within {
+ border-color:#7186a1;box-shadow:none;
+}
+.android-chat-page.ai-assistant-page .ai-composer-frame textarea {
+ display:block;width:100%;min-height:43px;max-height:116px;
+ max-height:min(8rem,calc(var(--android-viewport-height,100vh) * .24));
+ padding:9px 8px 5px;resize:none;overflow-y:auto;font-size:1rem;line-height:1.45;
+ border:0;outline-offset:-2px;box-shadow:none;
+}
+.android-chat-page.ai-assistant-page .ai-composer-frame textarea:focus-visible {
+ outline:2px solid #8298b6;outline-offset:-2px;
+}
+.android-chat-page.ai-assistant-page .ai-composer-actions {
+ display:flex;align-items:center;min-height:45px;gap:2px;margin:0;min-width:0;
+}
+.android-chat-page.ai-assistant-page .ai-composer-actions>.ai-composer-icon,
+.android-chat-page.ai-assistant-page .ai-composer-actions>.ai-send-button {
+ flex:0 0 44px;width:44px;min-width:44px;height:44px;min-height:44px;
+}
+.android-chat-page .ai-composer-actions .ai-model-picker {min-width:0;flex:1 1 auto;}
+.android-chat-page .ai-composer-actions .ai-model-toggle {min-width:44px;max-width:100%;min-height:44px;}
+.android-chat-page .ai-model-toggle span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.android-chat-page .ai-composer .ai-attachments-list {max-height:72px;overflow:auto;}
+.android-chat-page .ai-composer .ai-composer-note {max-height:2.8em;overflow:auto;}
+.android-chat-page .android-expand-input {
+ position:absolute;right:6px;top:3px;z-index:1;background:#fff;color:var(--android-muted);
+}
+.android-chat-page .ai-composer-frame textarea.android-input-expandable {padding-right:48px;}
+.android-chat-page .android-jump-latest {align-self:center;min-height:36px;font-size:.78rem;}
+.android-chat-page .android-compact-suggestions {display:none;flex:none;font-size:.78rem;}
+.android-keyboard .android-chat-page .android-wide-suggestions,
+.android-compact-height .android-chat-page .android-wide-suggestions {display:none;}
+.android-keyboard .android-chat-page .android-compact-suggestions,
+.android-compact-height .android-chat-page .android-compact-suggestions {display:inline-flex;min-height:36px;align-self:flex-start;margin-left:8px;}
+.android-chat-page .android-wide-suggestions {margin-bottom:4px;}
+.android-chat-page .android-wide-suggestions button {overflow-wrap:break-word;}
+.android-keyboard .android-chat-page .organizer-flow-hint {display:none;}
+.android-compact-height .android-chat-page.ai-assistant-page .ai-composer-frame textarea {min-height:42px;max-height:61px;}
+.android-compact-height .android-chat-page .ai-attachments-list {max-height:32px;}
+.android-compact-height .android-chat-page .android-jump-latest {position:absolute;right:6px;top:55px;background:#fff;}
+.android-keyboard .android-chat-page .organizer-question-actions {overflow:auto;max-height:44px;}
+@media(max-width:399px){
+ .android-chat-page .ai-composer-actions>.android-inline-write {display:none;}
+}
+@media(max-height:330px){
+ .android-chat-page.ai-assistant-page .ai-connection {min-height:44px;}
+ .android-compact-height .android-chat-page .android-compact-suggestions {display:none;}
+}
+.android-app .android-compose-full {
+ width:100%;height:calc(var(--android-viewport-height,100vh) - var(--safe-area-inset-top,0px) - 12px);
+ display:flex;flex-direction:column;
+}
+.android-app .android-compose-full textarea {width:100%;flex:1;min-height:45px;resize:none;}
+.android-app .android-compose-full footer {flex:none;}
+.android-chat-shell .feedback-stack {bottom:calc(106px + var(--safe-area-inset-bottom,0px));pointer-events:none;}
+.android-chat-shell .feedback-stack>* {pointer-events:auto;}
+.android-keyboard .android-chat-shell .feedback-stack {bottom:106px;}
+
+.android-conversation-group h2 {
+ color:var(--android-muted);font-size:.85rem;font-weight:660;
+ border-bottom:1px solid var(--android-rule);margin:9px 0 0;padding:7px 0;
+}
+.android-conversation-row {display:flex;align-items:center;border-bottom:1px solid var(--android-rule);}
+.android-conversation-open {
+ display:flex;align-items:center;gap:9px;flex:1;min-width:0;min-height:64px;
+ text-align:left;background:none;border:0;color:var(--android-ink);padding:4px 0;
+}
+.android-conversation-open time {font-size:.76rem;color:var(--android-muted);white-space:nowrap;}
+.android-conversation-open strong,.android-conversation-open small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.android-conversation-open >svg {flex:none;color:var(--android-accent);}
+.android-conversation-delete {color:var(--android-muted);}
+.android-conversation-clear {margin-top:12px;color:var(--android-muted);}
+.new-conversation {background:var(--android-tint);color:var(--android-accent);}
+.android-view-segments {display:flex;gap:5px;background:#e8eef6;padding:4px;border-radius:14px;}
+.android-view-segments button {
+ flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;
+ background:transparent;color:#2c4a6a;border:0;border-radius:10px;
+}
+.android-view-segments button[aria-pressed=true] {background:#fff;font-weight:670;}
+.android-view-sorting-title {font-size:.875rem;color:var(--muted);margin:16px 0 4px;}
+.android-sort-option {display:flex;align-items:center;gap:8px;}
