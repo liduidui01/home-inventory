@@ -13,7 +13,7 @@ import ActionFeedback from '../components/ActionFeedback.vue'
 import AndroidQuickCreate from './AndroidQuickCreate.vue'
 const route=useRoute(),router=useRouter()
 const chat=computed(()=>route.path==='/assistant/chat')
-const subpage=computed(()=>route.path==='/settings'||route.path.endsWith('/edit'))
+const subpage=computed(()=>route.path==='/settings'||route.path==='/reminders/edit')
 watch(chat,value=>document.documentElement.classList.toggle('android-chat-active',value),{immediate:true})
 const tabs=[
  {path:'/reminders',title:'待办',icon:CalendarDays,create:'新增待办'},
@@ -28,7 +28,7 @@ const calendar=ref<{date:string;range:'day'|'week'}>()
 const selectedDate=computed(()=>calendar.value?.date||(validDate(route.query.date)?route.query.date:state.value.today||today()))
 const savedItem=ref<{id:number;requestId:string}>()
 const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiReceipt.value?.request_id===savedItem.value.requestId)
-const createDisabled=computed(()=>!ready.value||!!quickCreate.value||
+const createDisabled=computed(()=>!ready.value||!!quickCreate.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
  (currentTab.value?.path==='/assistant'?!assistantCreateReady.value:uiBusy.value||!!uiPending.value))
 watch(()=>route.path,()=>{quickCreate.value=undefined})
 function create(){

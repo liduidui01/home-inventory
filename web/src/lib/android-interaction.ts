@@ -8,6 +8,29 @@ interface AndroidWindow extends Window {
  householdImeVisible?:boolean
 }
 
+const androidSheets:HTMLDialogElement[]=[]
+let backgroundTop=0
+
+export function openAndroidSheet(sheet:HTMLDialogElement){
+ if(!androidSheets.length){
+  backgroundTop=window.scrollY
+  document.documentElement.classList.add('android-sheet-open')
+ }
+ androidSheets.push(sheet)
+ sheet.showModal()
+}
+
+export function closeAndroidSheet(sheet:HTMLDialogElement){
+ sheet.close()
+ const index=androidSheets.indexOf(sheet)
+ if(index===-1)return
+ androidSheets.splice(index,1)
+ if(!androidSheets.length){
+  document.documentElement.classList.remove('android-sheet-open')
+  window.scrollTo(0,backgroundTop)
+ }
+}
+
 export function backAndroidPage(router:Router,home:string){
  const path=router.currentRoute.value.path
  const previous=router.options.history.state.back
@@ -25,11 +48,40 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
  const host=window as AndroidWindow
  root.classList.add('android-app')
  let baselineHeight=window.innerHeight,baselineWidth=window.innerWidth,frame=0
+ let validationField:HTMLInputElement|HTMLTextAreaElement|undefined,validationHint:HTMLElement|undefined,submitted=false
+
+ function removeValidation(){
+  if(validationField){
+   const remaining=validationField.getAttribute('aria-describedby')?.split(' ').filter(value=>value!=='android-validation-hint').join(' ')
+   if(remaining)validationField.setAttribute('aria-describedby',remaining)
+   else validationField.removeAttribute('aria-describedby')
+   validationField.removeAttribute('aria-invalid')
+  }
+  validationHint?.remove();validationHint=undefined;validationField=undefined
+ }
+ function showValidation(event:Event){
+  const field=event.target
+  if(!(field instanceof HTMLInputElement||field instanceof HTMLTextAreaElement))return
+  event.preventDefault()
+  if(submitted)return
+  submitted=true;void Promise.resolve().then(()=>{submitted=false})
+  removeValidation();validationField=field
+  validationHint=document.createElement('span')
+  validationHint.className='android-validation-hint';validationHint.id='android-validation-hint';validationHint.setAttribute('role','alert')
+  validationHint.textContent=field.validity.valueMissing?'请填写此项。':field.type==='url'?'请输入完整的网址。':field.type==='number'?'请填写有效范围内的数字。':'请检查填写的内容。'
+  field.setAttribute('aria-invalid','true')
+  field.setAttribute('aria-describedby',[field.getAttribute('aria-describedby'),validationHint.id].filter(Boolean).join(' '))
+  field.insertAdjacentElement('afterend',validationHint)
+  window.requestAnimationFrame(()=>{if(validationField===field&&field.isConnected)field.focus()})
+ }
+ function clearValidation(event:Event){if(event.target===validationField)removeValidation()}
+ const stopValidation=router.afterEach(removeValidation)
 
  function measure(){
   frame=0
   const width=window.innerWidth
   const viewport=window.visualViewport
+  const top=Math.max(0,Math.round(viewport?.offsetTop||0))
   const height=Math.round(Math.min(viewport?.height||window.innerHeight,window.innerHeight))
   if(width!==baselineWidth){baselineWidth=width;baselineHeight=window.innerHeight}
   const editing=document.activeElement?.matches('input:not([type=checkbox]):not([type=radio]),textarea,[contenteditable=true]')
@@ -37,6 +89,7 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
   const keyboard=typeof host.householdImeVisible==='boolean'?host.householdImeVisible:inferred
   if(!keyboard)baselineHeight=window.innerHeight
   root.style.setProperty('--android-viewport-height',height+'px')
+  root.style.setProperty('--android-viewport-bottom-inset',Math.max(0,window.innerHeight-top-height)+'px')
   root.classList.toggle('android-keyboard',keyboard)
   root.classList.toggle('android-compact-height',height<440)
  }
@@ -45,8 +98,12 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
  window.addEventListener('resize',measureSoon)
  window.addEventListener('household-ime',measureSoon)
  window.visualViewport?.addEventListener('resize',measureSoon)
+ window.visualViewport?.addEventListener('scroll',measureSoon)
  document.addEventListener('focusin',measureSoon)
  document.addEventListener('focusout',measureSoon)
+ document.addEventListener('invalid',showValidation,true)
+ document.addEventListener('input',clearValidation)
+ document.addEventListener('change',clearValidation)
 
  function handleBack(event:Event){
   const native=event as CustomEvent<NativeBackDetail>
@@ -54,7 +111,7 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
   if(native.detail)native.detail.action='handled'
   const dialogs=document.querySelectorAll<HTMLDialogElement>('dialog[open]')
   const focused=document.activeElement?.closest<HTMLDialogElement>('dialog[open]')
-  const dialog=focused||dialogs[dialogs.length-1]
+  const dialog=androidSheets[androidSheets.length-1]||focused||dialogs[dialogs.length-1]
   if(dialog){
    dialog.dispatchEvent(new Event('cancel',{cancelable:true}))
    return
@@ -73,9 +130,15 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
   window.removeEventListener('resize',measureSoon)
   window.removeEventListener('household-ime',measureSoon)
   window.visualViewport?.removeEventListener('resize',measureSoon)
+  window.visualViewport?.removeEventListener('scroll',measureSoon)
   document.removeEventListener('focusin',measureSoon)
   document.removeEventListener('focusout',measureSoon)
-  root.classList.remove('android-app','android-keyboard','android-compact-height')
+  document.removeEventListener('invalid',showValidation,true)
+  document.removeEventListener('input',clearValidation)
+  document.removeEventListener('change',clearValidation)
+  stopValidation();removeValidation()
+  root.classList.remove('android-app','android-keyboard','android-compact-height','android-sheet-open')
   root.style.removeProperty('--android-viewport-height')
+  root.style.removeProperty('--android-viewport-bottom-inset')
  }
 }

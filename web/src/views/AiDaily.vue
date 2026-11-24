@@ -382,6 +382,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
      </button>
      <div class="ai-conversation-caption"><h2>{{current?.title||(isOrganize?'家庭整理':isSetup?'整理房间':'新对话')}}</h2></div>
      <div class="ai-toolbar-actions">
+      <AiModelPicker v-if="androidChat" android :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
       <button type="button" class="icon-button ai-tools-trigger" aria-label="更多助手工具" :aria-expanded="toolsOpen" @click="toolsOpen=true"><Ellipsis :size="22" aria-hidden="true"/></button>
      </div>
     </header>
@@ -391,7 +392,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       <div class="ai-welcome-copy">
       <template v-if="!connectionReady">
        <h3>{{profile?.has_key?'选择模型，开始对话':'先连接 AI 服务'}}</h3>
-       <p>{{profile?.has_key?'在下方选择可用的模型和推理强度。':'连接后可以查库存、记购买和准备清单。'}}</p>
+       <p>{{profile?.has_key?(androidChat?'点上方的模型按钮选择。':'在下方选择可用的模型和推理强度。'):'连接后可以查库存、记购买和准备清单。'}}</p>
        <RouterLink v-if="!profile?.has_key" class="button primary" data-assistant-connect to="/settings?section=ai">连接 AI 服务</RouterLink>
       </template>
       <template v-else>
@@ -493,7 +494,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       <div class="ai-composer-actions">
        <button v-if="!isSetup" type="button" class="icon-button ai-composer-icon" aria-label="添加图片或文件" title="添加图片或文件" :disabled="!canAttach||reading" @click="attachmentOpen=true"><Plus :size="22" aria-hidden="true"/></button>
        <button v-if="!isSetup" type="button" class="ai-write-mode" :class="{'android-inline-write':androidChat}" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
-       <AiModelPicker :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
+       <AiModelPicker v-if="!androidChat" :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
        <AiDictation v-if="hasNativeDictation" :key="current?.id??taskMode" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
        <p id="ai-message-hint" class="sr-only">Ctrl／⌘ + Enter 发送</p>
        <button v-if="canStop" type="button" class="button primary ai-send-button" aria-label="停止" @click="ai.stop()"><Square :size="16" aria-hidden="true"/></button>

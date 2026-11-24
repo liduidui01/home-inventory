@@ -7,6 +7,7 @@ import { api,state,load,messageOf,download,today } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
 import Modal from '../components/Modal.vue'
+import AppSelect from '../components/AppSelect.vue'
 import {isAndroid} from '../platform'
 import DeviceSync from '../components/DeviceSync.vue'
 import OrderImport from '../components/OrderImport.vue'
@@ -84,14 +85,15 @@ async function saveNickname(){
 }
 const removingMember=ref<Member>()
 const activeMembers=computed(()=>state.value.members.filter(member=>member.joined_at))
-async function switchMember(event:Event){
+const memberChoice=ref(state.value.current_member_id)
+watch(()=>state.value.current_member_id,id=>{memberChoice.value=id})
+async function switchMember(id:number){
  if(busy.value)return
  busy.value=true;error.value=''
- const select=event.target as HTMLSelectElement
  try{
-  await api('/family/switch','POST',{member_id:Number(select.value)})
+  await api('/family/switch','POST',{member_id:id})
   await load();message.value='已切换记录使用者'
- }catch(e){select.value=String(state.value.current_member_id);error.value=messageOf(e)}finally{busy.value=false}
+ }catch(e){memberChoice.value=state.value.current_member_id;error.value=messageOf(e)}finally{busy.value=false}
 }
 async function removeMember(){
  if(!removingMember.value||busy.value)return
@@ -151,9 +153,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   <div class="section-heading"><h2>已有成员</h2></div>
   <label class="standalone-field select-member">
     <span>记录使用者</span>
-    <select name="current-member" :value="state.current_member_id" :disabled="busy" @change="switchMember">
-      <option v-for="member in activeMembers" :key="member.id" :value="member.id">{{member.name}}</option>
-    </select>
+    <AppSelect v-model="memberChoice" label="记录使用者" name="current-member" :options="activeMembers.map(member=>({value:member.id,label:member.name}))" :disabled="busy" @change="switchMember"/>
   </label>
   <ul class="metadata-list">
     <li v-for="member in activeMembers.filter(m=>m.id!==1)" :key="member.id">
@@ -191,7 +191,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   </div>
  </section>
  <p class="settings-version">家中物品 v{{APP_VERSION}}</p>
-<Modal v-if="show" :title="(editing?'编辑':'添加')+metadataLabels[meta.kind]" :busy="busy" @close="closeMeta"><form @submit.prevent="saveMeta"><fieldset class="plain-fieldset" :disabled="busy"><label class="standalone-field"><span>名称 *</span><input v-model.trim="meta.value" name="value" required/></label><template v-if="meta.kind==='category'"><h3 class="subheading">这个分类需要哪些字段</h3><div class="field-checks"><label v-for="(label,key) in fieldLabels" :key="key"><input v-model="meta.fields" type="checkbox" :value="key"/>{{label}}</label></div><p class="muted small">名称、位置、数量、单位和库存下限始终可用。日均成本根据购买总价和已使用天数自动计算。</p><h3 class="subheading">自定义专属字段</h3><div v-for="(f,index) in meta.custom_fields" :key="index" class="custom-field-row"><input v-model.trim="f.label" :aria-label="`自定义字段${index+1}名称`" required placeholder="例如：尺码"/><select v-model="f.type" :aria-label="`字段${index+1}类型`"><option value="text">文字</option><option value="number">数字</option><option value="date">日期</option></select><button class="icon-button" type="button" :aria-label="'移除字段'+f.label" @click="meta.custom_fields.splice(index,1)"><Trash2 :size="16" aria-hidden="true"/></button></div><button class="button secondary" type="button" :disabled="meta.custom_fields.length>=20" @click="meta.custom_fields.push({label:'',type:'text'})"><Plus :size="16" aria-hidden="true"/>增加字段</button></template></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="closeMeta">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal>
+<Modal v-if="show" :title="(editing?'编辑':'添加')+metadataLabels[meta.kind]" :busy="busy" @close="closeMeta"><form @submit.prevent="saveMeta"><fieldset class="plain-fieldset" :disabled="busy"><label class="standalone-field"><span>名称 *</span><input v-model.trim="meta.value" name="value" required/></label><template v-if="meta.kind==='category'"><h3 class="subheading">这个分类需要哪些字段</h3><div class="field-checks"><label v-for="(label,key) in fieldLabels" :key="key"><input v-model="meta.fields" type="checkbox" :value="key"/>{{label}}</label></div><p class="muted small">名称、位置、数量、单位和库存下限始终可用。日均成本根据购买总价和已使用天数自动计算。</p><h3 class="subheading">自定义专属字段</h3><div v-for="(f,index) in meta.custom_fields" :key="index" class="custom-field-row"><input v-model.trim="f.label" :aria-label="`自定义字段${index+1}名称`" required placeholder="例如：尺码"/><AppSelect v-model="f.type" :label="`字段${index+1}类型`" :options="[{value:'text',label:'文字'},{value:'number',label:'数字'},{value:'date',label:'日期'}] as const"/><button class="icon-button" type="button" :aria-label="'移除字段'+f.label" @click="meta.custom_fields.splice(index,1)"><Trash2 :size="16" aria-hidden="true"/></button></div><button class="button secondary" type="button" :disabled="meta.custom_fields.length>=20" @click="meta.custom_fields.push({label:'',type:'text'})"><Plus :size="16" aria-hidden="true"/>增加字段</button></template></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="closeMeta">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal>
 <Modal v-if="removingMember" title="移除家庭成员" :busy="busy" @close="removingMember=undefined"><p>移除“{{removingMember.name}}”的访问权限？</p><p class="muted">关联设备将解绑。已登记的物品、历史和对方设备上的离线副本会保留。</p><footer><button autofocus class="button secondary" :disabled="busy" @click="removingMember=undefined">取消</button><button class="button danger" :disabled="busy" @click="removeMember">{{busy?'正在处理…':'确认撤销权限'}}</button></footer></Modal>
 </div>
 </template>

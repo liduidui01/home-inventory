@@ -26,9 +26,11 @@ const router = createRouter({
   {path:'/lists/:rest(.*)*',redirect:'/reminders'},
   {path:'/reminders',component:()=>import('./android/AndroidToday.vue'),meta:{title:'待办'}},
   {path:'/reminders/edit',component:()=>import('./views/Reminders.vue'),props:{androidEditor:true},meta:{title:'编辑待办'}},
-  {path:'/items',component:()=>import('./android/AndroidItems.vue'),meta:{title:'物品'}},
-  {path:'/items/:id(\\d+)',component:()=>import('./android/AndroidItems.vue'),meta:{title:'物品'}},
-  {path:'/items/:id(\\d+)/edit',component:()=>import('./views/Items.vue'),props:{androidEditor:true},meta:{title:'编辑物品'}},
+  {path:'/items',component:()=>import('./android/AndroidItems.vue'),meta:{title:'物品'},children:[
+   {path:':id(\\d+)',name:'android-item-detail',children:[
+    {path:'edit',name:'android-item-edit',component:()=>import('./views/Items.vue'),props:{androidEditor:true},meta:{title:'编辑物品'}},
+   ]},
+  ]},
   {path:'/assistant/:pane(chat)?',component:()=>import('./views/AiDaily.vue'),props:route=>({androidWorkspace:true,mode:route.query.task==='setup'?'setup':route.query.task==='organize'?'organize':'daily'}),meta:{title:'助手'}},
   {path:'/settings',component:()=>import('./views/Settings.vue'),props:{androidWorkspace:true},meta:{title:'设置'}},
   {path:'/mine',redirect:'/settings'},

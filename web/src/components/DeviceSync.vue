@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue"
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue'
 import {Download, Link, QrCode, RotateCcw, Unlink, Upload} from 'lucide-vue-next'
 import QRCode from 'qrcode'
@@ -215,11 +216,7 @@ onBeforeUnmount(() => {
         <p>{{offer.kind==='pair'?'同意后，对方可以查看本机的家庭快照并发起覆盖申请。':`接收 ${offer.items} 条物品及其家庭数据。原有数据会保留一份用于回退。`}}</p>
         <label v-if="offer.kind==='pair' && !isAndroid" class="select-field">
           <span>记录署名</span>
-          <select v-model="selectedMembers[offer.id]" :disabled="!!offer.member_id">
-            <option v-if="offer.member_id && !state.members.some(m=>m.id===offer.member_id)" :value="offer.member_id">设备原有署名</option>
-            <option :value="0">使用设备名称</option>
-            <option v-for="member in state.members.filter(m=>m.id!==1 && m.joined_at)" :key="member.id" :value="member.id">{{member.name}}</option>
-          </select>
+          <AppSelect v-model="selectedMembers[offer.id]" label="记录署名" :disabled="!!offer.member_id" :options="[...(offer.member_id&&!state.members.some(member=>member.id===offer.member_id)?[{value:offer.member_id,label:'设备原有署名'}]:[]),{value:0,label:'使用设备名称'},...state.members.filter(member=>member.id!==1&&member.joined_at).map(member=>({value:member.id,label:member.name}))]"/>
         </label>
         <div class="sync-controls">
           <button class="button secondary" :disabled="!canWrite" @click="run('reject',{id:offer.id})">拒绝</button>

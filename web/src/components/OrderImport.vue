@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AppSelect from "./AppSelect.vue"
 import ImportProgress from './ImportProgress.vue'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { FileSpreadsheet, Upload } from 'lucide-vue-next'
@@ -165,7 +166,7 @@ async function commit() {
     </div>
     <div v-else>
       <div class="toolbar order-import-toolbar">
-        <label class="select-field"><span>格式</span><select v-model="format" name="import-format" :disabled="busy"><option value="csv">CSV</option><option value="json">JSON</option></select></label>
+        <label class="select-field"><span>格式</span><AppSelect v-model="format" label="格式" name="import-format" :options="[{value:'csv',label:'CSV'}, {value:'json',label:'JSON'}] as const" :disabled="busy"/></label>
         <label class="button secondary file-button" :class="{'order-import-disabled':busy}">选择表格文件<input name="import-file" type="file" accept=".csv,.json,text/csv,application/json" :disabled="busy" @change="selectText"/></label>
         <button class="button secondary" :disabled="busy" @click="download('\uFEFF'+sample,'物品导入模板.csv','text/csv;charset=utf-8')">下载模板</button>
       </div>

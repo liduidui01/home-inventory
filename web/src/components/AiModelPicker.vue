@@ -1,37 +1,59 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onDeactivated,onMounted,ref,watch} from 'vue'
-import {ChevronDown,RefreshCw} from 'lucide-vue-next'
+import {computed,nextTick,onBeforeUnmount,onDeactivated,onMounted,ref,useId,watch} from 'vue'
+import {ArrowLeft,Check,ChevronDown,ChevronRight,RefreshCw,Search} from 'lucide-vue-next'
 import {aiModelChoices,aiReasoningLabel,aiReasoningOptions} from '../ai/models'
 import {fixedAiConnectionNames,preferredInitialModel} from '../ai/config'
 import type {AiProfile,AiReasoning} from '../ai/types'
-const props=defineProps<{profile:AiProfile|null;profiles:AiProfile[];canSelect:boolean;busy:boolean;apply:(selection:{profile_id:string;model:string;reasoning:AiReasoning})=>Promise<boolean>;refreshModels:(profileId:string)=>Promise<boolean>}>()
+import Modal from './Modal.vue'
+const props=defineProps<{profile:AiProfile|null;profiles:AiProfile[];canSelect:boolean;busy:boolean;android?:boolean;apply:(selection:{profile_id:string;model:string;reasoning:AiReasoning})=>Promise<boolean>;refreshModels:(profileId:string)=>Promise<boolean>}>()
 const open=ref(false),profileId=ref(''),model=ref(''),reasoning=ref('default'),applying=ref(false)
 const trigger=ref<HTMLButtonElement>(),panelHeight=ref(320)
+const panelId=useId(),pane=ref<'models'|'connections'|'reasoning'>('models'),search=ref(''),issue=ref(''),refreshing=ref(false)
+const sheetTitle=computed(()=>pane.value==='connections'?'选择服务':pane.value==='reasoning'?'推理强度':'选择模型')
 const selected=computed(()=>props.profiles.find(value=>value.id===profileId.value)??null)
 const options=computed(()=>selected.value?aiReasoningOptions({...selected.value,model:model.value}):[])
 const fixedNames=computed(()=>fixedAiConnectionNames(props.profiles))
 const fixedProfiles=computed(()=>props.profiles.filter(value=>fixedNames.value.has(value.id)))
 const otherProfiles=computed(()=>props.profiles.filter(value=>!fixedNames.value.has(value.id)))
 const models=computed(()=>aiModelChoices(selected.value?.model_catalog??[],selected.value?.model))
+const visibleModels=computed(()=>{
+ const term=search.value.trim().toLocaleLowerCase()
+ return term?models.value.filter(option=>option.name.toLocaleLowerCase().includes(term)||option.id.toLocaleLowerCase().includes(term)):models.value
+})
+const currentModel=computed(()=>!!props.profile&&props.profile.id===profileId.value&&props.profile.model===model.value)
 function connectionName(profile:AiProfile){return fixedNames.value.get(profile.id)??profile.name}
 function modelName(profile:AiProfile){
  if(profile.model==='deepseek-v4.1-flash')return 'DeepSeek'
  if(profile.model==='gpt-6.1-sol')return 'GPT‑6.1 Sol'
+ if(props.android&&profile.model_catalog?.length){
+  const label=aiModelChoices(profile.model_catalog,profile.model).find(choice=>choice.id===profile.model)?.name
+  if(label)return label
+ }
  return profile.model||connectionName(profile)
 }
 const description=computed(()=>selected.value&&({Cherry:'适合日常查找、登记和分类。',HX:'适合复杂整理与多步骤任务。'}[fixedNames.value.get(selected.value.id)??'Cherry']))
 
 function adopt(){profileId.value=props.profile?.id??props.profiles[0]?.id??'';changeProfile()}
 function fitPanel(){const transcript=trigger.value?.closest('.ai-chat')?.querySelector('.ai-transcript');if(transcript)panelHeight.value=Math.max(44,Math.floor(transcript.getBoundingClientRect().height)-12)}
-function toggle(){if(!open.value){adopt();fitPanel()}open.value=!open.value;if(open.value)fetchUncached()}
+function toggle(){
+ if(open.value){close();return}
+ adopt();pane.value='models';search.value='';issue.value=''
+ if(!props.android)fitPanel()
+ open.value=true;fetchUncached()
+}
 function close(){open.value=false;void nextTick(()=>trigger.value?.focus({preventScroll:true}))}
+function showModels(){pane.value='models';issue.value=''}
+function back(){if(pane.value==='models')close();else showModels()}
 function changeProfile(){
  const p=selected.value
  model.value=p?.model||(p&&preferredInitialModel(p,p.model_catalog??[]))||''
  const r=p?.reasoning
  reasoning.value=r?.mode==='effort'?'effort:'+r.effort:r?.mode??'default'
 }
-function chooseProfile(){changeProfile();fetchUncached()}
+function chooseProfile(id?:string){
+ if(id!==undefined)profileId.value=id
+ changeProfile();pane.value='models';search.value='';issue.value='';fetchUncached()
+}
 function fetchUncached(){const p=selected.value;if(p?.has_key&&!p.models_fetched_at&&!p.model_catalog?.length)void refresh()}
 watch(options,value=>{if(!value.some(option=>option.value===reasoning.value))reasoning.value='default'})
 watch(()=>props.profile,()=>{if(!open.value)adopt()})
@@ -40,29 +62,71 @@ onMounted(()=>{window.addEventListener('resize',fitPanel);window.addEventListene
 onDeactivated(()=>{open.value=false})
 onBeforeUnmount(()=>{window.removeEventListener('resize',fitPanel);window.removeEventListener('household-dismiss-overlay',dismissPanel)})
 async function apply(){
- if(!props.canSelect||applying.value||!selected.value?.has_key||!models.value.some(choice=>choice.id===model.value))return
+ const target=selected.value
+ if(!props.canSelect||applying.value||!target?.has_key||!models.value.some(choice=>choice.id===model.value))return
+ if(!aiReasoningOptions({...target,model:model.value}).some(option=>option.value===reasoning.value))reasoning.value='default'
  const value:AiReasoning=reasoning.value.startsWith('effort:')?{mode:'effort',effort:reasoning.value.slice(7)}:{mode:reasoning.value as 'default'|'off'|'on'}
- applying.value=true
- try{if(await props.apply({profile_id:profileId.value,model:model.value,reasoning:value}))close()}finally{applying.value=false}
+ applying.value=true;issue.value=''
+ try{
+  if(await props.apply({profile_id:profileId.value,model:model.value,reasoning:value}))close()
+  else issue.value='未能确认模型切换结果，请重试。'
+ }finally{applying.value=false}
 }
+function pickModel(id:string){model.value=id;void apply()}
+function pickReasoning(value:string){reasoning.value=value;void apply()}
 async function refresh(){
  const id=profileId.value
- if(!selected.value?.has_key||props.busy)return
- if(await props.refreshModels(id)&&profileId.value===id){
+ if(!selected.value?.has_key||props.busy||refreshing.value)return
+ refreshing.value=true;issue.value=''
+ try{
+  const loaded=await props.refreshModels(id)
+  if(profileId.value!==id)return
+  if(!loaded){issue.value='未能刷新模型目录，请稍后重试。';return}
   const p=selected.value
   if(p&&!models.value.some(choice=>choice.id===model.value)){
    const catalog=p.model_catalog??[]
    model.value=p.model||preferredInitialModel(p,catalog)||(catalog.length===1?catalog[0]!.id:'')
   }
- }
+ }finally{refreshing.value=false}
 }
 </script>
 <template>
  <div class="ai-model-picker">
-  <button ref="trigger" type="button" class="ai-model-toggle" aria-controls="ai-model-panel" :aria-label="profile?.model?'选择模型与推理强度，当前 '+modelName(profile):'选择模型与推理强度'" :aria-expanded="open" :title="profile?.model" @click="toggle"><span><strong>{{profile?modelName(profile):'选择模型'}}</strong><span v-if="profile?.model">{{connectionName(profile)}}<template v-if="aiReasoningLabel(profile)"> · {{aiReasoningLabel(profile)}}</template></span></span><ChevronDown :size="14" aria-hidden="true"/></button>
-  <section v-if="open" id="ai-model-panel" class="ai-model-panel" :style="{'--ai-model-panel-height':panelHeight+'px'}" aria-label="选择连接与模型" @keydown.esc.stop="close">
+  <button ref="trigger" type="button" class="ai-model-toggle" :class="{'android-model-toggle':android}" :aria-controls="open?panelId:undefined" :aria-haspopup="android?'dialog':undefined" :aria-label="profile?.model?'选择模型与推理强度，当前 '+modelName(profile):'选择模型与推理强度'" :aria-expanded="open" :title="profile?.model" @click="toggle"><span><strong>{{profile?modelName(profile):'选择模型'}}</strong><span v-if="profile?.model&&!android">{{connectionName(profile)}}<template v-if="aiReasoningLabel(profile)"> · {{aiReasoningLabel(profile)}}</template></span></span><ChevronDown :size="14" aria-hidden="true"/></button>
+  <Modal v-if="open&&android" :panel-id="panelId" class="android-model-sheet" :title="sheetTitle" :busy="applying" :show-pending="false" :back="back" @close="close">
+   <template v-if="pane!=='models'" #header-start><button type="button" class="icon-button" aria-label="返回模型" :disabled="applying" @click="showModels"><ArrowLeft aria-hidden="true"/></button></template>
+   <div v-if="pane==='connections'" class="android-model-options" role="group" aria-label="AI 服务">
+    <button v-for="connection in [...fixedProfiles,...otherProfiles]" :key="connection.id" type="button" class="android-option" :aria-pressed="profileId===connection.id" :disabled="busy||applying||refreshing" @click="chooseProfile(connection.id)">
+     <span>{{connectionName(connection)}}<small v-if="!connection.has_key">待设置密钥</small></span><Check v-if="profileId===connection.id" :size="18" aria-hidden="true"/>
+    </button>
+   </div>
+   <div v-else-if="pane==='reasoning'" class="android-model-options" role="group" aria-label="推理强度">
+    <button v-for="choice in options" :key="choice.value" type="button" class="android-option" :aria-pressed="choice.value===reasoning" :disabled="!canSelect||busy||applying" @click="pickReasoning(choice.value)">
+     <span>{{choice.label.replace('推理强度：','')}}</span><Check v-if="choice.value===reasoning" :size="18" aria-hidden="true"/>
+    </button>
+   </div>
+   <template v-else>
+    <button v-if="selected" type="button" class="android-option android-model-service" :disabled="busy||applying||refreshing" @click="pane='connections';issue='' ">
+     <span><small>服务</small>{{connectionName(selected)}}</span><ChevronRight :size="18" aria-hidden="true"/>
+    </button>
+    <label v-if="selected?.has_key&&models.length>7" class="android-search android-model-search"><Search :size="17" aria-hidden="true"/><input v-model="search" type="search" aria-label="搜索模型" placeholder="搜索模型" autocomplete="off"/></label>
+    <div v-if="selected?.has_key&&visibleModels.length" class="android-model-options" role="group" aria-label="可选模型">
+     <button v-for="choice in visibleModels" :key="choice.id" type="button" class="android-option" :aria-pressed="profile?.id===profileId&&profile.model===choice.id" :disabled="!canSelect||busy||applying||refreshing" @click="pickModel(choice.id)">
+      <span>{{choice.name}}</span><Check v-if="profile?.id===profileId&&profile.model===choice.id" :size="18" aria-hidden="true"/>
+     </button>
+    </div>
+    <p v-else class="android-model-note muted" role="status">{{!selected?'连接一个 AI 服务后即可选用模型。':!selected.has_key?'请在连接设置中填写此服务的密钥。':refreshing?'正在读取模型…':search?'没有匹配的模型。':'暂无可选模型，可以刷新目录。'}}</p>
+    <p v-if="busy&&!refreshing&&!applying" class="android-model-note muted" role="status">当前操作完成后可以切换模型。</p>
+    <footer class="android-model-footer">
+     <button v-if="currentModel&&options.length>1" type="button" class="android-option" :disabled="!canSelect||busy||applying" @click="pane='reasoning';issue='' "><span>推理强度<small>{{options.find(option=>option.value===reasoning)?.label.replace('推理强度：','')}}</small></span><ChevronRight :size="18" aria-hidden="true"/></button>
+     <div><RouterLink class="android-text-button" to="/settings?section=ai" @click="close">连接设置</RouterLink><button v-if="selected?.has_key" type="button" class="android-text-button" :disabled="busy||applying||refreshing" @click="refresh"><RefreshCw :size="15" aria-hidden="true"/>{{refreshing?'刷新中…':'刷新目录'}}</button></div>
+    </footer>
+   </template>
+   <p v-if="issue" class="field-error android-model-note" role="alert">{{issue}}</p>
+  </Modal>
+  <section v-else-if="open" :id="panelId" class="ai-model-panel" :style="{'--ai-model-panel-height':panelHeight+'px'}" aria-label="选择连接与模型" @keydown.esc.stop="close">
    <template v-if="profiles.length&&(canSelect||busy)">
-    <label>服务<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile"><option v-for="value in fixedProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option><optgroup v-if="otherProfiles.length" label="更多连接"><option v-for="value in otherProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></optgroup></select></label>
+    <label>服务<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile()"><option v-for="value in fixedProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option><optgroup v-if="otherProfiles.length" label="更多连接"><option v-for="value in otherProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></optgroup></select></label>
     <p v-if="selected&&fixedNames.has(selected.id)">{{description}}</p>
     <div class="ai-model-row">
      <label>模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying||!models.length"><option value="" disabled>{{models.length?'选择模型':'暂无可选模型'}}</option><option v-for="value in models" :key="value.id" :value="value.id">{{value.name}}</option></select></label>
@@ -93,6 +157,16 @@ async function refresh(){
 .ai-model-panel p{margin:0;font-size:13px;color:var(--muted)}
 .ai-model-panel footer{display:flex;justify-content:flex-end;gap:6px;margin-top:4px}
 .ai-model-settings{display:inline-flex;align-items:center;justify-self:start;min-height:44px;font-size:13px;color:var(--green-dark);text-underline-offset:3px}
+.ai-model-toggle.android-model-toggle{min-width:44px;min-height:44px;max-width:42vw;max-width:min(42vw,200px);gap:5px;padding:4px 10px;border-radius:24px;background:var(--android-tint);color:var(--android-selected)}
+.ai-model-toggle.android-model-toggle strong{display:block;min-width:0;font-size:.85rem}
+.android-model-options{display:grid;gap:3px}
+.android-model-service{margin-bottom:8px;background:var(--android-surface)}
+.android-model-service small{margin:0 0 2px}
+.android-model-search{margin:0 0 8px}
+.android-model-search input{border:0!important;background:transparent!important}
+.android-model-note{margin:8px 12px;font-size:.875rem}
+.android-app .android-model-sheet .android-model-footer{display:grid;grid-template-columns:minmax(0,1fr);padding-top:4px;gap:0}
+.android-model-footer>div{display:flex;flex-wrap:wrap;justify-content:space-between}
 @media(max-width:700px){
  .ai-model-toggle>span{display:grid;gap:0}
  .ai-model-toggle strong,.ai-model-toggle>span>span{max-width:100%;font-size:12px}

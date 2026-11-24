@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import DateTimeField from "../components/DateTimeField.vue"
+import AppSelect from "../components/AppSelect.vue"
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import Modal from '../components/Modal.vue'
 import {validDate} from '../lib/calendar'
@@ -60,13 +62,13 @@ function revealInvalid(event:Event){
    <fieldset :disabled="busy||!!uiPending">
     <label>名称<input v-model.trim="form.name" name="name" required :placeholder="reminder?'例如：更换净水器滤芯':'例如：厨房纸巾'"/></label>
     <template v-if="reminder">
-     <label>日期<input v-model="form.due_date" name="due_date" type="date" required/></label>
+     <label>日期<DateTimeField v-model="form.due_date" label="日期" name="due_date" required/></label>
      <details>
       <summary>更多选项</summary>
       <div class="android-quick-options">
-       <label>提醒时间<input v-model="form.reminder_time" name="reminder_time" type="time" required/></label>
+       <label>提醒时间<DateTimeField v-model="form.reminder_time" label="提醒时间" name="reminder_time" type="time" required/></label>
        <label>提前天数<input v-model.number="form.reminder_days" name="reminder_days" type="number" min="0" step="1" required/></label>
-       <label>重复<select v-model="form.period_unit" name="period_unit"><option value="none">不重复</option><option value="day">按天</option><option value="week">按周</option><option value="month">按月</option><option value="year">按年</option></select></label>
+       <label>重复<AppSelect v-model="form.period_unit" label="重复" name="period_unit" :options="[{value:'none',label:'不重复'}, {value:'day',label:'按天'}, {value:'week',label:'按周'}, {value:'month',label:'按月'}, {value:'year',label:'按年'}] as const" /></label>
        <label v-if="form.period_unit!=='none'">间隔<input v-model.number="form.period_interval" name="period_interval" type="number" min="1" step="1" required/></label>
        <label class="android-quick-note">备注<textarea v-model.trim="form.note" name="note" rows="2"/></label>
       </div>

@@ -47,7 +47,7 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.15.3/家中物品-安装包-Android-arm64-v8a-v1.15.3.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.15.4/家中物品-安装包-Android-arm64-v8a-v1.15.4.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
@@ -100,7 +100,7 @@ Windows 冒烟测试从 WSL 调用已有的 Windows PowerShell，在 Windows 本
 
 ## 安卓时间线与对话验证
 
-运行 `npm --prefix web run build:android` 生成安卓界面，然后运行 `python3 test/v115_android_ui.py`。该测试使用 Windows Chrome 和临时数据在六组视口模拟安卓界面与软键盘。设置 `HOME_INVENTORY_V115_SCREENSHOTS=1` 可生成本地截图。验收结果和实机范围见 [v1.15.3](V1.15.3.md)。
+运行 `npm --prefix web run build:android` 生成安卓界面，然后运行 `python3 test/v115_android_ui.py`。该测试使用 Windows Chrome 和临时数据，在六组视口模拟安卓界面与软键盘，覆盖模型选择、物品筛选和写入。设置 `HOME_INVENTORY_V115_SCREENSHOTS=1` 可生成本地截图。验收结果和实机范围见 [v1.15.4](V1.15.4.md)。
 
 ## v1.14.0 Windows 离线听写
 

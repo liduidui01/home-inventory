@@ -19,6 +19,7 @@ BRIDGE = '''
  window.requestAnimationFrame=callback=>window.setTimeout(()=>callback(performance.now()),16)
  window.cancelAnimationFrame=window.clearTimeout.bind(window)
  const mock=window.__organizerMock
+ if(!new URL(window.parent.location.href).searchParams.has('capture'))mock.config.profiles[0].model_catalog[0].name='Synthetic model with a deliberately long display name for a compact toolbar'
  mock.config.profiles[0].reasoning={mode:'default'}
  mock.config.profiles[0].compatibility_mode=true
  mock.insightInputs=[]
@@ -101,6 +102,7 @@ SCENARIOS = r'''
 const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[]
 const doc=()=>frame.contentDocument
 const win=()=>frame.contentWindow
+const sheet=()=>[...doc().querySelectorAll('dialog[open]')].at(-1)
 const buttons=()=>[...doc().querySelectorAll('button')]
 const button=label=>buttons().find(e=>e.textContent.trim()===label||e.getAttribute('aria-label')===label)
 const tab=label=>[...doc().querySelectorAll('.android-tabs a')].find(e=>e.textContent.trim()===label)
@@ -148,15 +150,21 @@ try{
  if(capture){
   document.body.style.margin='0'
   frame.style.border='0'
+  result.hidden=true
+  const motion=doc().createElement('style')
+  motion.textContent='.android-app .android-sheet{animation:none!important}'
+  doc().head.append(motion)
   await viewport(393,873,false)
   if(capture==='month')doc().querySelector('.android-calendar-title').click()
-  if(capture==='items'||capture==='quick-item'){tab('物品').click();await wait(()=>doc().querySelector('.android-stock-row'),'物品页')}
+  if(['items','quick-item','filters'].includes(capture)){tab('物品').click();await wait(()=>doc().querySelector('.android-stock-row'),'物品页')}
   if(capture==='quick-item')await pick('新增物品')
+  if(capture==='filters'){await pick('筛选物品');await pick('库存状态');await pick('已移除')}
   if(capture==='quick-reminder')await pick('新增待办')
-  if(capture==='chat'||capture==='keyboard'||capture==='answer'){
+  if(capture==='chat'||capture==='keyboard'||capture==='answer'||capture==='model'){
    clickLink('让助手安排')
    const field=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
    if(capture==='keyboard'){field.focus();await viewport(393,527,true)}
+   if(capture==='model')doc().querySelector('.ai-model-toggle').click()
    if(capture==='answer'){
     win().__organizerMock.drafts.push({version:1,action:'ask',document:null,reply:'### 按使用频率收纳\n\n把**每天喝的茶**放在顺手的位置。\n\n1. 开封后密封，写上开封日期。\n2. 相同茶叶放在一起，快用完时再补。\n\n| 位置 | 放什么 |\n| --- | --- |\n| 上层 | 备用茶叶 |\n| 中层 | 常用茶和茶具 |'})
     input(field,'茶柜里东西有点多，怎么整理？')
@@ -214,6 +222,31 @@ try{
   visibleControl(doc().querySelector('.ai-model-toggle'),'模型 '+width)
  }
  checks.push('六组可见视口中输入区、发送、附件、模型在键盘开合时完整命中')
+ await viewport(320,430,true)
+ const chatModel=doc().querySelector('.ai-model-toggle')
+ const mockModel=win().__organizerMock
+ const initialProfile=mockModel.config.profiles.find(value=>value.id===mockModel.config.active_profile_id)
+ const initialModel=initialProfile.model
+ const initialModelName=initialProfile.model_catalog.find(value=>value.id===initialModel).name
+ const modelWrites=()=>mockModel.calls.filter(call=>call.action==='config.select').length
+ const beforeModel=modelWrites()
+ visibleControl(chatModel,'窄屏对话顶栏模型').click()
+ const modelSheet=await wait(()=>sheet()?.classList.contains('android-model-sheet')&&sheet(),'应用内模型面板')
+ check(!!chatModel.closest('.ai-connection')&&!modelSheet.querySelector('select'),'模型入口在顶栏，模型面板使用点选行')
+ const modelService=()=>sheet()?.querySelector('.android-model-service')
+ modelService().click()
+ await pick('合成 DeepSeek 整理连接')
+ check(sheet()===modelSheet&&modelWrites()===beforeModel,'切换服务浏览目录时保持同一个面板')
+ await pick('V4 Pro')
+ await wait(()=>!sheet()&&mockModel.config.active_profile_id==='deepseek_fixture','点选模型后直接保存')
+ chatModel.click()
+ const effort=await wait(()=>sheet()?.querySelector('.android-model-footer .android-option'),'当前模型的推理强度入口')
+ effort.click()
+ await pick('高')
+ await wait(()=>!sheet()&&mockModel.config.profiles[1].reasoning.effort==='high','推理强度独立保存')
+ chatModel.click();await wait(modelService,'再次打开模型').then(control=>control.click())
+ await pick(initialProfile.name);await pick(initialModelName)
+ await wait(()=>!sheet()&&mockModel.config.profiles[0].model===initialModel&&mockModel.config.active_profile_id===initialProfile.id,'恢复起始会话模型')
  await viewport(393,527,true)
  input(composer,('合成中文多行候选与长文本。\n').repeat(12))
  doc().documentElement.style.fontSize='125%'
@@ -259,6 +292,13 @@ try{
  clickLink('连接设置')
  await wait(()=>doc().querySelector('.settings-group-nav'),'进入设置')
  check(!doc().querySelector('[data-section=storage]'),'设置隐藏收纳管理')
+ const activeConnection=await wait(()=>doc().querySelector('.relay-profile[aria-current=true]'),'设置连接列表')
+ activeConnection.click()
+ const settingsModel=await wait(()=>doc().querySelector('button[name=ai-model-choice]'),'连接设置模型按钮')
+ settingsModel.click()
+ await wait(()=>sheet()?.querySelector('.android-field-options'),'连接设置应用内选项')
+ check(!sheet().querySelector('select'),'连接设置也使用点选面板')
+ hostBack();await wait(()=>!sheet(),'系统返回关闭设置选项')
  for(const section of ['devices','family','data']){
   doc().querySelector('[data-section="'+section+'"]').click()
   await wait(()=>doc().querySelector('[data-section="'+section+'"]').getAttribute('aria-current')==='page','设置分区 '+section)
@@ -382,7 +422,25 @@ try{
  clickLink('编辑')
  const itemLocation=await wait(()=>doc().querySelector('dialog[open] input[name=location]'),'物品编辑')
  check(!!doc().querySelector('#unit-options option[value=罐]'),'编辑表单可复用登记后的新单位')
+ check(!sheet().querySelector('select,[list],input[type=date],input[type=time]'),'安卓物品编辑使用应用内选项和日期')
+ check(!!doc().querySelector('.android-inventory .android-stock-row'),'编辑期间原列表保持挂载')
+ const itemName=sheet().querySelector('[name=name]'),originalItemName=itemName.value
+ input(itemName,'');await pick('保存')
+ await wait(()=>sheet().querySelector('.android-validation-hint')?.textContent==='请填写此项。','无效输入使用应用内提示')
+ input(itemName,originalItemName)
  input(itemLocation,'客厅矮柜上层')
+ await viewport(393,873,false)
+ itemLocation.focus()
+ const visual=win().visualViewport
+ Object.defineProperty(visual,'height',{configurable:true,value:440})
+ win().householdImeVisible=true
+ visual.dispatchEvent(new (win().Event)('resize'))
+ await wait(()=>doc().documentElement.style.getPropertyValue('--android-viewport-height')==='440px','键盘只压缩可见区域')
+ await pause(170)
+ const saveItem=visibleControl(button('保存'),'短可见区内编辑保存')
+ check(saveItem.getBoundingClientRect().bottom<=440,'保存按钮在键盘上方')
+ delete visual.height
+ await viewport(393,873,false)
  await pick('保存')
  await wait(()=>doc().querySelector('.android-summary-location')?.textContent.includes('客厅矮柜上层'),'物品编辑保存返回摘要')
  checks.push('物品编辑保存后返回摘要')
@@ -390,6 +448,20 @@ try{
  win().dispatchEvent(back)
  await wait(()=>!doc().querySelector('dialog[open]'),'系统返回关闭摘要')
  check(doc().querySelector('input[aria-label="搜索物品"]').value==='纸巾','返回保留搜索条件')
+ check(!win().history.state.back?.startsWith('/items/'),'编辑返回后历史中没有重复详情')
+ const inventorySearch=doc().querySelector('input[aria-label="搜索物品"]')
+ input(inventorySearch,'')
+ await wait(()=>doc().querySelectorAll('.android-stock-row').length>15,'使用长库存验证滚动')
+ win().scrollTo(0,360);await pause(70)
+ const inventoryTop=win().scrollY
+ check(inventoryTop>300,'库存列表已滚动')
+ const rowInView=[...doc().querySelectorAll('.android-stock-row')].find(row=>{const top=row.getBoundingClientRect().top;return top>100&&top<300})
+ rowInView.click();await wait(()=>sheet()?.querySelector('.android-item-summary'),'打开滚动位置附近的物品')
+ clickLink('编辑');await wait(()=>sheet()?.querySelector('[name=location]'),'滚动位置进入编辑')
+ await pick('取消');await wait(()=>sheet()?.querySelector('.android-item-summary'),'取消编辑返回详情')
+ hostBack();await wait(()=>!sheet(),'滚动位置返回列表')
+ check(Math.abs(win().scrollY-inventoryTop)<=2,'详情和编辑返回保留长列表滚动位置')
+ win().scrollTo(0,0);input(inventorySearch,'纸巾')
  await pick('切换物品视图');await pick('信息流');await pick('取消')
  check(!!doc().querySelector('.android-item-month'),'取消视图选择保留时间线')
  await pick('切换物品视图');await pick('最早购买');await pick('确定')
@@ -436,6 +508,36 @@ try{
  hostBack()
  await wait(()=>!doc().querySelector('dialog[open]'),'返回物品列表')
  check(doc().querySelector('input[aria-label="搜索物品"]').value==='纸巾','查看新增物品后继续原筛选')
+ const stockSearch=doc().querySelector('input[aria-label="搜索物品"]')
+ input(stockSearch,'牛奶')
+ const openMilk=async()=>{const row=await wait(()=>[...doc().querySelectorAll('.android-stock-row')].find(control=>control.textContent.includes('合成牛奶')),'合成牛奶');row.click();return wait(()=>sheet()?.querySelector('.android-item-summary')&&sheet(),'物品详情')}
+ const milkDetail=await openMilk()
+ await pick('移除物品')
+ const archiveCopy=await wait(()=>sheet()?.querySelector('.android-item-confirm'),'移除说明')
+ check(sheet()===milkDetail&&archiveCopy.textContent.includes('合成牛奶')&&archiveCopy.textContent.includes('可以恢复'),'同一面板核对目标及可恢复说明')
+ hostBack();await wait(()=>button('移除物品'),'系统返回取消移除')
+ await pick('移除物品');await pick('确认移除')
+ await wait(()=>!sheet()&&!doc().querySelector('.android-stock-row')&&button('撤销'),'移除后返回原筛选并可撤销')
+ await pick('撤销');await wait(()=>doc().querySelector('.android-stock-row'),'撤销恢复在库记录')
+ await openMilk();await pick('移除物品');await pick('确认移除')
+ await wait(()=>!sheet()&&!doc().querySelector('.android-stock-row'),'再次移除测试库存筛选')
+ await pick('筛选物品');await pick('库存状态')
+ const filterSheet=sheet()
+ await pause(180)
+ const filterBounds=filterSheet.getBoundingClientRect()
+ await pick('已移除');await pause(30)
+ check(filterSheet===sheet()&&button('已移除').getAttribute('aria-pressed')==='true'&&!doc().querySelector('.android-stock-row'),'点选已移除仅更新面板勾选')
+ check(filterSheet.getBoundingClientRect().top===filterBounds.top,'选项切换不挪动筛选面板')
+ await pick('取消');await wait(()=>!sheet(),'取消筛选')
+ check(!doc().querySelector('.android-stock-row'),'取消保留在库范围')
+ await pick('筛选物品');await pick('库存状态');await pick('已移除');await pick('确定')
+ await wait(()=>!sheet()&&doc().querySelector('.android-stock-row'),'应用已移除筛选')
+ const archivedMilk=await openMilk()
+ await pick('永久删除')
+ check(sheet()===archivedMilk&&doc().querySelectorAll('dialog[open]').length===1,'永久删除沿用详情面板')
+ await pick('取消');await wait(()=>!sheet().querySelector('.android-item-confirm'),'取消永久删除保留物品')
+ await pick('永久删除');await wait(()=>sheet().querySelector('.android-item-confirm'),'永久删除二次确认内容')
+ await pick('永久删除');await wait(()=>!sheet()&&!doc().querySelector('.android-stock-row'),'永久删除后回已移除列表')
  tab('待办').click()
  await wait(()=>doc().querySelector('.android-today'),'回到日历')
  await pick('回到今天')
@@ -450,9 +552,9 @@ try{
  tab('待办').click()
  await wait(()=>button('新增待办'),'回到保留日期的待办')
  await pick('新增待办')
- const dateField=()=>doc().querySelector('dialog[open] input[name=due_date]')
+ const dateField=()=>sheet()?.querySelector('button[name=due_date]')
  await wait(dateField,'快捷待办日期字段')
- check(dateField().value==='2026-11-21','切回待办仍以日历选中日作为新增默认日期')
+ check(dateField().textContent.includes('2026 年 11 月 21 日'),'切回待办仍以日历选中日作为新增默认日期')
  hostBack()
  await wait(()=>!doc().querySelector('dialog[open]'),'系统返回关闭新增表单')
  check(doc().querySelector('.android-week [aria-pressed=true]').getAttribute('aria-label').startsWith('2026-11-21'),'取消新增保留原日')
@@ -492,10 +594,9 @@ try{
  mock.includeReminderHistory=true
  await pick('新增待办')
  input(await wait(quickTaskName,'周期待办名称'),'合成快捷周期待办')
- input(dateField(),'2026-11-28')
+ dateField().click();await pick('2026-11-28');await pick('确定')
  doc().querySelector('dialog[open] details summary').click()
- const cycle=doc().querySelector('dialog[open] select[name=period_unit]')
- cycle.value='week';cycle.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+ sheet().querySelector('button[name=period_unit]').click();await pick('按周')
  await pick('保存')
  const repeating=await wait(()=>taskRow('合成快捷周期待办'),'调整日期后跳到未来周')
  check(win().location.hash.includes('date=2026-11-28')&&win().location.hash.includes('range=week'),'改日期后沿用周视图')
@@ -560,14 +661,15 @@ def main():
             assert len(tea)==1 and tea[0]['quantity']==2 and tea[0]['unit']=='罐' and tea[0]['category']=='茶饮试验'
             assert any(row['note']=='验证编辑已有待办' for row in client.call('/state')['reminders'])
             backup = client.call('/backup')['data']
+            assert not any(row['name']=='合成牛奶' for row in backup['items'])
             added = [row for row in backup['items'] if row['name']=='合成手动新增物品']
             assert len(added)==1 and added[0]['quantity']==1 and added[0]['unit']=='件' and not added[0]['purchased_date']
             assert all(not row['name'].startswith('合成快捷') for row in backup['reminders'])
             assert not any(row['scheduled_date']=='2026-11-28' for row in backup['reminder_logs'])
             if os.environ.get('HOME_INVENTORY_V115_SCREENSHOTS')=='1':
-                folder=ROOT/'.release/v1153-visual'
+                folder=ROOT/'.release/v1154-visual'
                 folder.mkdir(exist_ok=True)
-                for view in ('today','items','chat','keyboard','answer','quick-item','quick-reminder'):
+                for view in ('today','items','chat','keyboard','answer','model','filters','quick-item','quick-reminder'):
                     target=folder/(view+'.png')
                     path=subprocess.check_output(['wslpath','-w',str(target)],text=True).strip()
                     run=chrome_run(['--headless=new','--disable-gpu','--no-proxy-server',

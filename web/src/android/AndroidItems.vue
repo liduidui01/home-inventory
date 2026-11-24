@@ -2,11 +2,10 @@
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {Archive,ArrowDown,ArrowDownUp,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
-import {api,load,messageOf,state} from '../store'
+import {api,load,loadError,messageOf,reloadAfterExternalChange,state} from '../store'
 import {validDate} from '../lib/calendar'
 import {matchesItem,matchesText} from '../lib/search'
-import {confirmAction} from '../lib/confirm'
-import {runUiAction,uiBusy,uiPending,uiMessage} from '../lib/ui-actions'
+import {getUiContext,runUiAction,uiBusy,uiPending,uiMessage,uiReceipt} from '../lib/ui-actions'
 import ItemPhoto from '../components/ItemPhoto.vue'
 import Modal from '../components/Modal.vue'
 import QuantitySheet from '../components/QuantitySheet.vue'
@@ -17,6 +16,7 @@ type Mode='purchase'|'updated'
 type Sort='newest'|'oldest'|'modified'
 type Filter='category'|'location'|'scope'
 type Scope='all'|'archive'|'low'|'due'|'upcoming'|'expired'
+type Management='archive'|'delete'
 const scopeLabels:Record<Scope,string>={all:'在库',archive:'已移除',low:'低库存',due:'到期提醒',upcoming:'即将到期',expired:'已过期'}
 const filters:Record<Filter,string>={category:'分类',location:'位置',scope:'库存状态'}
 const route=useRoute(),router=useRouter()
@@ -28,6 +28,7 @@ const legacy=ref({state:'',empty:''})
 const mode=ref<Mode>('purchase')
 const sorting=ref<Record<Mode,Sort>>({purchase:'newest',updated:'modified'})
 const viewDraft=ref<{mode:Mode;sorting:Record<Mode,Sort>}>()
+const filterDraft=ref({category:'',location:'',scope:'all' as Scope,clearLegacy:false})
 const viewOptions=[{value:'purchase' as const,label:'时间线',icon:GitCommitVertical},{value:'updated' as const,label:'信息流',icon:LayoutList}]
 const sortOptions=[
  {value:'newest' as const,label:'最近购买',icon:ArrowDown},
@@ -38,6 +39,9 @@ const choices=computed(()=>viewDraft.value?.mode==='purchase'?sortOptions.slice(
 const showSearch=ref(false),searchBox=ref<HTMLInputElement>(),chooser=ref<'view'|'filters'>()
 const filterKind=ref<Filter>('category'),filterQuery=ref('')
 const quantity=ref<'restock'|'consume'>(),error=ref(''),busy=ref(false),limit=ref(30)
+const management=ref<{action:Management;item:Item}>(),restoreTarget=ref<Item>(),cancelButton=ref<HTMLButtonElement>(),manageButton=ref<HTMLButtonElement>()
+const changingItem=computed(()=>busy.value||uiBusy.value||!!uiPending.value)
+const summaryItem=computed(()=>restoreTarget.value?.id===details.value?restoreTarget.value:item.value)
 try{
  if(localStorage.getItem('household-android-item-mode')==='updated')mode.value='updated'
  const stored=JSON.parse(localStorage.getItem('household-android-item-sorting')||'null')
@@ -60,6 +64,7 @@ function applyView(){
 }
 function stringValue(value:unknown){return typeof value==='string'?value:''}
 watch(()=>route.fullPath,(_path,previous)=>{
+ management.value=undefined;restoreTarget.value=undefined;quantity.value=undefined
  if(!active.value)return
  const from=previous?router.resolve(previous):undefined
  const sameInventory=!!from&&/^\/items(?:\/\d+(?:\/edit)?)?$/.test(from.path)
@@ -89,13 +94,26 @@ function clearFilters(){
  cleanRoute(['category','location','scope','state','empty'])
 }
 function choose(value:string){
- if(filterKind.value==='category')category.value=value
- else if(filterKind.value==='location')location.value=value
- else scope.value=value as Scope
- cleanRoute([filterKind.value])
- chooser.value=undefined
+ if(filterKind.value==='scope')filterDraft.value.scope=value as Scope
+ else filterDraft.value[filterKind.value]=value
 }
-function openFilter(value:Filter='category'){filterKind.value=value;filterQuery.value='';chooser.value='filters'}
+function openFilter(){
+ filterDraft.value={category:category.value,location:location.value,scope:scope.value,clearLegacy:false}
+ filterKind.value='category';filterQuery.value='';chooser.value='filters'
+}
+function resetFilterDraft(){filterDraft.value={category:'',location:'',scope:'all',clearLegacy:true}}
+async function applyFilters(){
+ const draft=filterDraft.value,changed:string[]=[]
+ if(category.value!==draft.category)changed.push('category')
+ if(location.value!==draft.location)changed.push('location')
+ if(scope.value!==draft.scope)changed.push('scope')
+ if(draft.clearLegacy&&(legacy.value.state||legacy.value.empty)){legacy.value={state:'',empty:''};changed.push('state','empty')}
+ category.value=draft.category;location.value=draft.location;scope.value=draft.scope
+ chooser.value=undefined
+ if(!changed.length)return
+ cleanRoute(changed)
+ await nextTick();window.scrollTo(0,0)
+}
 const options=computed(()=>{
  if(filterKind.value==='scope')return Object.entries(scopeLabels).map(([value,label])=>({value,label}))
  const field=filterKind.value
@@ -103,7 +121,7 @@ const options=computed(()=>{
  return [{value:'',label:'全部'+filters[field]},...[...values].sort((a,b)=>a.localeCompare(b,'zh-CN')).map(value=>({value,label:value}))]
   .filter(option=>matchesText(option.label,filterQuery.value))
 })
-const selectedOption=computed(()=>filterKind.value==='category'?category.value:filterKind.value==='location'?location.value:scope.value)
+const selectedOption=computed(()=>filterDraft.value[filterKind.value])
 function hitsScope(row:Item){
  if(scope.value==='archive')return !!row.archived_at
  if(row.archived_at)return false
@@ -157,16 +175,54 @@ function openNewBatch(amount:number){
  quantity.value=undefined
  void router.push({path:'/assistant',query:{prompt}})
 }
-async function archiveOrRestore(row:Item,action:'archive'|'restore'){
- error.value=''
- try{await runUiAction(action,[row.id]);uiMessage.value=action==='archive'?'已移除，可撤销':'物品已恢复'}
- catch(e){error.value=messageOf(e)}
+function startManagement(row:Item,action:Management){
+ error.value='';management.value={action,item:row}
+ void nextTick(()=>cancelButton.value?.focus({preventScroll:true}))
 }
-async function remove(row:Item){
- if(busy.value||!await confirmAction({title:'永久删除物品',message:'将删除「'+row.name+'」和它的操作记录，无法恢复。',confirmText:'永久删除',danger:true}))return
+function cancelManagement(){
+ management.value=undefined;error.value=''
+ void nextTick(()=>manageButton.value?.focus({preventScroll:true}))
+}
+function dismissDetail(){if(management.value)cancelManagement();else closeItem()}
+function finishMovement(action:'archive'|'restore',id:number){
+ uiMessage.value=action==='archive'?'物品已移除':'物品已恢复'
+ if(details.value===id)closeItem()
+}
+async function moveItem(row:Item,action:'archive'|'restore'){
+ if(changingItem.value)return
+ if(action==='restore')restoreTarget.value=row
+ error.value='';busy.value=true
+ try{await runUiAction(action,[row.id]);finishMovement(action,row.id)}
+ catch(e){error.value=messageOf(e);if(!uiPending.value)restoreTarget.value=undefined}
+ finally{busy.value=false}
+}
+watch(uiPending,async(value,previous)=>{
+ if(value||!previous||busy.value||previous.ids.length!==1)return
+ const id=previous.ids[0]!
+ if(previous.action!=='archive'&&previous.action!=='restore')return
+ if((previous.action==='archive'&&management.value?.item.id!==id)||(previous.action==='restore'&&restoreTarget.value?.id!==id))return
+ const receipt=uiReceipt.value
+ if(receipt?.request_id!==previous.request_id||receipt.status!=='committed'){restoreTarget.value=undefined;return}
+ await load();finishMovement(previous.action,id)
+})
+async function confirmManagement(){
+ const decision=management.value
+ if(!decision||changingItem.value)return
+ if(decision.action==='archive'){await moveItem(decision.item,'archive');return}
+ const {item:target}=decision
  busy.value=true;error.value=''
- try{await api('/items/'+row.id,'DELETE');await load();closeItem()}
- catch(e){error.value=messageOf(e)}
+ try{
+  const {generation}=await getUiContext()
+  const current=state.value.items.find(row=>row.id===target.id)
+  if(!current?.archived_at||current.name!==target.name||current.archived_at!==target.archived_at)throw new Error('物品状态已变化，请重新核对。')
+  try{await api('/items/'+target.id,'DELETE');await load()}
+  catch(failure){
+   await reloadAfterExternalChange()
+   if(loadError.value||(await getUiContext()).generation!==generation||state.value.items.some(row=>row.id===target.id))throw failure
+  }
+  uiReceipt.value=null;uiMessage.value='物品已永久删除'
+  if(details.value===target.id)closeItem()
+ }catch(e){error.value=messageOf(e)}
  finally{busy.value=false}
 }
 function due(row:Item){
@@ -248,38 +304,46 @@ function modified(row:Item){
    </div>
    <footer><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyView">确定</button></footer>
   </Modal>
-  <Modal v-if="active&&chooser==='filters'" title="筛选物品" @close="chooser=undefined">
+  <Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" title="筛选物品" :show-pending="false" @close="chooser=undefined">
    <div class="android-filter-tabs" aria-label="筛选类型"><button v-for="(label,key) in filters" :key="key" type="button" class="android-pill" :aria-pressed="filterKind===key" @click="filterKind=key;filterQuery=''">{{label}}</button></div>
    <label v-if="filterKind!=='scope'" class="android-search"><Search :size="17" aria-hidden="true"/><input v-model="filterQuery" type="search" :aria-label="'查找'+filters[filterKind]" :placeholder="'查找'+filters[filterKind]"/></label>
-   <div class="android-choice-list"><button v-for="option in options" :key="option.value" type="button" :aria-pressed="selectedOption===option.value" @click="choose(option.value)">{{option.label}}<span v-if="selectedOption===option.value">✓</span></button></div>
-   <p v-if="!options.length" class="android-note">没有匹配的选项。</p>
-   <button class="android-text-button" type="button" @click="clearFilters();chooser=undefined">清除筛选</button>
+   <div class="android-filter-options" role="group" :aria-label="filters[filterKind]">
+    <button v-for="option in options" :key="option.value" class="android-option" type="button" :aria-pressed="selectedOption===option.value" @click="choose(option.value)"><span>{{option.label}}</span><Check v-if="selectedOption===option.value" :size="18" aria-hidden="true"/></button>
+    <p v-if="!options.length" class="android-note">没有匹配的选项。</p>
+   </div>
+   <footer><button class="android-text-button android-filter-reset" type="button" @click="resetFilterDraft">清除</button><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyFilters">确定</button></footer>
   </Modal>
-  <Modal v-if="active&&details" :title="item?.name||'这件物品已不存在'" :busy="busy||uiBusy" @close="closeItem">
-   <template v-if="item">
+  <Modal v-if="active&&details&&!quantity" :title="management?(management.action==='archive'?'移除物品':'永久删除物品'):summaryItem?.name||'这件物品已不存在'" :busy="busy||uiBusy" @close="dismissDetail">
+   <template v-if="management">
+    <div class="android-item-confirm"><strong>{{management.item.name}}</strong><p>{{management.action==='archive'?'这件物品会移到「已移除」，以后可以恢复。':'物品及其操作记录将被永久删除，无法恢复。'}}</p></div>
+    <p v-if="error&&!uiPending" class="field-error" role="alert">{{error}}</p>
+    <footer><button ref="cancelButton" class="button secondary" type="button" :disabled="busy||uiBusy" @click="cancelManagement">取消</button><button class="button" :class="management.action==='delete'?'danger':'primary'" type="button" :disabled="changingItem" @click="confirmManagement">{{busy?'处理中…':management.action==='archive'?'确认移除':'永久删除'}}</button></footer>
+   </template>
+   <template v-else-if="summaryItem">
     <div class="android-item-summary">
-     <ItemPhoto v-if="item.photo_hash" class="android-summary-photo" :id="item.id" :hash="item.photo_hash" :name="item.name"/>
-     <div><p class="android-summary-amount">{{item.quantity}} <small>{{item.unit}}</small></p>
-      <p v-if="item.location" class="android-summary-location"><MapPin :size="15" aria-hidden="true"/>{{item.location}}</p>
-      <p v-if="item.archived_at" class="android-note">已移除</p>
+     <ItemPhoto v-if="summaryItem.photo_hash" class="android-summary-photo" :id="summaryItem.id" :hash="summaryItem.photo_hash" :name="summaryItem.name"/>
+     <div><p class="android-summary-amount">{{summaryItem.quantity}} <small>{{summaryItem.unit}}</small></p>
+      <p v-if="summaryItem.location" class="android-summary-location"><MapPin :size="15" aria-hidden="true"/>{{summaryItem.location}}</p>
+      <p v-if="summaryItem.archived_at" class="android-note">已移除</p>
      </div>
     </div>
     <dl class="android-item-facts">
-     <div v-if="item.category"><dt>分类</dt><dd>{{item.category}}</dd></div>
-     <div v-if="item.purchased_date"><dt>购买日期</dt><dd>{{item.purchased_date}}</dd></div>
-     <div v-if="item.due_date"><dt>到期日期</dt><dd>{{item.due_date}} <small v-if="due(item)">{{due(item)}}</small></dd></div>
-     <div v-if="item.note"><dt>备注</dt><dd>{{item.note}}</dd></div>
+     <div v-if="summaryItem.category"><dt>分类</dt><dd>{{summaryItem.category}}</dd></div>
+     <div v-if="summaryItem.purchased_date"><dt>购买日期</dt><dd>{{summaryItem.purchased_date}}</dd></div>
+     <div v-if="summaryItem.due_date"><dt>到期日期</dt><dd>{{summaryItem.due_date}} <small v-if="due(summaryItem)">{{due(summaryItem)}}</small></dd></div>
+     <div v-if="summaryItem.note"><dt>备注</dt><dd>{{summaryItem.note}}</dd></div>
     </dl>
     <p v-if="error" class="field-error" role="alert">{{error}}</p>
     <footer class="android-summary-actions">
-     <RouterLink class="android-pill" :to="{path:'/items/'+item.id+'/edit',query:route.query}">编辑</RouterLink>
-     <button v-if="!item.archived_at" class="android-pill" type="button" :disabled="item.quantity<=0||uiBusy||!!uiPending" @click="quantity='consume'">用掉</button>
-     <button v-if="!item.archived_at" class="android-pill primary-action" type="button" :disabled="uiBusy||!!uiPending" @click="quantity='restock'">补货</button>
-     <button v-else class="android-pill primary-action" type="button" :disabled="uiBusy||!!uiPending" @click="archiveOrRestore(item,'restore')">恢复</button>
+     <RouterLink class="android-pill" :to="{path:'/items/'+summaryItem.id+'/edit',query:route.query}">编辑</RouterLink>
+     <button v-if="!summaryItem.archived_at" class="android-pill" type="button" :disabled="summaryItem.quantity<=0||uiBusy||!!uiPending" @click="quantity='consume'">用掉</button>
+     <button v-if="!summaryItem.archived_at" class="android-pill primary-action" type="button" :disabled="uiBusy||!!uiPending" @click="quantity='restock'">补货</button>
+     <button v-else class="android-pill primary-action" type="button" :disabled="changingItem" @click="moveItem(summaryItem,'restore')">恢复</button>
     </footer>
-    <button class="android-text-button" type="button" :disabled="busy||uiBusy||!!uiPending" @click="item.archived_at?remove(item):archiveOrRestore(item,'archive')">{{item.archived_at?'永久删除':'移除物品'}}</button>
+    <button ref="manageButton" class="android-text-button android-item-remove" type="button" :disabled="changingItem" @click="startManagement(summaryItem,summaryItem.archived_at?'delete':'archive')">{{summaryItem.archived_at?'永久删除':'移除物品'}}</button>
    </template>
   </Modal>
   <QuantitySheet v-if="active&&item&&quantity" :item="item" :mode="quantity" @close="quantity=undefined" @purchase="openNewBatch"/>
+  <RouterView/>
  </div>
 </template>
