@@ -59,9 +59,12 @@ def main():
     subprocess.run(['npm','run','build:android'],cwd=ROOT/'web',env=env,check=True)
     subprocess.run(['npx','--no-install','cap','sync','android'],cwd=ROOT/'web',env=env,check=True)
     notices=['家中物品 — third-party software notices\n']
-    for name in ['vue','vue-router','lucide-vue-next','qrcode','@capacitor/core','@capacitor/android','@capacitor/barcode-scanner','html5-qrcode']:
-        folder=ROOT/'web/node_modules'/name
-        licenseFile=next((folder/n for n in ['LICENSE','LICENSE.txt','LICENSE.md','license','LICENSE-MIT'] if (folder/n).is_file()),None)
+    modules=ROOT/'web/node_modules'
+    for name in ['vue','vue-router','lucide-vue-next','qrcode','@capacitor/core','@capacitor/android','@capacitor/barcode-scanner','html5-qrcode',
+                 'markdown-it','entities','linkify-it','mdurl','punycode.js','uc.micro']:
+        nested=modules/'markdown-it/node_modules'/name
+        folder=nested if nested.is_dir() else modules/name
+        licenseFile=next((folder/n for n in ['LICENSE','LICENSE.txt','LICENSE.md','license','LICENSE-MIT','LICENSE-MIT.txt'] if (folder/n).is_file()),None)
         if not licenseFile:raise RuntimeError('Missing dependency license: '+name)
         notices.append('\n=== '+name+' ===\n'+licenseFile.read_text())
     notices.append('\nAndroidX, Kotlin, ZXing, OkHttp 4.12.0, Okio 3.6.0 — Apache License 2.0\n'+(ROOT/'licenses/Apache-2.0.txt').read_text())

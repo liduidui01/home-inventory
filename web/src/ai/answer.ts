@@ -5,6 +5,8 @@ import {readAiTiming} from './events'
 import {markAiMetricVisible,recordAiMetric} from './metrics'
 import {aiCommand,getAiSupport} from './native'
 import {buildAiAnswerRequest,parseAiAnswer,returnedAiModel} from './protocol'
+import {readAiUsage} from './turn-usage'
+import type {AiUsage} from './turn-usage'
 import type {AiGenerateResponse,AiMessage,AiProfile,AiRequestTiming,AiStreamEvent,AiSupport} from './types'
 
 export type AiAnswerStatus='idle'|'preparing'|'waiting'|'receiving'|'complete'|'error'|'cancelled'
@@ -16,7 +18,7 @@ const requestId=()=>{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes
 export function useAiAnswer(dependencies:AiAnswerDependencies={}){
  const command=dependencies.command??aiCommand,support=dependencies.support??getAiSupport,now=dependencies.now??(()=>performance.now())
  const text=ref(''),error=ref(''),status=ref<AiAnswerStatus>('idle'),timing=ref<AiRequestTiming|null>(null),firstVisibleMs=ref<number|null>(null)
- const model=ref<string>()
+ const model=ref<string>(),usage=ref<AiUsage>()
  const busy=computed(()=>['preparing','waiting','receiving'].includes(status.value))
  let disposed=false,active:Turn|null=null,visibleTurn:Turn|null=null,epoch=0
  const elapsed=(turn:Turn)=>Math.max(0,now()-turn.started)
@@ -44,7 +46,7 @@ export function useAiAnswer(dependencies:AiAnswerDependencies={}){
   const roundStarted=now()
   stop()
   const token=++epoch
-  text.value='';model.value=undefined;error.value='';timing.value=null;firstVisibleMs.value=null;visibleTurn=null;status.value='preparing'
+  text.value='';model.value=undefined;usage.value=undefined;error.value='';timing.value=null;firstVisibleMs.value=null;visibleTurn=null;status.value='preparing'
   let turn:Turn|null=null
   const alive=()=>!disposed&&token===epoch
   try{
@@ -78,7 +80,7 @@ export function useAiAnswer(dependencies:AiAnswerDependencies={}){
    if(!result||result.request_id!==current.id||typeof result.text!=='string')throw new AiError('invalid_native_response')
    const answer=parseAiAnswer(selected.protocol,result.response)
    if(result.text!==answer||(text.value!==''&&text.value!==answer)||(current.completeText!==null&&current.completeText!==answer))throw new AiError('invalid_native_response')
-   timing.value=readAiTiming(result.timing);model.value=returnedAiModel(result.response)??selected.model;text.value=answer;status.value='complete';finish(current,'complete')
+   timing.value=readAiTiming(result.timing);model.value=returnedAiModel(result.response)??selected.model;usage.value=readAiUsage(result.usage);text.value=answer;status.value='complete';finish(current,'complete')
    return true
   }catch(failure){
    if(!alive()||turn?.ended)return false
@@ -95,5 +97,5 @@ export function useAiAnswer(dependencies:AiAnswerDependencies={}){
   if(typeof window!=='undefined')window.removeEventListener('pagehide',stop)
  }
  if(getCurrentScope())onScopeDispose(dispose)
- return {text:readonly(text),model:readonly(model),error:readonly(error),status:readonly(status),busy,timing:readonly(timing),firstVisibleMs:readonly(firstVisibleMs),send,stop,markVisible,dispose}
+ return {text:readonly(text),model:readonly(model),usage:readonly(usage),error:readonly(error),status:readonly(status),busy,timing:readonly(timing),firstVisibleMs:readonly(firstVisibleMs),send,stop,markVisible,dispose}
 }

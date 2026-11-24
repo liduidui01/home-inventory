@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {CalendarDays,Check,ChevronDown,ChevronLeft,ChevronRight,ChevronUp,MessageCircle,Settings2} from 'lucide-vue-next'
+import {CalendarDays,Check,ChevronDown,ChevronLeft,ChevronRight,ChevronUp,MessageCircle} from 'lucide-vue-next'
 import {businessRevision,messageOf,state,today as deviceToday} from '../store'
 import {monthCells,monthMove,validDate} from '../lib/calendar'
 import {runUiAction,uiBusy,uiPending,uiMessage} from '../lib/ui-actions'
@@ -140,7 +140,6 @@ function purchase(amount:number){
  <div class="android-today">
   <header class="android-topbar">
    <h1>待办</h1>
-   <RouterLink to="/settings" class="android-icon" aria-label="设置"><Settings2 :size="21"/></RouterLink>
   </header>
   <section class="android-calendar" aria-label="日历">
    <div class="android-calendar-top">

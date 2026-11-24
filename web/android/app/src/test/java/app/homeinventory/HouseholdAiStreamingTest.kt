@@ -75,24 +75,44 @@ class HouseholdAiStreamingTest {
     @Test fun fragmentedUtf8AndAllSseLineEndingsPreserveChineseEmojiAndIgnoreReasoning(){
         val raw=": heartbeat\n\n"+sse(frame(obj("role" to "assistant","reasoning_content" to "private-thinking","content" to JSONObject.NULL)))+
             "data: {\"choices\":[{\"index\":0,\n"+"data: \"delta\":{\"content\":\"橘子🍊\"},\"finish_reason\":null}]}\n\n"+
-            sse(frame(obj("content" to "还有5个")))+sse(frame(finish="stop"))+sse(obj("choices" to JSONArray(),"usage" to obj("total_tokens" to 7)))+sse("[DONE]")
+            sse(frame(obj("content" to "还有5个")))+sse(frame(finish="stop"))+sse(obj("choices" to JSONArray(),"usage" to obj("prompt_tokens" to 12,"completion_tokens" to 7)))+sse("[DONE]")
         for(ending in listOf("\n","\r\n","\r")){
             val text=raw.replace("\n",ending);val bytes=text.toByteArray();val fragments=mutableListOf<String>();val consumed=AtomicInteger();var firstAt=0
             client(bytes,chunk=1,consumed=consumed).use{
                 val endpoint=endpoint();val input=request(endpoint);val before=input.toString()
                 val result=it.generate(endpoint,"utf8",input,AiCancellation(),"answer"){part->if(fragments.isEmpty())firstAt=consumed.get();fragments.add(part)}
                 assertEquals("橘子🍊还有5个",result.getString("text"));assertEquals(result.getString("text"),fragments.joinToString(""));assertEquals(before,input.toString())
+                assertEquals(12,result.getJSONObject("usage").getInt("input_tokens"))
+                assertEquals(7,result.getJSONObject("usage").getInt("output_tokens"))
                 assertTrue(firstAt<bytes.size);assertFalse(result.toString().contains("private-thinking"));timing(result.getJSONObject("timing"),true)
                 assertEquals(consumed.get().toLong(),result.getJSONObject("timing").getLong("response_bytes"));assertTrue(consumed.get()<=bytes.size)
             }
         }
     }
     @Test fun responsesRequiresCompletedAndConsistentFinalOutputWithoutReasoning(){
-        val final=completed("合成物品5个");final.getJSONObject("response").getJSONArray("output").put(obj("type" to "reasoning","summary" to JSONArray().put("private-thinking")))
+        val final=completed("合成物品5个");final.getJSONObject("response")
+            .put("usage",obj("input_tokens" to 75,"output_tokens" to 13))
+            .getJSONArray("output").put(obj("type" to "reasoning","summary" to JSONArray().put("private-thinking")))
         val wire=sse(obj("type" to "response.created"))+sse(obj("type" to "response.reasoning_summary_text.delta","delta" to "private-thinking"))+
             sse(obj("type" to "response.output_text.delta","delta" to "合成"))+sse(obj("type" to "response.output_text.delta","delta" to "物品5个"))+sse(final)
         val parts=mutableListOf<String>()
-        client(wire.toByteArray()).use{val endpoint=endpoint("responses");val result=it.generate(endpoint,"response",request(endpoint),AiCancellation(),"answer"){parts.add(it)};assertEquals("合成物品5个",parts.joinToString(""));assertFalse(result.toString().contains("private-thinking"));assertEquals("completed",result.getJSONObject("response").getString("status"))}
+        client(wire.toByteArray()).use{
+            val endpoint=endpoint("responses");val result=it.generate(endpoint,"response",request(endpoint),AiCancellation(),"answer"){parts.add(it)}
+            assertEquals("合成物品5个",parts.joinToString(""));assertFalse(result.toString().contains("private-thinking"));assertEquals("completed",result.getJSONObject("response").getString("status"))
+            assertEquals(75,result.getJSONObject("usage").getInt("input_tokens"));assertEquals(13,result.getJSONObject("usage").getInt("output_tokens"))
+        }
+    }
+    @Test fun anthropicUsesFinalCumulativeCountsAndOmitsMissingUsage(){
+        val opening=sse(obj("type" to "message_start","message" to obj("type" to "message","role" to "assistant","content" to JSONArray(),"usage" to obj("input_tokens" to 41,"output_tokens" to 0))))+
+            sse(obj("type" to "content_block_start","index" to 0,"content_block" to obj("type" to "text","text" to "合成回答")))+
+            sse(obj("type" to "content_block_stop","index" to 0))
+        fun finish(usage:JSONObject?)=sse(obj("type" to "message_delta","delta" to obj("stop_reason" to "end_turn"),"usage" to usage))+
+            sse(obj("type" to "message_stop"))
+        fun usage(wire:String)=AiAnswers.readUsage("anthropic_messages",AiAnswers.stream("anthropic_messages",wire.byteInputStream(),AiCancellation()){}.optJSONObject("usage"))
+        val measured=usage(opening+finish(obj("output_tokens" to 17)))!!
+        assertEquals(41,measured.getInt("input_tokens"));assertEquals(17,measured.getInt("output_tokens"))
+        assertNull(usage(opening+finish(null)))
+        assertNull(usage(opening+finish(obj("output_tokens" to -1))))
     }
     @Test fun completedWithoutDeltasPublishesValidatedTextOnce(){
         val wire=sse(completed("只有完整答案"));val parts=mutableListOf<String>()

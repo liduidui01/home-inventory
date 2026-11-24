@@ -39,6 +39,10 @@ const router = createRouter({
  ],
 })
 router.beforeEach((to,from)=>{
+ if(to.path==='/settings'&&to.query.section==='storage'){
+  const {kind:_kind,...query}=to.query
+  return {path:'/settings',query:{...query,section:'family'},replace:true}
+ }
  if(to.path==='/assistant'&&(to.query.prompt||to.query.task||to.query.start||to.query.session))return {path:'/assistant/chat',query:to.query}
  const base=tabPath(from.path)
  if(tabPath(to.path)!==base)scrollByPage.set(base,window.scrollY)

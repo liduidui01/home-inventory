@@ -23,17 +23,18 @@ dist/
   v1.13.1/
   v1.14.0/                 当前 Windows
   v1.15.0/
-  v1.15.1/                 当前安卓
+  v1.15.1/
+  v1.15.2/                 当前安卓
 ```
 
 ## 当前下载入口
 
-Android v1.15.1 与 Windows v1.14.0 各提供一个正式安装包，预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[安卓离线使用说明](../dist/v1.15.1/使用说明-v1.15.1.html)。
+Android v1.15.2 与 Windows v1.14.0 各提供一个正式安装包，预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[安卓离线使用说明](../dist/v1.15.2/使用说明-v1.15.2.html)。
 
 - [Windows x64 安装包](../dist/v1.14.0/家中物品-安装包-Windows-x64-v1.14.0.msi)
-- [安卓 ARM64 安装包](../dist/v1.15.1/家中物品-安装包-Android-arm64-v8a-v1.15.1.apk)
-- [标签源码](../dist/v1.15.1/家中物品-源码-v1.15.1.zip)
-- [校验清单](../dist/v1.15.1/SHA256SUMS-v1.15.1.txt)
+- [安卓 ARM64 安装包](../dist/v1.15.2/家中物品-安装包-Android-arm64-v8a-v1.15.2.apk)
+- [标签源码](../dist/v1.15.2/家中物品-源码-v1.15.2.zip)
+- [校验清单](../dist/v1.15.2/SHA256SUMS-v1.15.2.txt)
 
 ## 已删除的旧Grocy包
 

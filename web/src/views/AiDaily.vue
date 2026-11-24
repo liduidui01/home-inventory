@@ -15,6 +15,10 @@ import AiHouseholdTools from '../components/AiHouseholdTools.vue'
 import type {HouseholdReceipt} from '../ai/household'
 import AiInsights from '../components/AiInsights.vue'
 import AndroidConversationList from '../android/AndroidConversationList.vue'
+import AndroidAnswerMarkdown from '../android/AndroidAnswerMarkdown.vue'
+import AndroidTextAnswer from '../android/AndroidTextAnswer.vue'
+import {isReadOnlyAnswer} from '../ai/android-answers'
+import {removeTurnUsage} from '../ai/turn-usage'
 import {backAndroidPage} from '../lib/android-interaction'
 import AiSetupPreview from '../components/AiSetupPreview.vue'
 import AiModelPicker from '../components/AiModelPicker.vue'
@@ -41,7 +45,7 @@ const androidList=computed(()=>props.androidWorkspace&&!androidChat.value)
 const writeMode=ref<WriteMode>('approve')
 try{if(localStorage.getItem('household-assistant-write-mode')==='direct')writeMode.value='direct'}catch{/* Use the default when local preferences are unavailable. */}
 watch(writeMode,value=>{try{localStorage.setItem('household-assistant-write-mode',value)}catch{/* The selection still applies to this session. */}})
-const ai=useDailyAi(props.mode,{unified:true,preferInitialMode:isAndroid,writeMode:()=>writeMode.value})
+const ai=useDailyAi(props.mode,{unified:true,preferInitialMode:isAndroid,writeMode:()=>writeMode.value,androidWorkspace:props.androidWorkspace})
 const {retryInput,loading,support,profile,config,taskMode,canSelectModel,conversations,current,messages,receipts,error,notice,phase,networkStatus,lastTiming,busy:assistantBusy,canSend:assistantCanSend,canStop,pending,setupDraft,setupPreview,canConfirmSetup,queryEnabled,generation,queryPageBusy,answerMessageId,queryTiming,organizerAvailable}=ai
 const connectionTester=useAiConnectionTest()
 const {result:connectionTest,controller:testing,elapsed:testElapsed,label:testLabel}=connectionTester
@@ -49,13 +53,19 @@ const busy=computed(()=>assistantBusy.value||!!testing.value),canSend=computed((
 async function testConnection(){if(!profile.value||busy.value||pending.value)return;await connectionTester.run(profile.value)}
 watch(profile,()=>connectionTester.clear())
 const {text:answerText,status:answerStatus,error:answerError}=ai.answer
+const {regenerateId,regeneratingId}=ai
+const showSuggestions=computed(()=>!isSetup.value&&(!props.androidWorkspace||androidChat.value&&!current.value?.messages.length))
+const separateLiveAnswer=computed(()=>androidChat.value&&!!answerMessageId.value&&!messages.value.some(row=>row.id===answerMessageId.value))
 const {householdPending,householdReceipts}=ai
 const {visibleReviews,importPending,canAttach}=ai
 function householdReceiptOf(content?:string):HouseholdReceipt|undefined{try{const r=JSON.parse(content||'null');return r?.version===4?householdReceipts.value[r.request_id]:undefined}catch{return undefined}}
 const {operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,operationEnabled}=ai
 const queryMessages=computed(()=>new Map(messages.value.map(message=>[message.id,queryMessageResult(message)] as const).filter(([,value])=>value!==null)))
 const latestModel=computed(()=>[...messages.value].reverse().find(message=>message.role==='assistant'&&message.execution)?.execution?.model)
-const managementMessages=computed(()=>new Map(messages.value.filter(message=>message.id.startsWith('management_')&&message.generation===generation.value).map(message=>[message.id,managementMessage(message.content)])))
+const managementMessages=computed(()=>new Map(messages.value.filter(message=>message.id.startsWith('management_')&&message.generation===generation.value).map(message=>{
+ const link=managementMessage(message.content)
+ return [message.id,androidChat.value&&link?.url==='/settings?section=storage'?undefined:link] as const
+})))
 const isSetup=computed(()=>taskMode.value!=='daily'),isOrganize=computed(()=>taskMode.value==='organize'),historyOpen=ref(false),startOpen=ref(false),toolsOpen=ref(false)
 const resumable=computed(()=>[...conversations.value].reverse().find(conversation=>{
  if(conversation.mode!=='organize')return false
@@ -174,13 +184,22 @@ function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update
 function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已归档 ${receipt.items.length} 条物品`:receipt.mode==='organize'?`已保存 ${receipt.items.length} 条物品、${receipt.summary.reminders} 条事项、${receipt.summary.lists} 张清单`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
 const metadataText=(row:Record<string,unknown>)=>`${({location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'} as Record<string,string>)[String(row.kind)]||'资料'}：${String(row.value)}`
 function syncTaskRoute(){if(props.androidWorkspace){if(androidChat.value&&current.value)void router.replace({path:'/assistant/chat',query:{session:current.value.id,...(taskMode.value==='daily'?{}:{task:taskMode.value})}});return}const task=taskMode.value==='daily'?undefined:taskMode.value;if(route.path==='/assistant'&&route.query.task!==task){const query:LocationQueryRaw={...route.query,task};if(!startOpen.value&&!organizerIntent())delete query.start;void router.replace({path:route.path,query})}}
-async function fresh(mode:AiMode='daily'){toolsOpen.value=false;if(props.androidWorkspace){if(androidChat.value){ai.newConversation(mode,!!text.value||!!files.value.length);syncTaskRoute()}else void openAndroidChat(undefined,mode);return}if(busy.value||pending.value||importPending.value){syncTaskRoute();return}resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()}
+async function fresh(mode:AiMode='daily'){
+ toolsOpen.value=false
+ if(props.androidWorkspace){
+  if(androidChat.value){await reuseEmptyAndroidConversation(mode);syncTaskRoute()}
+  else void openAndroidChat(undefined,mode)
+  return
+ }
+ if(busy.value||pending.value||importPending.value){syncTaskRoute();return}
+ resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()
+}
 async function selectConversation(id:string){if(importPending.value)return;resetAttachments();await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function clear(){
  if(busy.value)return
  if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return
  const cleared=await ai.clearHistory()
- if(cleared&&props.androidWorkspace){sessionDrafts.clear();sessionScroll.clear()}
+ if(cleared&&props.androidWorkspace){sessionDrafts.clear();sessionScroll.clear();void removeTurnUsage().catch(()=>{})}
  if(!androidList.value)focusComposer()
 }
 async function removeConversation(conversation:DailyConversation){
@@ -189,7 +208,7 @@ async function removeConversation(conversation:DailyConversation){
  if(!await confirmAction({title:`删除「${title}」？`,message:'将删除这条本机对话。家庭数据和操作回执会保留。',confirmText:'删除对话',danger:true}))return
  const wasCurrent=current.value?.id===conversation.id
  if(!await ai.deleteConversation(conversation.id))return
- if(props.androidWorkspace){sessionDrafts.delete(conversation.id);sessionScroll.delete(conversation.id)}
+ if(props.androidWorkspace){sessionDrafts.delete(conversation.id);sessionScroll.delete(conversation.id);void removeTurnUsage(conversation.id).catch(()=>{})}
  else if(wasCurrent){text.value='';syncTaskRoute()}
  await nextTick()
  const next=historyPanel.value?.querySelector<HTMLElement>('.ai-history-select[aria-current=true],.ai-history-select:not(:disabled)')
@@ -215,6 +234,14 @@ async function openAndroidChat(id?:string,mode:AiMode='daily'){
  if(busy.value||reading.value||listening.value)return
  await router.push({path:'/assistant/chat',query:id?{session:id}:{fresh:'1',...(mode==='daily'?{}:{task:mode})}})
 }
+async function reuseEmptyAndroidConversation(mode:AiMode){
+ if(busy.value||reading.value||listening.value)return
+ const empty=(row:DailyConversation|null)=>row?.mode===mode&&!row.messages.length&&!row.draft
+ if(empty(current.value))return
+ const previous=[...conversations.value].reverse().find(empty)
+ if(previous)await ai.selectConversation(previous.id)
+ else ai.newConversation(mode,!!current.value&&current.value.mode!==mode)
+}
 async function applyAndroidRoute(){
  const token=++routeTask
  if(!initialized||!androidChat.value)return
@@ -230,7 +257,9 @@ async function applyAndroidRoute(){
    if(current.value&&token===routeTask)syncTaskRoute()
    return
   }
- }else if(!session&&(isFresh==='1'||typeof prompt==='string'||!current.value)){
+ }else if(!session&&isFresh==='1'){
+  await reuseEmptyAndroidConversation(props.mode)
+ }else if(!session&&(typeof prompt==='string'||!current.value)){
   ai.newConversation(props.mode,!!text.value||!!files.value.length)
  }
  if(token!==routeTask||!androidChat.value)return
@@ -273,6 +302,7 @@ function closeExpandedInput(){
  expandedInput.value=false
  focusComposer()
 }
+watch(showSuggestions,value=>{if(!value)suggestionsOpen.value=false})
 async function leaveAssistant(){
  if(busy.value&&!canStop.value||props.androidWorkspace&&(reading.value||listening.value))return false
  if(canStop.value)ai.stop()
@@ -318,7 +348,7 @@ async function markAnswerVisible(){
  await nextTick()
  if(!answerMessageId.value||!answerText.value)return
  const element=pageElement.value?.querySelector<HTMLElement>('.ai-query-answer-text[data-answer-for=\"'+answerMessageId.value+'\"]'),transcript=pageElement.value?.querySelector<HTMLElement>('.ai-transcript')
- if(!element||element.textContent!==answerText.value||!transcript)return
+ if(!element||!element.textContent||!androidChat.value&&element.textContent!==answerText.value||!transcript)return
  const rect=element.getBoundingClientRect(),frame=transcript.getBoundingClientRect()
  if(rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,frame.top)&&rect.top<Math.min(window.innerHeight,frame.bottom))ai.answer.markVisible()
 }
@@ -374,7 +404,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       <img v-if="!messages.length" class="ai-welcome-art" :src="isOrganize?homeOrganizer:isSetup?setupArt:welcomeArt" width="648" height="550" alt="" decoding="async"/>
      </div>
      <article v-for="message in messages" :key="message.id" class="ai-message" :data-role="message.role">
-      <p class="ai-speaker">{{message.role==='user'?'我':message.action_id||message.id.startsWith('householdresult_')||message.id.startsWith('importresult_')?'操作结果':message.id.startsWith('queryresult_')?'本机库存':'助手'}}</p>
+      <p class="ai-speaker" :class="{'sr-only':androidChat&&(message.role==='user'||isReadOnlyAnswer(message))}">{{message.role==='user'?'我':message.action_id||message.id.startsWith('householdresult_')||message.id.startsWith('importresult_')?'操作结果':message.id.startsWith('queryresult_')?'本机库存':'助手'}}</p>
       <AiHouseholdTools v-if="message.id.startsWith('householdresult_')&&householdReceiptOf(message.content)" :receipt="householdReceiptOf(message.content)" :busy="busy" @undo="ai.undoHouseholdResult"/>
       <p v-else-if="message.id.startsWith('householdresult_')" class="muted small" role="status">正在核对数据库操作回执；若未显示结果，请刷新后重试。</p>
       <AiQueryResults v-else-if="queryMessages.get(message.id)" :result="queryMessages.get(message.id)!.result" :current-generation="generation" :busy="busy||queryPageBusy===message.id" @page="ai.queryPage(message.id,$event)"/>
@@ -387,6 +417,9 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
       </div>
       <p v-else-if="message.id.startsWith('queryresult_')" class="ai-query-old-record">这条旧查询结果格式不完整，请重新描述要查找的物品。</p>
       <p v-else-if="message.id.startsWith('operationdraft_')" class="ai-query-old-record">这份操作草稿仅作本机记录，执行前须核对当前物品。</p>
+      <AndroidTextAnswer v-else-if="androidChat&&current&&isReadOnlyAnswer(message)"
+       :conversation="current.id" :message="message.id" :content="message.content!"
+       :can-regenerate="regenerateId===message.id&&!reading&&!listening" :regenerating="regeneratingId===message.id" @regenerate="ai.regenerate(message.id)"/>
       <p v-else-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
       <section v-else class="ai-receipt" :data-action-id="message.action_id" :data-status="receiptState(message.action_id)?.state==='ready'?receiptState(message.action_id)?.receipt?.status:receiptState(message.action_id)?.state" aria-label="数据库操作回执">
        <template v-if="receiptState(message.action_id)?.state==='ready'&&receiptState(message.action_id)?.receipt">
@@ -394,7 +427,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
         <template v-if="receiptState(message.action_id)!.receipt!.status==='committed'">
          <ul class="ai-receipt-items"><li v-for="item in receiptState(message.action_id)!.receipt!.items.slice(0,12)" :key="item.id"><div><strong>{{item.name}}</strong><span>{{item.quantity}} {{item.unit}}</span></div><p><MapPin :size="14" aria-hidden="true"/>{{item.location||'未填写位置'}}<span>· {{item.category||'未分类'}}</span></p><p v-if="item.purchased_date||item.due_date" class="ai-saved-dates"><span v-if="item.purchased_date">购买 {{item.purchased_date}}</span><span v-if="item.due_date">到期 {{item.due_date}}</span></p><RouterLink :to="{path:'/items',query:{item:String(item.id)}}">查看或编辑<ArrowUpRight :size="15" aria-hidden="true"/></RouterLink></li></ul>
          <RouterLink v-if="receiptState(message.action_id)!.receipt!.items.length>12" class="button secondary" to="/items">前往物品查看全部 {{receiptState(message.action_id)!.receipt!.items.length}} 条</RouterLink>
-         <ul v-if="receiptState(message.action_id)!.receipt!.mode!=='daily'" class="ai-setup-saved-metadata"><li v-for="(row,index) in receiptState(message.action_id)!.receipt!.metadata.slice(0,60)" :key="index">{{metadataText(row)}}</li></ul><RouterLink v-if="receiptState(message.action_id)!.receipt!.mode!=='daily'&&receiptState(message.action_id)!.receipt!.metadata.length>60" class="button secondary" to="/settings?section=storage">到收纳管理查看全部资料</RouterLink>
+         <ul v-if="receiptState(message.action_id)!.receipt!.mode!=='daily'" class="ai-setup-saved-metadata"><li v-for="(row,index) in receiptState(message.action_id)!.receipt!.metadata.slice(0,60)" :key="index">{{metadataText(row)}}</li></ul><RouterLink v-if="!androidChat&&receiptState(message.action_id)!.receipt!.mode!=='daily'&&receiptState(message.action_id)!.receipt!.metadata.length>60" class="button secondary" to="/settings?section=storage">到收纳管理查看全部资料</RouterLink>
          <p v-if="receiptState(message.action_id)!.receipt!.summary.metadata&&receiptState(message.action_id)!.receipt!.mode==='daily'" class="ai-receipt-note">同时新增 {{receiptState(message.action_id)!.receipt!.summary.metadata}} 项收纳资料。</p>
          <details v-if="receiptState(message.action_id)!.receipt!.warnings.length" class="ai-receipt-warnings"><summary>部分选填信息未采用（{{receiptState(message.action_id)!.receipt!.warnings.length}}）</summary><ul><li v-for="(warning,index) in receiptState(message.action_id)!.receipt!.warnings" :key="index">{{issueText(warning)}}</li></ul></details>
          <AiOrganizeReceipt v-if="receiptState(message.action_id)!.receipt!.mode==='organize'" :receipt="receiptState(message.action_id)!.receipt!" :busy="busy"/><footer class="ai-receipt-actions"><button v-if="isSetup" class="button secondary" :disabled="busy||!!pending" @click="correct">继续补充</button><button v-if="receiptState(message.action_id)!.receipt!.can_undo" class="button secondary" :disabled="busy" @click="undo(message.action_id)"><RotateCcw :size="16" aria-hidden="true"/>撤销这批{{operationLabel(receiptState(message.action_id)!.receipt!)}}</button><p v-else>{{receiptState(message.action_id)!.receipt!.undo_reason||'仅最近一批可撤销，已有后续修改的物品请在详情中编辑。'}}</p></footer>
@@ -404,9 +437,14 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
        <template v-else><p class="ai-receipt-note">{{receiptState(message.action_id)?.message||(receiptState(message.action_id)?.state==='stale'?'家庭数据已被替换，这条旧回执已失效。':'正在核对登记结果，尚未确认保存成功。')}}</p><button v-if="!busy&&receiptState(message.action_id)?.state!=='stale'" class="button secondary" @click="pending?.id===message.action_id?ai.retryPending():ai.refreshReceipts()"><RefreshCw :size="16" aria-hidden="true"/>重新核对登记结果</button></template>
       </section>
       <section v-if="answerMessageId===message.id" class="ai-query-answer" aria-label="AI 查询概括">
-       <p v-if="answerText" class="ai-query-answer-text ai-message-text" :data-answer-for="message.id">{{answerText}}</p>
+       <AndroidAnswerMarkdown v-if="androidChat&&answerText" class="ai-query-answer-text" :data-answer-for="message.id" :content="answerText"/>
+       <p v-else-if="answerText" class="ai-query-answer-text ai-message-text" :data-answer-for="message.id">{{answerText}}</p>
        <p v-if="answerStatus==='cancelled'||answerStatus==='error'" class="ai-query-answer-incomplete">{{answerStatus==='cancelled'?'本次概括已停止，以上文字尚未完成。':'本次概括未完成。'}} 本机查询结果仍可查看。{{answerError}}</p>
       </section>
+     </article>
+     <article v-if="separateLiveAnswer&&(answerText||answerStatus==='cancelled'||answerStatus==='error')" class="ai-message" data-role="assistant" aria-label="助手回答">
+      <AndroidAnswerMarkdown v-if="answerText" class="ai-query-answer-text" :data-answer-for="answerMessageId" :content="answerText"/>
+      <p v-if="answerStatus==='cancelled'||answerStatus==='error'" class="ai-query-answer-incomplete">{{answerStatus==='cancelled'?'本次回答已停止。':'本次回答未完成。'}} {{answerError}}</p>
      </article>
     <AiSetupPreview v-if="isSetup&&setupDraft" :draft="setupDraft" :preview="setupPreview" :busy="busy" :can-confirm="canConfirmSetup" :full="isOrganize" @confirm="confirmSetup" @cancel="cancelDraft" @inspect="ai.inspectDraft()" @correct="correct"/>
     <AiOperationPreview v-if="operationDraft" :draft="operationDraft" :preview="operationPreview" :candidates="operationCandidates" :busy="busy" :can-confirm="canConfirmOperation" :can-cancel="canCancelOperation" :pending="!!pending?.operation" @confirm="confirmOperation" @cancel="cancelOperation" @inspect="inspectOperation" @choose="chooseOperationTarget" @correct="correct"/>
@@ -435,8 +473,8 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
      <div ref="end" class="ai-transcript-end"/>
     </div>
     <button v-if="androidChat&&!following" type="button" class="android-jump-latest android-text-button" @click="scrollLatest">回到最新消息</button>
-    <button v-if="androidChat&&!isSetup" class="android-compact-suggestions android-text-button" type="button" @click="suggestionsOpen=true">猜你想问</button>
-    <AiInsights v-if="!isSetup" :class="{'android-wide-suggestions':androidChat}" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
+    <button v-if="androidChat&&showSuggestions" class="android-compact-suggestions android-text-button" type="button" @click="suggestionsOpen=true">猜你想问</button>
+    <AiInsights v-if="showSuggestions" :class="{'android-wide-suggestions':androidChat}" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
     <form v-if="profile?.has_key||!isSetup" class="ai-composer" @submit.prevent="send">
      <div v-if="isOrganize&&!setupDraft" class="organizer-question-actions"><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('这项先跳过；如果必要信息不全，请暂不纳入并列明原因。继续下一项。')">跳过这一项</button><button type="button" class="button secondary compact" :disabled="!canSend" @click="organizerShortcut('结束本轮问答，请按已回答内容生成待核对的完整整理草稿；必要信息缺少的记录暂不纳入，并在 excluded 中列出原因。不要猜测信息。')">按已答内容生成草稿</button></div><div class="ai-composer-frame">
       <div v-if="files.length" class="ai-attachments-list" aria-label="待发送附件">
@@ -461,7 +499,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     </form>
    </div>
   </div>
-  <Modal v-if="suggestionsOpen" title="猜你想问" @close="suggestionsOpen=false">
+  <Modal v-if="suggestionsOpen&&showSuggestions" title="猜你想问" @close="suggestionsOpen=false">
    <AiInsights :generation="generation" :disabled="busy||listening" @question="chooseSuggestion"/>
   </Modal>
   <Modal v-if="expandedInput" class="android-compose-full" title="编辑消息" @close="closeExpandedInput">

@@ -27,7 +27,8 @@ const groups=[
  {id:'data',label:'数据管理',description:'AI 导入、导出与备份',icon:Database},
 ] as const
 type SettingsSection=typeof groups[number]['id']
-function validSection(value:unknown):SettingsSection{return groups.some(g=>g.id===value)?value as SettingsSection:'storage'}
+const visibleGroups=computed(()=>props.androidWorkspace?groups.filter(group=>group.id!=='storage'):groups)
+function validSection(value:unknown):SettingsSection{return visibleGroups.value.some(g=>g.id===value)?value as SettingsSection:props.androidWorkspace?'family':'storage'}
 const section=computed(()=>validSection(route.query.section))
 const currentGroup=computed(()=>groups.find(g=>g.id===section.value)!)
 const childBusy=reactive({household:false,orders:false,devices:false,notifications:false,ai:false})
@@ -118,8 +119,8 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 </script>
 <template>
 <div class="settings-shell">
- <nav class="settings-group-nav" aria-label="设置分组">
-  <button v-for="group in groups" :key="group.id" type="button" :data-section="group.id"
+ <nav class="settings-group-nav" :class="{'android-settings-groups':androidWorkspace}" aria-label="设置分组">
+  <button v-for="group in visibleGroups" :key="group.id" type="button" :data-section="group.id"
    :aria-current="section===group.id?'page':undefined" :disabled="navigationBusy"
    @click="selectSection(group.id)">
    <component :is="group.icon" :size="19" aria-hidden="true"/>
@@ -133,7 +134,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   <p v-if="error" class="action-message action-error" role="alert">{{error}}</p>
   <p v-if="message" class="action-message action-success" role="status">{{message}}</p>
   <p v-if="navigationBusy" class="settings-progress muted small" role="status">正在处理，请完成后再切换设置分组。</p>
-  <div v-show="section==='storage'" class="settings-group" data-settings-group="storage">
+  <div v-if="!androidWorkspace" v-show="section==='storage'" class="settings-group" data-settings-group="storage">
 <section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">管理登记时可选的位置、分类等资料。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="section-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><label class="search-field metadata-search"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索收纳选项</span><input v-model="metadataQuery" name="metadata-search" type="search" :placeholder="'搜索'+metadataLabels[kind]"/></label><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small" role="status">{{metadataQuery.trim()?'没有匹配的'+metadataLabels[kind]:'还没有'+metadataLabels[kind]}}</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
 <section id="unit-settings" class="panel"><div class="section-heading"><div><h2>常用单位</h2><p class="muted small">登记物品时可以选择，也可以直接填写。移除常用单位不会改变已有物品，不进行自动换算。</p></div></div><div class="unit-chips"><span v-for="(unit,index) in units" :key="unit">{{unit}}<button type="button" class="icon-button subtle" :aria-label="'移除常用单位'+unit" :disabled="busy" @click="units.splice(index,1)"><Trash2 :size="15" aria-hidden="true"/></button></span></div><form class="unit-form" @submit.prevent="addUnit"><label class="standalone-field"><span>新增单位</span><input v-model.trim="unitName" name="new-unit" maxlength="50" placeholder="例如：克、毫升、米" :disabled="busy"/></label><button class="button secondary" :disabled="busy||!unitName">添加单位</button></form><p v-if="unitError" class="field-error" role="alert">{{unitError}}</p><button class="button secondary" :disabled="busy" @click="saveUnits">保存常用单位</button></section>
   </div>
@@ -219,4 +220,8 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
 .unit-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}.unit-chips>span{display:inline-flex;align-items:center;gap:4px;background:var(--surface-muted);border:1px solid var(--line);border-radius:8px;padding-left:12px;font-size:14px;overflow-wrap:anywhere;max-width:100%}.unit-chips .icon-button{min-width:44px;min-height:44px}.unit-form{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}.unit-form .standalone-field{margin:0;min-width:0;flex:1}.unit-form .button{min-height:44px}
 @media(max-width:850px){.settings-shell{grid-template-columns:minmax(0,1fr);gap:12px}.settings-version{grid-column:1}.settings-group-nav{position:static;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface)}.settings-group-nav button{justify-content:center;text-align:center;min-height:48px;padding:10px 6px;gap:6px}.settings-group-nav button>svg,.settings-group-nav small{display:none}.settings-group-nav strong{font-size:13px}.settings-content{max-width:none}}
 @media(max-width:550px){.settings-content{padding:16px}.settings-content :deep(.form-grid){grid-template-columns:minmax(0,1fr)}.settings-group-nav{grid-template-columns:repeat(5,minmax(0,1fr))}.settings-group-nav button{padding:5px 3px}.settings-group-nav strong{font-size:12px;text-wrap:balance}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:12px}.settings-content :deep(.section-heading){display:flex;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
+</style>
+
+<style scoped>
+@media(max-width:850px){.settings-group-nav.android-settings-groups{grid-template-columns:repeat(4,minmax(0,1fr))}}
 </style>

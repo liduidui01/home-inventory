@@ -33,7 +33,7 @@ export interface AiOrganizerContext {
 }
 export interface AiHttpRequest {path:'/responses'|'/chat/completions'|'/messages';body:Record<string,unknown>}
 export interface AiGenerateCommand {profile_id:string;request_id:string;purpose?:AiPurpose;request:AiHttpRequest}
-export interface AiGenerateResponse extends AiRawResponse {request_id:string;timing?:AiRequestTiming;text?:string}
+export interface AiGenerateResponse extends AiRawResponse {request_id:string;timing?:AiRequestTiming;text?:string;usage?:unknown}
 export interface AiImportDocument {
  format:'household-import';version:1;metadata:Record<string,unknown>[];items:Array<Record<string,unknown>&{name:string;quantity:number}>
  reminders?:Array<Record<string,unknown>&{name:string;due_date:string}>

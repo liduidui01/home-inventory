@@ -19,8 +19,8 @@ export function createActivityClock(saved:ActivityProgress=initial(),now=0){
    last=time
    active=visible
   },
-  due(startup:boolean,changed:boolean){
-   if(Math.floor(progress.elapsed/fullInterval)>progress.fullBucket)return 'full'
+  due(startup:boolean,changed:boolean,includeFull=true){
+   if(includeFull&&Math.floor(progress.elapsed/fullInterval)>progress.fullBucket)return 'full'
    if(startup||changed&&(progress.lastAutomatic===null||progress.elapsed-progress.lastAutomatic>=recentInterval))return 'recent'
    return null
   },

@@ -18,7 +18,44 @@ BRIDGE = '''
  // dump-dom advances timers without a reliable animation frame signal for the iframe.
  window.requestAnimationFrame=callback=>window.setTimeout(()=>callback(performance.now()),16)
  window.cancelAnimationFrame=window.clearTimeout.bind(window)
- window.__organizerMock.config.profiles[0].reasoning={mode:'default'}
+ const mock=window.__organizerMock
+ mock.config.profiles[0].reasoning={mode:'default'}
+ mock.config.profiles[0].compatibility_mode=true
+ mock.insightInputs=[]
+ mock.insights={version:1,enabled:true,tests:{},generation:'',last_attempt:0,last_hash:'',last_source:'',result:null,correction:'',profile_override:'合成画像：茶叶放在茶柜',profile_updated_at:null,
+  activity:{elapsed:3900000,lastAutomatic:0,fullBucket:0,recentKey:''}}
+ Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{mock.copied=text}}})
+ const invoke=window.householdAi.invoke
+ const ok=data=>JSON.stringify({ok:true,data})
+ const responseOf=text=>({status:'completed',output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]})
+ window.householdAi.invoke=async raw=>{
+  const {action,body}=JSON.parse(raw)
+  if(action==='capabilities'){
+   const reply=JSON.parse(await invoke(raw))
+   reply.data.actions.push('state.load','state.save');reply.data.features.push('assistant_state','streaming','timing')
+   return JSON.stringify(reply)
+  }
+  if(action==='state.load')return ok(mock.insights)
+  if(action==='state.save'){mock.insights=body.document;return ok(mock.insights)}
+  if(action==='chat.generate'){
+   const answerInput=body.request.body.input||[]
+   if(body.request_id.startsWith('insights_')){
+    const data=JSON.parse(answerInput[0].content)
+    mock.insightInputs.push(data)
+    return ok({request_id:body.request_id,response:responseOf(JSON.stringify({questions:['合成建议：该补什么货？','合成建议：有什么待办？','合成建议：茶叶在哪里？'],summary:'合成近期摘要'}))})
+   }
+   if(body.purpose==='answer'){
+    mock.calls.push({action,body})
+    const text=mock.answerText||'**全库咨询建议**'
+    const timing={total_ms:12,headers_ms:1,first_body_ms:2,first_text_ms:3,request_bytes:30,response_bytes:60}
+    return ok({request_id:body.request_id,text,response:responseOf(text),timing,...(mock.omitAnswerUsage?{}:{usage:{input_tokens:63,output_tokens:21}})})
+   }
+   const reply=JSON.parse(await invoke(raw))
+   if(reply.ok)reply.data.usage={input_tokens:37,output_tokens:12}
+   return JSON.stringify(reply)
+  }
+  return invoke(raw)
+ }
  const forward=window.fetch.bind(window)
  const original=window.Capacitor.nativePromise
  const wrap=(body,status=200)=>({status,content:JSON.stringify(body)})
@@ -95,16 +132,24 @@ try{
   frame.style.border='0'
   if(capture==='month')doc().querySelector('.android-calendar-title').click()
   if(capture==='items'){tab('物品').click();await wait(()=>doc().querySelector('.android-stock-row'),'物品页')}
-  if(capture==='chat'||capture==='keyboard'){
+  if(capture==='chat'||capture==='keyboard'||capture==='answer'){
    clickLink('让助手安排')
    const field=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
    await viewport(393,873,false)
    if(capture==='keyboard'){field.focus();await viewport(393,527,true)}
+   if(capture==='answer'){
+    win().__organizerMock.drafts.push({version:1,action:'ask',document:null,reply:'### 按使用频率收纳\n\n把**每天喝的茶**放在顺手的位置。\n\n1. 开封后密封，写上开封日期。\n2. 相同茶叶放在一起，快用完时再补。\n\n| 位置 | 放什么 |\n| --- | --- |\n| 上层 | 备用茶叶 |\n| 中层 | 常用茶和茶具 |'})
+    input(field,'茶柜里东西有点多，怎么整理？')
+    await wait(()=>button('发送')&&!button('发送').disabled,'截图等待助手就绪')
+    await pick('发送')
+    await wait(()=>doc().querySelector('.android-answer-markdown table'),'截图等待 Markdown')
+   }
   }
   result.textContent='ready'
   await new Promise(()=>{})
  }
  check([...doc().querySelectorAll('.android-tabs a')].map(x=>x.textContent.trim()).join('/')==='待办/助手/物品','独立安卓三栏')
+ check(!doc().querySelector('.android-today .android-topbar [aria-label=设置]'),'待办顶部无设置入口')
  check(!doc().querySelector('.app-header')&&!button('新增物品'),'没有桌面侧栏或手动新增')
  doc().querySelector('.android-group a.android-row-copy').click()
  const reminderNote=await wait(()=>doc().querySelector('dialog[open] textarea'),'待办编辑')
@@ -193,7 +238,8 @@ try{
  await pick('更多助手工具')
  clickLink('连接设置')
  await wait(()=>doc().querySelector('.settings-group-nav'),'进入设置')
- for(const section of ['storage','family','data']){
+ check(!doc().querySelector('[data-section=storage]'),'设置隐藏收纳管理')
+ for(const section of ['devices','family','data']){
   doc().querySelector('[data-section="'+section+'"]').click()
   await wait(()=>doc().querySelector('[data-section="'+section+'"]').getAttribute('aria-current')==='page','设置分区 '+section)
  }
@@ -218,6 +264,95 @@ try{
  await wait(()=>doc().querySelector('dialog[open]'),'清空聊天有确认')
  await pick('取消')
  check(doc().querySelectorAll('.android-conversation-row').length===2,'取消清空对话保留会话')
+ const mock=win().__organizerMock
+ await wait(()=>mock.insightInputs.length,'启动分析已发送')
+ check(mock.insightInputs.every(data=>data.scope==='recent'&&!data.totals&&data.inventory.length<=20&&data.user_preferences.includes('合成画像')),'超过一小时仍仅用近期数据和画像自动分析')
+ await pick('新对话')
+ let field=await wait(()=>doc().querySelector('[name=ai-message]'),'开启新会话')
+ const emptyId=()=>new URLSearchParams(win().location.hash.split('?')[1]).get('session')
+ await wait(emptyId,'空会话编号')
+ const blankId=emptyId()
+ input(field,'要保留的未发送文字')
+ await pick('更多助手工具');await pick('新对话')
+ await wait(()=>!doc().querySelector('dialog[open]'),'对话菜单关闭')
+ check(emptyId()===blankId&&field.value==='要保留的未发送文字','在对话内再次点新对话保留空会话和草稿')
+ hostBack()
+ await wait(()=>doc().querySelector('.android-conversation-list'),'空会话返回列表')
+ await pick('新对话')
+ field=await wait(()=>doc().querySelector('[name=ai-message]')?.value==='要保留的未发送文字'&&doc().querySelector('[name=ai-message]'),'从列表重新打开原空对话')
+ check(emptyId()===blankId&&!!doc().querySelector('.ai-insights'),'列表复用空会话并显示猜你想问')
+ const sendText=async(value,draft)=>{
+  if(draft)mock.drafts.push(draft)
+  input(field,value)
+  await wait(()=>button('发送')&&!button('发送').disabled,'发送准备完成')
+  await pick('发送')
+ }
+ const ask=reply=>({version:1,action:'ask',reply,document:null})
+ const draft={version:1,action:'add_items',reply:'',document:{format:'household-import',version:1,metadata:[],items:[{name:'合成茶叶',quantity:2,unit:'罐',category:'茶饮试验'}]}}
+ const question='怎么整理茶柜？'
+ const markdown='# 茶柜整理\n\n**先收常用茶**\n\n- 按使用频率\n- 记下开封日\n\n| 位置 | 建议 |\n| --- | --- |\n| 上层 | 常用 |\n\n~~~text\n地方：茶柜\n~~~\n\n<script>window.injected=true</scr'+'ipt>\n[不安全](javascript:alert%281%29)\n![不加载](https://image.invalid/a.png)'
+ await sendText(question,ask(markdown))
+ const copyButton=await wait(()=>button('复制答案'),'已出现答案动作')
+ const answer=copyButton.closest('article'),user=answer.previousElementSibling
+ check(answer.querySelector('h1')&&answer.querySelector('strong')&&answer.querySelector('li')&&answer.querySelector('table')&&answer.querySelector('pre code'),'Markdown 标题粗体列表表格代码已渲染')
+ check(!answer.querySelector('script,img,a[href^=javascript]')&&!win().injected,'模型文本不执行 HTML 或加载外部图片')
+ check(user.getBoundingClientRect().left>answer.getBoundingClientRect().left,'问题靠右，答案靠左')
+ await viewport(320,710,false)
+ check(doc().documentElement.scrollWidth<=320,'长 Markdown 在窄屏不撑宽页面')
+ await viewport(393,873,false)
+ check(!doc().querySelector('.ai-insights,.android-compact-suggestions'),'发出第一条消息后建议区完全收起')
+ await pick('复制答案');await wait(()=>mock.copied?.includes('先收常用茶'),'复制的是答案正文')
+ check(!mock.copied.includes('**先收常用茶**')&&mock.copied.includes('\n'),'复制保留换行')
+ await pick('查看用量')
+ await wait(()=>doc().querySelector('.android-token-usage')?.innerText.includes('37'),'实际输入用量')
+ check(doc().querySelector('.android-token-usage').innerText.includes('12'),'实际输出用量')
+ hostBack();await wait(()=>!doc().querySelector('dialog[open]'),'用量面板关闭')
+ const writes=()=>mock.fetches.filter(entry=>entry.method!=='GET'&&/\/(?:commit|execute|preview)/.test(entry.path)).length
+ const before=writes()
+ mock.drafts.push(draft)
+ await pick('重新生成')
+ await wait(()=>doc().body.innerText.includes('原答案已保留'),'拦下意外的写操作')
+ check(writes()===before&&answer.querySelector('strong').textContent==='先收常用茶','重生成遇到写入意图也不预览或写库')
+ mock.hold=true
+ await pick('重新生成')
+ await wait(()=>mock.release,'重生成请求可停止')
+ await pick('停止')
+ mock.hold=false;mock.release()
+ await wait(()=>doc().body.innerText.includes('已停止重新生成'),'重生成停止状态')
+ check(answer.querySelector('strong').textContent==='先收常用茶','停止后保留原答案')
+ mock.drafts.push(ask('**新的整理办法**\n\n先整理开封的茶叶。'))
+ await pick('重新生成')
+ await wait(()=>answer.innerText.includes('新的整理办法'),'原位置更新答案')
+ check(doc().querySelectorAll('.ai-message[data-role=user]').length===1&&doc().querySelectorAll('[aria-label=复制答案]').length===1,'重生成不新增问题或回答')
+ check(mock.calls.filter(call=>call.action==='chat.generate'&&call.body?.request_id?.startsWith('regenerate_')).every(call=>call.body.request.body.input.at(-1).content===question),'重生成使用原问题')
+ await sendText('请登记 2 罐合成茶叶，分类茶饮试验。',draft)
+ await pick('批准写入')
+ await wait(()=>doc().querySelector('[data-status=committed]'),'新单位和分类已入库')
+ check(!button('重新生成'),'已写库存回执无重新生成入口')
+ await sendText('合成茶叶有几罐？',{version:2,action:'query',reply:'',payload:{text:'合成茶叶'}})
+ mock.answerText='**库存核对：2 罐**'
+ await wait(()=>doc().body.innerText.includes('库存核对：2 罐'),'库存概括生成')
+ const currentIntent=[...mock.calls].reverse().find(call=>call.action==='chat.generate'&&call.body.purpose!=='answer')
+ check(currentIntent.body.request.body.instructions.includes('"units":["罐"'),'新单位进入后续助手上下文')
+ const lastAction=label=>[...doc().querySelectorAll('[aria-label="'+label+'"]')].at(-1)
+ lastAction('查看用量').click()
+ await wait(()=>doc().querySelector('.android-token-usage')?.innerText.includes('100'),'库存意图与概括用量相加')
+ check(doc().querySelector('.android-token-usage').innerText.includes('33'),'库存输出用量相加')
+ hostBack()
+ mock.omitAnswerUsage=true;mock.answerText='**重新查询：还是 2 罐**'
+ await pick('重新生成')
+ await wait(()=>doc().body.innerText.includes('重新查询：还是 2 罐'),'库存重新查询并更新')
+ lastAction('查看用量').click()
+ await wait(()=>doc().body.innerText.includes('无用量记录'),'服务无用量时留空')
+ hostBack()
+ mock.omitAnswerUsage=false;mock.answerText='**全库咨询建议**'
+ await sendText('结合全库和我的画像，我可以问些什么？')
+ await wait(()=>doc().body.innerText.includes('全库咨询建议'),'主动全库咨询')
+ const fullCall=[...mock.calls].reverse().find(call=>call.body?.purpose==='answer')
+ const fullPayload=JSON.parse(fullCall.body.request.body.input[0].content)
+ check(fullPayload.local_inventory.scope==='full'&&fullPayload.local_inventory.totals.records>=24&&fullPayload.local_inventory.inventory.length<fullPayload.local_inventory.totals.records&&fullPayload.user_preferences.includes('合成画像'),'明确提问才使用本机全库统计加画像')
+ hostBack()
+ await wait(()=>doc().querySelector('.android-conversation-list'),'返回列表后打开物品')
  tab('物品').click()
  await pick('搜索物品')
  input(doc().querySelector('input[aria-label="搜索物品"]'),'纸巾')
@@ -226,6 +361,7 @@ try{
  await wait(()=>doc().querySelector('.android-item-summary'),'物品摘要')
  clickLink('编辑')
  const itemLocation=await wait(()=>doc().querySelector('dialog[open] input[name=location]'),'物品编辑')
+ check(!!doc().querySelector('#unit-options option[value=罐]'),'编辑表单可复用登记后的新单位')
  input(itemLocation,'客厅矮柜上层')
  await pick('保存')
  await wait(()=>doc().querySelector('.android-summary-location')?.textContent.includes('客厅矮柜上层'),'物品编辑保存返回摘要')
@@ -272,6 +408,8 @@ def main():
             client = api.Client(url)
             client.call('/items', {'name':'合成纸巾','location':'客厅矮柜','quantity':1,'unit':'包','min_quantity':2,'purchased_date':'2026-01-01'}, status=201)
             client.call('/items', {'name':'合成牛奶','quantity':1}, status=201)
+            for index in range(22):
+                client.call('/items', {'name':f'合成样本库存 {index+1}','quantity':1}, status=201)
             client.call('/reminders', {'name':'合成当天事项','due_date':DAY}, status=201)
             client.call('/reminders', {'name':'合成周五事项','due_date':'2026-11-27'}, status=201)
             run = chrome_run(['--headless=new','--disable-gpu','--no-first-run','--no-proxy-server',
@@ -284,11 +422,13 @@ def main():
             assert report['passed']
             item = next(row for row in client.call('/state')['items'] if row['name']=='合成纸巾')
             assert item['quantity']==1 and item['location']=='客厅矮柜上层'
+            tea = [row for row in client.call('/state')['items'] if row['name']=='合成茶叶']
+            assert len(tea)==1 and tea[0]['quantity']==2 and tea[0]['unit']=='罐' and tea[0]['category']=='茶饮试验'
             assert any(row['note']=='验证编辑已有待办' for row in client.call('/state')['reminders'])
             if os.environ.get('HOME_INVENTORY_V115_SCREENSHOTS')=='1':
-                folder=ROOT/'.release/v1151-visual'
+                folder=ROOT/'.release/v1152-visual'
                 folder.mkdir(exist_ok=True)
-                for view in ('today','items','chat','keyboard'):
+                for view in ('today','items','chat','keyboard','answer'):
                     target=folder/(view+'.png')
                     path=subprocess.check_output(['wslpath','-w',str(target)],text=True).strip()
                     run=chrome_run(['--headless=new','--disable-gpu','--no-proxy-server',

@@ -124,11 +124,30 @@ internal object AiAnswers {
         else if(protocol=="responses")AiData.json("status" to "completed","output" to JSONArray().put(
         AiData.json("type" to "message","role" to "assistant","status" to "completed","content" to JSONArray().put(AiData.json("type" to "output_text","text" to text,"annotations" to JSONArray())))))
         else AiData.json("choices" to JSONArray().put(AiData.json("index" to 0,"finish_reason" to "stop","message" to AiData.json("role" to "assistant","content" to text))))
+    fun readUsage(protocol:String,raw:JSONObject?):JSONObject? {
+        if(raw==null)return null
+        val inputKey=if(protocol=="chat_completions")"prompt_tokens" else "input_tokens"
+        val outputKey=if(protocol=="chat_completions")"completion_tokens" else "output_tokens"
+        fun count(key:String):Long? {
+            val value=(raw.opt(key) as? Number)?.toDouble()?:return null
+            return value.takeIf{it in 0.0..9_007_199_254_740_991.0&&it==kotlin.math.floor(it)}?.toLong()
+        }
+        val countIn=count(inputKey)?:return null
+        val countOut=count(outputKey)?:return null
+        return AiData.json("input_tokens" to countIn,"output_tokens" to countOut)
+    }
     fun stream(protocol:String,input:InputStream,cancel:AiCancellation,onText:(String)->Unit):JSONObject {
         val decoder=Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
         val reader=BufferedReader(InputStreamReader(input,decoder),4096)
         val text=StringBuilder();var stopped=false;val data=StringBuilder();var declaredEvent:String?=null;var firstLine=true
         var messageStarted=false;var blockIndex:Int?=null;var blockType:String?=null;var nextBlock=0
+        var usage:JSONObject?=null
+        val messageUsage=JSONObject()
+        fun updateMessageUsage(source:JSONObject?,includeOutput:Boolean){
+            if(source==null)return
+            if(source.has("input_tokens"))messageUsage.put("input_tokens",source.get("input_tokens"))
+            if(includeOutput&&source.has("output_tokens"))messageUsage.put("output_tokens",source.get("output_tokens"))
+        }
         fun append(value:String){validText(value);if(value.isNotEmpty()){text.append(value);if(text.length>AiData.LIMIT)invalid();onText(value)}}
         fun partialItem(item:JSONObject){
             if(item.opt("type")=="reasoning")return
@@ -146,7 +165,7 @@ internal object AiAnswers {
             if(protocol=="chat_completions"&&declared!=null&&declared!="message")invalid()
             if(protocol=="chat_completions"&&payload.trim()=="[DONE]"){
                 if(!stopped||text.isBlank())invalid()
-                return response(protocol,text.toString())
+                return response(protocol,text.toString()).apply{put("usage",usage)}
             }
             val frame=AiData.decode(payload,"invalid_response")
             if(present(frame,"error"))invalid()
@@ -163,6 +182,7 @@ internal object AiAnswers {
                         if(present(message,"incomplete_details")||(present(message,"status")&&message.opt("status")!="in_progress"))invalid()
                         noTools(message);noRefusal(message)
                         val content=message.opt("content") as? JSONArray?:invalid();if(content.length()!=0)invalid()
+                        updateMessageUsage(message.optJSONObject("usage"),false)
                         messageStarted=true
                     }
                     "content_block_start"->{
@@ -192,13 +212,15 @@ internal object AiAnswers {
                         val delta=frame.opt("delta") as? JSONObject?:invalid();noTools(delta);noRefusal(delta)
                         if(present(frame,"incomplete_details")||present(delta,"incomplete_details")||(present(delta,"status")&&delta.opt("status")!="completed"))invalid()
                         if(delta.opt("stop_reason")!="end_turn")invalid();stopped=true
+                        updateMessageUsage(frame.optJSONObject("usage"),true)
                     }
-                    "message_stop"->{if(!messageStarted||!stopped||blockIndex!=null||text.isBlank())invalid();return response(protocol,text.toString())}
+                    "message_stop"->{if(!messageStarted||!stopped||blockIndex!=null||text.isBlank())invalid();return response(protocol,text.toString()).apply{put("usage",messageUsage)}}
                     else->invalid()
                 }
                 return null
             }
             if(protocol=="chat_completions"){
+                frame.optJSONObject("usage")?.let{usage=it}
                 val choices=frame.opt("choices") as? JSONArray?:invalid()
                 if(choices.length()==0){if(!frame.has("usage"))invalid();return null}
                 if(choices.length()!=1)invalid()
@@ -222,7 +244,7 @@ internal object AiAnswers {
                     val completed=frame.opt("response") as? JSONObject?:invalid()
                     val final=text(protocol,completed)
                     if(text.isEmpty())append(final)else if(text.toString()!=final)invalid()
-                    return response(protocol,final).apply{put("model",completed.opt("model") as? String)}
+                    return response(protocol,final).apply{put("model",completed.opt("model") as? String);put("usage",completed.optJSONObject("usage"))}
                 }
                 "response.output_item.added","response.output_item.done"->partialItem(frame.opt("item") as? JSONObject?:invalid())
                 "response.content_part.added","response.content_part.done"->{
@@ -285,6 +307,9 @@ internal open class AiHttp(
         // Codex streams the response over HTTP; structured intents still reach
         // the WebView only after completion and subsequent JSON validation.
         if(codex){body.put("stream",true);body.remove("text")}
+        if(live&&endpoint.protocol=="chat_completions"&&prefix=="https://api.openai.com/v1"){
+            body.put("stream_options",AiData.json("include_usage" to true))
+        }
         val bytes=body.toString().toByteArray(Charsets.UTF_8)
         if(bytes.size>AiData.LIMIT)throw AiFault("invalid_configuration")
         val timing=AiTiming(bytes.size,clock)
@@ -293,6 +318,7 @@ internal open class AiHttp(
             val emit:(String)->Unit={text->if(text.isNotEmpty()){timing.text();onText?.invoke(text)}}
             val publish=if(purpose=="answer"&&live) ({text:String->displayed=true;emit(text)}) else null
             var response=send(endpoint,prefix+path,bytes,generationTimeoutMs,false,cancel,timing,live||codex,publish,codex)
+            val usage=AiAnswers.readUsage(endpoint.protocol,response.optJSONObject("usage"))
             var answer:String?=null
             if(purpose=="answer"||endpoint.protocol=="anthropic_messages"||codex){
                 val text=AiAnswers.text(endpoint.protocol,response)
@@ -303,7 +329,10 @@ internal open class AiHttp(
                 response=AiAnswers.response(endpoint.protocol,text).apply{put("model",model)}
             }
             cancel.check()
-            return AiData.json("request_id" to requestId,"response" to response,"timing" to timing.snapshot()).apply{if(answer!=null)put("text",answer)}
+            return AiData.json("request_id" to requestId,"response" to response,"timing" to timing.snapshot()).apply{
+                if(answer!=null)put("text",answer)
+                if(usage!=null)put("usage",usage)
+            }
         }catch(e:AiFault){throw AiFault(e.code,timing.snapshot())}
         catch(_:Exception){throw AiFault("invalid_response",timing.snapshot())}
     }

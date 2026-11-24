@@ -4,6 +4,7 @@ import {onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router'
 import {insightState,insightAvailable,insightProfile,initInsights,saveInsightProfile,insightBusy,insightError,insightErrorTitle,foregroundAiBusy,refreshInsights,setInsightsEnabled,clearInsights} from '../ai/insights'
 import {aiMessage} from '../ai/errors'
 import {confirmAction} from '../lib/confirm'
+import {isAndroid} from '../platform'
 import SettingsDisclosure from './SettingsDisclosure.vue'
 const emit=defineEmits<{busy:[value:boolean]}>()
 const text=ref(''),baseline=ref(''),saving=ref(false),error=ref(''),message=ref('')
@@ -30,7 +31,7 @@ async function clear(){try{await clearInsights()}catch(failure){error.value=aiMe
    <p v-if="error" class="field-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
    <footer><button class="button primary" :disabled="saving||!dirty||!insightAvailable">{{saving?'正在保存…':'保存画像'}}</button><button type="button" class="button secondary" :disabled="saving||!dirty" @click="text=baseline">放弃修改</button><span class="muted small">清空并保存，可恢复采用 AI 自动画像。</span></footer>
   </form>
-  <div class="habit-automation"><label><input type="checkbox" :checked="insightState.enabled" :disabled="saving||!insightAvailable" @change="automatic"/>自动更新建议与习惯摘要</label><p class="muted small">打开应用后先分析近期记录。数据或话题变化时，近期更新至少间隔 15 分钟活跃时间。每累计一小时活跃使用，按本机全库汇总更新一次，可能产生当前 AI 服务的模型用量。</p><p v-if="insightError" class="field-error habit-analysis-error" role="alert"><strong>{{insightErrorTitle}}</strong><br/>{{insightError}}</p><div><button class="button secondary" :disabled="insightBusy||foregroundAiBusy||saving" @click="refreshInsights()">{{insightBusy?'正在分析…':insightError?'重试分析':'立即分析'}}</button><button class="button secondary" :disabled="insightBusy||saving||!insightAvailable" @click="clear">清除自动摘要</button></div></div>
+  <div class="habit-automation"><label><input type="checkbox" :checked="insightState.enabled" :disabled="saving||!insightAvailable" @change="automatic"/>自动更新建议与习惯摘要</label><p class="muted small">{{isAndroid?'结合近期物品、待办与家庭画像生成建议。打开应用时更新一次，有变化时至少间隔 15 分钟活跃时间再更新。':'打开应用后先分析近期记录。数据或话题变化时，近期更新至少间隔 15 分钟活跃时间。每累计一小时活跃使用，按本机全库汇总更新一次。'}}分析可能产生当前 AI 服务的模型用量。</p><p v-if="insightError" class="field-error habit-analysis-error" role="alert"><strong>{{insightErrorTitle}}</strong><br/>{{insightError}}</p><div><button class="button secondary" :disabled="insightBusy||foregroundAiBusy||saving" @click="refreshInsights()">{{insightBusy?'正在分析…':insightError?'重试分析':'立即分析'}}</button><button class="button secondary" :disabled="insightBusy||saving||!insightAvailable" @click="clear">清除自动摘要</button></div></div>
   <details v-if="insightState.result" class="habit-reference"><SettingsDisclosure>最近的 AI 摘要与分析来源</SettingsDisclosure><p>{{insightState.result.summary}}</p><p class="muted small">{{new Date(insightState.result.generated_at).toLocaleString()}} · {{insightState.result.source}}<br/>{{insightState.result.coverage}}</p></details>
  </section>
 </template>

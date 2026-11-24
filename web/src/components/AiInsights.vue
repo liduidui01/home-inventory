@@ -11,7 +11,7 @@ const headingId=useId()
 const questions=computed(()=>{
  const saved=insightState.value.result
  const fallback=fallbackQuestions(state.value,!isAndroid)
- if(!props.generation||insightState.value.generation!==props.generation||!saved?.scope||saved.questions.length!==3)return fallback
+ if(!props.generation||insightState.value.generation!==props.generation||!saved?.scope||saved.questions.length!==3||(isAndroid&&saved.scope!=='recent'))return fallback
  if(!isAndroid)return saved.questions
  return [...new Set([...saved.questions.filter(question=>!/(清单|穿搭|搭配)/u.test(question)),...fallback])].slice(0,3)
 })
