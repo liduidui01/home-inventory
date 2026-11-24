@@ -6,7 +6,7 @@
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前应用版本：Android v1.15.2／Windows v1.14.0** · 开发迭代中 · **MIT License**
+**当前应用版本：Android v1.15.3／Windows v1.14.0** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 
@@ -36,7 +36,7 @@ Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Androi
 
 设备联动是**手动整份覆盖，不自动合并数据**。永久删除需要确认；归档保留恢复入口。
 
-Windows 启动进入 **AI 助手**，从侧栏直达概览、物品、待办和清单。安卓启动进入 **待办**，可以按日、周或月查看安排与库存记录，底栏是「待办／助手／物品」。安卓助手先显示会话列表，进入对话后使用全屏输入区。两端都支持离线中文听写和「猜你想问」。安卓建议仅在新对话显示，结合近期记录和画像。安卓答案支持 Markdown、复制和查看用量。对话能附加图片和文件，标准订单或表格在本机校验导入。
+Windows 启动进入 **AI 助手**，从侧栏直达概览、物品、待办和清单。安卓启动进入 **待办**，可以按日、周或月查看安排与库存记录，底栏左侧是「待办／助手／物品」，右侧「＋」随页面切换，可新增待办、新对话或物品。安卓助手先显示会话列表，进入对话后使用全屏输入区。两端都支持离线中文听写和「猜你想问」。安卓建议仅在新对话显示，结合近期记录和画像。安卓答案支持 Markdown、复制和查看用量。对话能附加图片和文件，标准订单或表格在本机校验导入。
 
 ## AI 助手能做什么
 
@@ -85,7 +85,7 @@ flowchart TD
 
 ### 使用安装包
 
-本机已构建产物按版本放在 `dist/v版本号/`。当前可用 Windows v1.14.0 x64 MSI 与 Android v1.15.2 ARM64 APK：
+本机已构建产物按版本放在 `dist/v版本号/`。当前可用 Windows v1.14.0 x64 MSI 与 Android v1.15.3 ARM64 APK：
 
 - Windows：Windows 10／11 64位，.NET Framework 4.8。退出旧程序后运行 MSI 升级。
 - Android：Android 8.0及以上，arm64设备；使用原签名 APK 覆盖升级。
@@ -168,7 +168,7 @@ npm --prefix web run typecheck
 
 浏览器、Windows桌面、安装器及安卓检查依赖相应平台工具。Windows相关脚本使用已有 Windows／WSL 工具和隔离数据；Android构建需要对应SDK／JDK、工具缓存及发布签名。源码中不包含个人签名和本机构建材料。
 
-完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。本版安卓验证范围见[版本验证记录](docs/V1.15.2.md)。macOS与Linux可在具备依赖的环境中运行源码。
+完整命令、离线构建参数及验证环境见[构建与验证文档](docs/BUILDING.md)。本版安卓验证范围见[版本验证记录](docs/V1.15.3.md)。macOS与Linux可在具备依赖的环境中运行源码。
 
 ## 文档与贡献
 

@@ -40,6 +40,7 @@ import attachmentArt from '../assets/assistant-attachments.webp'
 
 const props=withDefaults(defineProps<{mode?:AiMode;androidWorkspace?:boolean}>(),{mode:'daily'})
 const route=useRoute(),router=useRouter()
+const emit=defineEmits<{'android-create-ready':[ready:boolean]}>()
 const androidChat=computed(()=>props.androidWorkspace&&route.path==='/assistant/chat')
 const androidList=computed(()=>props.androidWorkspace&&!androidChat.value)
 const writeMode=ref<WriteMode>('approve')
@@ -108,6 +109,9 @@ watch(generation,(id,previous)=>{
 const reviewPages=ref<Record<string,number>>({})
 const reviewPageSize=12
 const listening=ref(false)
+watch(()=>route.path==='/assistant'&&!busy.value&&!reading.value&&!listening.value&&!!support.value?.available,value=>{
+ if(props.androidWorkspace)emit('android-create-ready',value)
+},{immediate:true})
 let fileBatch=0
 const attachmentService=computed(()=>{
  const selected=profile.value
@@ -359,7 +363,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
  <AndroidConversationList v-if="androidList" :conversations="conversations" :loading="loading"
   :available="!!support?.available" :locked="busy||reading||listening" :error="error" :notice="notice"
   :can-clear="!loading&&!!support?.available&&!pending&&(!!conversations.length||!!error)"
-  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @create="openAndroidChat()" @remove="removeConversation" @clear="clear"/>
+  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @remove="removeConversation" @clear="clear"/>
  <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
   <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>

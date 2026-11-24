@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {CalendarDays,Check,ChevronDown,ChevronLeft,ChevronRight,ChevronUp,MessageCircle} from 'lucide-vue-next'
-import {businessRevision,messageOf,state,today as deviceToday} from '../store'
+import {CalendarDays,Check,ChevronDown,ChevronLeft,ChevronRight,ChevronUp,Ellipsis,MessageCircle,Pencil,Trash2} from 'lucide-vue-next'
+import {api,businessRevision,load,loadError,messageOf,reloadAfterExternalChange,state,today as deviceToday} from '../store'
 import {monthCells,monthMove,validDate} from '../lib/calendar'
-import {runUiAction,uiBusy,uiPending,uiMessage} from '../lib/ui-actions'
+import {confirmAction} from '../lib/confirm'
+import {getUiContext,runUiAction,uiBusy,uiError,uiPending,uiMessage,uiReceipt} from '../lib/ui-actions'
+import Modal from '../components/Modal.vue'
 import QuantitySheet from '../components/QuantitySheet.vue'
 import {addDays,markedDates,monthTitle,needsAttention,newPurchasePrompt,onSchedule,readTimeline,shortDate,weekDays,weekday} from './timeline'
 import type {HistoryEntry} from './timeline'
 import type {Item,Reminder} from '../types'
 
 const route=useRoute(),router=useRouter()
+const emit=defineEmits<{'android-calendar-context':[context:{date:string;range:'day'|'week'}]}>()
 const today=computed(()=>state.value.today||deviceToday())
 const active=computed(()=>route.path==='/reminders')
 const selected=ref(validDate(route.query.date)?route.query.date:today.value)
@@ -26,6 +29,10 @@ const records=ref<HistoryEntry[]>([]),recordDates=ref<string[]>([]),monthDates=r
 const expanded=ref(new Set<string>())
 const historyError=ref(''),markersError=ref(''),operationError=ref(''),loading=ref(false)
 const quantity=ref<Item>()
+const menuId=ref(0),deleting=ref(false)
+const remindersById=computed(()=>new Map(state.value.reminders.map(task=>[task.id,task])))
+const menuTask=computed(()=>remindersById.value.get(menuId.value))
+let press:{pointer:number;x:number;y:number;timer:number}|undefined,suppressedClick=0
 let recordRequest=0,markerRequest=0,lastRange=''
 const labels={created:'新增',consume:'用掉',archive:'移除',restock:'补货'}
 const marked=computed(()=>markedDates(state.value.items,state.value.reminders,[...monthDates.value,...recordDates.value],today.value))
@@ -71,6 +78,9 @@ watch(()=>route.fullPath,()=>{
  if(validDate(route.query.date))scope.value=route.query.range==='week'?'week':'day'
  if(route.query.view==='calendar')calendarOpen.value=true
 })
+watch([active,selected,scope],([visible,date,range])=>{
+ if(visible)emit('android-calendar-context',{date,range})
+},{immediate:true})
 
 async function loadRecords(){
  const token=++recordRequest
@@ -114,6 +124,58 @@ const visibleGroups=computed(()=>scope.value==='day'?groups.value:groups.value.f
 const hasContent=computed(()=>visibleGroups.value.some(group=>group.tasks.length||group.attention.length||group.records.length))
 function itemLink(id:number){return {path:'/items/'+id,query:{source:'reminders',...routeQuery()}}}
 function editLink(task:Reminder){return {path:'/reminders/edit',query:{...routeQuery(),edit:String(task.id)}}}
+function openTaskMenu(id:number){
+ if(active.value&&remindersById.value.has(id)&&!deleting.value)menuId.value=id
+}
+function stopPress(event?:PointerEvent){
+ if(!press||event&&event.pointerId!==press.pointer)return
+ window.clearTimeout(press.timer);press=undefined
+}
+function startPress(event:PointerEvent,id:number){
+ if(event.button!==0||!event.isPrimary||!remindersById.value.has(id)||(event.target instanceof Element&&event.target.closest('button')))return
+ stopPress();suppressedClick=0
+ press={pointer:event.pointerId,x:event.clientX,y:event.clientY,timer:window.setTimeout(()=>{
+  stopPress();suppressedClick=id;openTaskMenu(id)
+ },500)}
+}
+function movePress(event:PointerEvent){
+ if(press&&event.pointerId===press.pointer&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>=10)stopPress(event)
+}
+function contextTask(event:MouseEvent,id:number){
+ if(!remindersById.value.has(id)||(event.target instanceof Element&&event.target.closest('button')))return
+ event.preventDefault();stopPress()
+ suppressedClick=id;openTaskMenu(id)
+}
+function stopHeldClick(event:MouseEvent,id:number){
+ if(suppressedClick!==id||event.detail===0||event.target instanceof Element&&event.target.closest('button'))return
+ suppressedClick=0;event.preventDefault();event.stopPropagation()
+}
+watch(active,value=>{if(!value){stopPress();menuId.value=0;suppressedClick=0}})
+onBeforeUnmount(()=>stopPress())
+function editFromMenu(){
+ const task=menuTask.value
+ menuId.value=0
+ if(task)void router.push(editLink(task))
+}
+async function deleteFromMenu(){
+ const task=menuTask.value
+ if(!task||deleting.value||uiBusy.value||uiPending.value)return
+ deleting.value=true;operationError.value='';menuId.value=0
+ try{
+  const {generation}=await getUiContext();await nextTick()
+  if(!active.value)return
+  const scope=task.period_unit==='none'?'完成记录':'后续安排和完成记录'
+  if(!await confirmAction({title:'删除待办',message:`删除「${task.name}」及其${scope}？此操作无法撤销。`,confirmText:'删除待办',danger:true}))return
+  if((await getUiContext()).generation!==generation||remindersById.value.get(task.id)?.name!==task.name)throw new Error('待办已变化，请重新核对。')
+  try{await api('/reminders/'+task.id,'DELETE');await load()}
+  catch(failure){
+   await reloadAfterExternalChange()
+   if(loadError.value||remindersById.value.has(task.id))throw failure
+  }
+  uiReceipt.value=null;uiError.value='';uiMessage.value='待办已删除'
+ }catch(failure){operationError.value=messageOf(failure)}
+ finally{deleting.value=false}
+}
 function dueLabel(item:Item,date:string){
  if(item.due_date===date)return '当天到期'
  if(date!==today.value||!item.attention||!item.due_date)return ''
@@ -193,11 +255,14 @@ function purchase(amount:number){
     <div class="android-day-content">
      <section v-if="group.tasks.length" class="android-group">
       <h3>待办</h3>
-      <div v-for="task in group.tasks" :key="task.key" class="android-row">
+      <div v-for="task in group.tasks" :key="task.key" class="android-row android-task-row"
+       @pointerdown="startPress($event,task.id)" @pointermove="movePress" @pointerup="stopPress" @pointercancel="stopPress" @pointerleave="stopPress"
+       @click.capture="stopHeldClick($event,task.id)" @contextmenu="contextTask($event,task.id)">
        <button v-if="!task.done" class="android-check" type="button" :disabled="uiBusy||!!uiPending" :aria-label="'完成'+task.name" @click="complete(task.id)"><span/></button>
        <span v-else class="android-check completed" aria-label="已完成"><Check :size="15"/></span>
        <RouterLink v-if="task.editable" :to="editLink(task.editable)" class="android-row-copy"><strong>{{task.name}}</strong><small>{{task.scheduled<group.date?'已逾期 · '+shortDate(task.scheduled):task.time}}<template v-if="task.done"> · 已完成</template></small></RouterLink>
        <div v-else class="android-row-copy"><strong>{{task.name}}</strong><small>{{task.time}} · 已完成<template v-if="task.completedDate&&task.completedDate!==group.date">于 {{shortDate(task.completedDate)}}</template></small></div>
+       <button v-if="remindersById.has(task.id)" class="android-icon android-task-more" type="button" :aria-label="'更多操作：'+task.name" @click="openTaskMenu(task.id)"><Ellipsis :size="18" aria-hidden="true"/></button>
       </div>
      </section>
      <section v-if="group.attention.length" class="android-group">
@@ -221,5 +286,12 @@ function purchase(amount:number){
   <p v-else-if="!historyError" class="android-empty" role="status">{{loading?'正在读取记录…':scope==='week'?'这周还没有安排或记录。':'这天还没有待办或记录。'}}</p>
   <RouterLink class="android-assist-link" :to="{path:'/assistant',query:{prompt:scope==='week'?'请帮我安排 '+week[0]+' 至 ' +weekEnd+' 的家庭待办。':'请帮我安排 '+selected+' 的家庭待办。'}}"><MessageCircle :size="17" aria-hidden="true"/>让助手安排</RouterLink>
   <QuantitySheet v-if="active&&quantity" :item="state.items.find(item=>item.id===quantity?.id)||quantity" mode="restock" @close="quantity=undefined" @purchase="purchase"/>
+  <Modal v-if="active&&menuTask" title="待办操作" @close="menuId=0">
+   <p class="android-note">{{menuTask.name}}</p>
+   <div class="android-task-actions">
+    <button type="button" class="button secondary" @click="editFromMenu"><Pencil :size="17" aria-hidden="true"/>编辑</button>
+    <button type="button" class="button danger-quiet" :disabled="deleting||uiBusy||!!uiPending" @click="deleteFromMenu"><Trash2 :size="17" aria-hidden="true"/>删除</button>
+   </div>
+  </Modal>
  </div>
 </template>

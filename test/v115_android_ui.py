@@ -61,13 +61,31 @@ BRIDGE = '''
  const wrap=(body,status=200)=>({status,content:JSON.stringify(body)})
  window.Capacitor.nativePromise=async(plugin,method,options)=>{
   if(plugin!=='Household'||method!=='request')return original(plugin,method,options)
+  if(options.path==='/ui/actions'&&options.body?.action==='save_item'){
+   if(mock.failQuickOnce){mock.failQuickOnce=false;return wrap({error:'合成保存失败'},422)}
+   if(mock.loseQuickOnce){
+    mock.loseQuickOnce=false
+    const committed=await original(plugin,method,options)
+    if(committed.status<400)throw new Error('Synthetic committed response lost')
+    return committed
+   }
+  }
   if(options.path.startsWith('/timeline?')){
    const range=new URLSearchParams(options.path.split('?')[1]),entries=[
     {key:'old:1',kind:'consume',id:1,name:'合成纸巾',date:'2026-10-31',time:'18:20',detail:'用掉 1 包'},
     {key:'old:2',kind:'archive',id:1,name:'合成纸巾',date:'2026-10-31',time:'19:20',detail:'归档物品'}
-   ].filter(row=>row.date>=range.get('from')&&row.date<=range.get('to'))
-   return wrap({today:'2026-11-23',dates:[...new Set(entries.map(row=>row.date))],
-    entries:range.get('view')==='markers'?[]:entries})
+   ]
+   if(mock.includeReminderHistory){
+    const response=await forward('/api/v1/backup')
+    const {data}=await response.json()
+    const names=new Map(data.reminders.map(row=>[row.id,row.name]))
+    for(const row of data.reminder_logs){
+     if(names.has(row.reminder_id))entries.push({key:'reminder:'+row.id,kind:'completed',id:row.reminder_id,name:names.get(row.reminder_id),date:row.scheduled_date,time:'09:00',completedDate:'2026-11-23'})
+    }
+   }
+   const matching=entries.filter(row=>row.date>=range.get('from')&&row.date<=range.get('to'))
+   return wrap({today:'2026-11-23',dates:[...new Set(matching.map(row=>row.date))],
+    entries:range.get('view')==='markers'?[]:matching})
   }
   if(options.path==='/state'){
    const response=await forward('/api/v1/state'),body=await response.json()
@@ -130,12 +148,14 @@ try{
  if(capture){
   document.body.style.margin='0'
   frame.style.border='0'
+  await viewport(393,873,false)
   if(capture==='month')doc().querySelector('.android-calendar-title').click()
-  if(capture==='items'){tab('物品').click();await wait(()=>doc().querySelector('.android-stock-row'),'物品页')}
+  if(capture==='items'||capture==='quick-item'){tab('物品').click();await wait(()=>doc().querySelector('.android-stock-row'),'物品页')}
+  if(capture==='quick-item')await pick('新增物品')
+  if(capture==='quick-reminder')await pick('新增待办')
   if(capture==='chat'||capture==='keyboard'||capture==='answer'){
    clickLink('让助手安排')
    const field=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
-   await viewport(393,873,false)
    if(capture==='keyboard'){field.focus();await viewport(393,527,true)}
    if(capture==='answer'){
     win().__organizerMock.drafts.push({version:1,action:'ask',document:null,reply:'### 按使用频率收纳\n\n把**每天喝的茶**放在顺手的位置。\n\n1. 开封后密封，写上开封日期。\n2. 相同茶叶放在一起，快用完时再补。\n\n| 位置 | 放什么 |\n| --- | --- |\n| 上层 | 备用茶叶 |\n| 中层 | 常用茶和茶具 |'})
@@ -150,7 +170,7 @@ try{
  }
  check([...doc().querySelectorAll('.android-tabs a')].map(x=>x.textContent.trim()).join('/')==='待办/助手/物品','独立安卓三栏')
  check(!doc().querySelector('.android-today .android-topbar [aria-label=设置]'),'待办顶部无设置入口')
- check(!doc().querySelector('.app-header')&&!button('新增物品'),'没有桌面侧栏或手动新增')
+ check(!doc().querySelector('.app-header')&&!!button('新增待办'),'安卓使用独立的新增待办按钮')
  doc().querySelector('.android-group a.android-row-copy').click()
  const reminderNote=await wait(()=>doc().querySelector('dialog[open] textarea'),'待办编辑')
  input(reminderNote,'验证编辑已有待办')
@@ -379,6 +399,120 @@ try{
  frame.style.width='320px'
  await new Promise(resolve=>setTimeout(resolve,70))
  check(doc().documentElement.scrollWidth<=win().innerWidth,'320px 无页面横向溢出')
+ for(const [width,height] of [[320,710],[393,873],[700,350]]){
+  await viewport(width,height,false)
+  const plus=visibleControl(button('新增物品'),'物品＋ '+width)
+  check(plus.previousElementSibling===doc().querySelector('.android-tabs'),'新增独立于三栏 '+width)
+  for(const label of ['待办','助手','物品'])visibleControl(tab(label),'底栏 '+label+' '+width)
+ }
+ await viewport(393,873,false)
+ win().location.hash='#/items?q=合成茶叶'
+ await wait(()=>doc().querySelector('input[aria-label="搜索物品"]')?.value==='合成茶叶','测试来自助手的固定搜索参数')
+ input(doc().querySelector('input[aria-label="搜索物品"]'),'纸巾')
+ await wait(()=>doc().querySelector('.android-stock-row')?.textContent.includes('纸巾'),'用户调整搜索')
+ await pick('新增物品')
+ const quickForm=await wait(()=>doc().querySelector('dialog[open] .android-quick-form'),'物品底部表单')
+ check(quickForm.querySelectorAll('input').length===1&&quickForm.innerText.includes('默认 1 件'),'快捷物品只显示名称，默认 1 件')
+ const quickName=quickForm.querySelector('[name=name]')
+ input(quickName,'合成手动新增物品')
+ quickName.focus()
+ await viewport(393,527,true)
+ visibleControl(button('保存'),'键盘打开时仍可保存新增物品')
+ check(doc().querySelector('.android-bottom-bar').getBoundingClientRect().height===0,'键盘弹起收起底栏')
+ quickName.blur()
+ await viewport(393,873,false)
+ mock.failQuickOnce=true
+ await pick('保存')
+ await wait(()=>quickForm.innerText.includes('合成保存失败'),'保存失败反馈')
+ check(quickName.value==='合成手动新增物品','保存失败保留名称')
+ mock.loseQuickOnce=true
+ await pick('保存')
+ const checkRequest=await wait(()=>doc().querySelector('dialog[open] .pending-action-panel button'),'保存回应丢失，出现核对按钮')
+ checkRequest.click()
+ await wait(()=>!doc().querySelector('dialog[open]')&&doc().body.innerText.includes('物品已新增'),'核对成功从同一表单退出')
+ check(doc().querySelector('input[aria-label="搜索物品"]').value==='纸巾'&&doc().querySelector('.android-feed'),'核对保存后搜索和排序保留')
+ clickLink('查看物品')
+ await wait(()=>doc().querySelector('.android-item-summary')&&doc().querySelector('dialog[open] h2')?.textContent.includes('合成手动新增物品'),'成功提示能打开被筛选隐藏的新增物品')
+ hostBack()
+ await wait(()=>!doc().querySelector('dialog[open]'),'返回物品列表')
+ check(doc().querySelector('input[aria-label="搜索物品"]').value==='纸巾','查看新增物品后继续原筛选')
+ tab('待办').click()
+ await wait(()=>doc().querySelector('.android-today'),'回到日历')
+ await pick('回到今天')
+ doc().querySelector('.android-calendar-title').click()
+ const chooseCalendarDate=async date=>{
+  const day=await wait(()=>[...doc().querySelectorAll('.android-month-grid button')].find(node=>node.getAttribute('aria-label')?.startsWith(date)),date)
+  day.click()
+ }
+ await chooseCalendarDate('2026-11-21')
+ tab('物品').click()
+ await wait(()=>doc().querySelector('.android-inventory-meta'),'切出日历')
+ tab('待办').click()
+ await wait(()=>button('新增待办'),'回到保留日期的待办')
+ await pick('新增待办')
+ const dateField=()=>doc().querySelector('dialog[open] input[name=due_date]')
+ await wait(dateField,'快捷待办日期字段')
+ check(dateField().value==='2026-11-21','切回待办仍以日历选中日作为新增默认日期')
+ hostBack()
+ await wait(()=>!doc().querySelector('dialog[open]'),'系统返回关闭新增表单')
+ check(doc().querySelector('.android-week [aria-pressed=true]').getAttribute('aria-label').startsWith('2026-11-21'),'取消新增保留原日')
+ await pick('新增待办')
+ const quickTaskName=()=>doc().querySelector('dialog[open] input[name=name]')
+ input(await wait(quickTaskName,'待办名称字段'),'合成快捷过去待办')
+ check(!doc().querySelector('dialog[open] details').open,'提醒、重复和备注默认折叠')
+ await pick('保存')
+ const taskRow=name=>[...doc().querySelectorAll('.android-task-row')].find(row=>row.textContent.includes(name))
+ const past=await wait(()=>taskRow('合成快捷过去待办'),'过去日期待办已新增')
+ const dispatchTouch=(element,type,y)=>element.dispatchEvent(new (win().PointerEvent)(type,{
+  bubbles:true,cancelable:true,pointerType:'touch',pointerId:7,isPrimary:true,button:0,clientX:50,clientY:y
+ }))
+ const pastTitle=past.querySelector('.android-row-copy')
+ const dayRoute=win().location.hash
+ dispatchTouch(pastTitle,'pointerdown',100);dispatchTouch(pastTitle,'pointermove',135)
+ await pause(560);dispatchTouch(pastTitle,'pointerup',135)
+ check(!doc().querySelector('dialog[open]'),'滑动取消待办长按')
+ dispatchTouch(pastTitle,'pointerdown',100)
+ await wait(()=>doc().querySelector('dialog[open] .android-task-actions'),'长按打开待办操作')
+ dispatchTouch(pastTitle,'pointerup',100)
+ const proceeded=pastTitle.dispatchEvent(new (win().MouseEvent)('click',{bubbles:true,cancelable:true,detail:1}))
+ check(!proceeded&&win().location.hash===dayRoute,'长按后的点击被拦截，不再打开编辑')
+ await pick('删除')
+ const confirm=await wait(()=>doc().querySelector('dialog[open] .confirmation-copy'),'删除先确认')
+ check(confirm.innerText.includes('合成快捷过去待办'),'在确认中显示目标待办名称')
+ await pick('取消')
+ check(!!taskRow('合成快捷过去待办'),'取消删除保留原任务')
+ await pick('更多操作：合成快捷过去待办')
+ await pick('删除');await wait(()=>button('删除待办'),'删除确认按钮');await pick('删除待办')
+ await wait(()=>!taskRow('合成快捷过去待办'),'一次性待办已删除')
+ doc().querySelector('.android-calendar-title').click()
+ await wait(()=>doc().querySelector('[aria-label="2026-11-21"]'),'删除后移除过去日期的记录标记')
+ checks.push('删除一次性待办后移除日期标记')
+ await chooseCalendarDate('2026-11-21')
+ await pick('看整周')
+ mock.includeReminderHistory=true
+ await pick('新增待办')
+ input(await wait(quickTaskName,'周期待办名称'),'合成快捷周期待办')
+ input(dateField(),'2026-11-28')
+ doc().querySelector('dialog[open] details summary').click()
+ const cycle=doc().querySelector('dialog[open] select[name=period_unit]')
+ cycle.value='week';cycle.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+ await pick('保存')
+ const repeating=await wait(()=>taskRow('合成快捷周期待办'),'调整日期后跳到未来周')
+ check(win().location.hash.includes('date=2026-11-28')&&win().location.hash.includes('range=week'),'改日期后沿用周视图')
+ repeating.querySelector('button.android-check').click()
+ await wait(()=>taskRow('合成快捷周期待办')?.querySelector('.completed'),'收到真实完成回执与历史')
+ await wait(()=>doc().querySelector('.operation-toast')?.innerText.includes('已完成本次'),'周期完成后列表已刷新')
+ check(!doc().querySelector('dialog[open]'),'勾选周期待办不打开长按菜单')
+ const completedMenu=taskRow('合成快捷周期待办').querySelector('.android-task-more')
+ visibleControl(completedMenu,'已完成待办的更多按钮').click()
+ await wait(()=>doc().querySelector('dialog[open] .android-task-actions'),'已完成待办也可打开操作菜单')
+ await pick('删除')
+ await wait(()=>doc().querySelector('dialog[open] .confirmation-copy')?.innerText.includes('后续安排和完成记录'),'周期删除说明覆盖后续与完成记录')
+ await pick('删除待办')
+ await wait(()=>!taskRow('合成快捷周期待办'),'删除周期待办刷新完成记录')
+ doc().querySelector('.android-calendar-title').click()
+ await wait(()=>doc().querySelector('[aria-label="2026-11-28"]'),'周期完成记录移除后刷新月历标记')
+ checks.push('新增、长按、取消、完成和删除完整通过')
  result.textContent=JSON.stringify({passed:true,checks})
 }catch(error){result.textContent=JSON.stringify({passed:false,checks,error:String(error.stack||error)})}
 </script></html>
@@ -425,10 +559,15 @@ def main():
             tea = [row for row in client.call('/state')['items'] if row['name']=='合成茶叶']
             assert len(tea)==1 and tea[0]['quantity']==2 and tea[0]['unit']=='罐' and tea[0]['category']=='茶饮试验'
             assert any(row['note']=='验证编辑已有待办' for row in client.call('/state')['reminders'])
+            backup = client.call('/backup')['data']
+            added = [row for row in backup['items'] if row['name']=='合成手动新增物品']
+            assert len(added)==1 and added[0]['quantity']==1 and added[0]['unit']=='件' and not added[0]['purchased_date']
+            assert all(not row['name'].startswith('合成快捷') for row in backup['reminders'])
+            assert not any(row['scheduled_date']=='2026-11-28' for row in backup['reminder_logs'])
             if os.environ.get('HOME_INVENTORY_V115_SCREENSHOTS')=='1':
-                folder=ROOT/'.release/v1152-visual'
+                folder=ROOT/'.release/v1153-visual'
                 folder.mkdir(exist_ok=True)
-                for view in ('today','items','chat','keyboard','answer'):
+                for view in ('today','items','chat','keyboard','answer','quick-item','quick-reminder'):
                     target=folder/(view+'.png')
                     path=subprocess.check_output(['wslpath','-w',str(target)],text=True).strip()
                     run=chrome_run(['--headless=new','--disable-gpu','--no-proxy-server',

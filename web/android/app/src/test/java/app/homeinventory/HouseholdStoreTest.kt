@@ -129,6 +129,32 @@ class HouseholdStoreTest {
         val bad=call("/reminders","POST",obj("name" to "极端间隔","due_date" to due,"period_unit" to "year","period_interval" to 100000),201).getLong("id")
         val before=backupData();call("/reminders/$bad/complete","POST",status=422);assertEquals(before,backupData())
     }
+    @Test fun quickFormsKeepDefaultItemValuesAndDeleteRecurringHistory(){
+        fun quick(action:String,values:JSONObject):Long {
+            val current=call("/ui/context")
+            val request=obj("request_id" to "test_$action","generation" to current.getString("generation"),
+                "revision" to current.getString("revision"),"action" to action,"ids" to JSONArray(),"values" to values)
+            val receipt=call("/ui/actions","POST",request)
+            assertEquals(receipt.toString(),call("/ui/actions","POST",request).toString())
+            return receipt.getJSONArray("results").getJSONObject(0).getLong("id")
+        }
+        val itemId=quick("save_item",obj("name" to "快捷登记","quantity" to 1,"unit" to "件"))
+        val stored=rows().objects().single()
+        assertEquals(itemId,stored.getLong("id"))
+        assertEquals(1.0,stored.getDouble("quantity"),0.0)
+        assertEquals("件",stored.getString("unit"))
+        assertNull(stored.value("purchased_date"))
+        val day="2026-11-28"
+        val reminderId=quick("save_reminder",obj("name" to "快捷周期待办","due_date" to day,"period_unit" to "week","period_interval" to 1,"reminder_time" to "09:00"))
+        call("/reminders/$reminderId/complete","POST")
+        val timeline="/timeline?from=$day&to=$day"
+        assertEquals(listOf(day),call(timeline).getJSONArray("dates").values())
+        call("/reminders/$reminderId","DELETE")
+        assertEquals(0,store.state().getJSONArray("reminders").length())
+        assertEquals(0,store.backup().getJSONObject("data").getJSONArray("reminder_logs").length())
+        assertEquals(0,call(timeline).getJSONArray("dates").length())
+        assertEquals(1,rows().length())
+    }
     @Test fun corruptRestoreAndForeignKeysRollbackEverything(){
         item();val before=backupData()
         val invalid=store.backup();invalid.getJSONObject("data").getJSONArray("items").getJSONObject(0).put("tags_json","null")

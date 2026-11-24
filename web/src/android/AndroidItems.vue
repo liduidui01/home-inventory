@@ -59,14 +59,17 @@ function applyView(){
  }catch{/* Apply to current session. */}
 }
 function stringValue(value:unknown){return typeof value==='string'?value:''}
-watch(()=>route.fullPath,()=>{
+watch(()=>route.fullPath,(_path,previous)=>{
  if(!active.value)return
- if(typeof route.query.q==='string'){query.value=route.query.q;showSearch.value=true}
- if(typeof route.query.category==='string')category.value=route.query.category
- if(typeof route.query.location==='string')location.value=route.query.location
+ const from=previous?router.resolve(previous):undefined
+ const sameInventory=!!from&&/^\/items(?:\/\d+(?:\/edit)?)?$/.test(from.path)
+ const incoming=(key:string)=>!sameInventory||from?.query[key]!==route.query[key]
+ if(incoming('q')&&typeof route.query.q==='string'){query.value=route.query.q;showSearch.value=true}
+ if(incoming('category')&&typeof route.query.category==='string')category.value=route.query.category
+ if(incoming('location')&&typeof route.query.location==='string')location.value=route.query.location
  const key=stringValue(route.query.scope) as Scope
- if(Object.prototype.hasOwnProperty.call(scopeLabels,key))scope.value=key
- if(route.query.state||route.query.empty)legacy.value={state:stringValue(route.query.state),empty:stringValue(route.query.empty)}
+ if(incoming('scope')&&Object.prototype.hasOwnProperty.call(scopeLabels,key))scope.value=key
+ if((incoming('state')||incoming('empty'))&&(route.query.state||route.query.empty))legacy.value={state:stringValue(route.query.state),empty:stringValue(route.query.empty)}
  error.value=''
 },{immediate:true})
 watch([query,category,location,scope,mode,sorting],()=>{limit.value=30})
