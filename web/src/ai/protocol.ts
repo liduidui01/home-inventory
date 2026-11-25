@@ -121,7 +121,7 @@ function parseDocument(raw:unknown,mode:AiMode):AiImportDocument{
  }
  for(const reminder of reminders){
   if(!object(reminder))invalid();keys(reminder,reminderFields)
-  if(!text(reminder.name)||!text(reminder.due_date))invalid()
+  if(!text(reminder.name)||reminder.due_date!=null&&typeof reminder.due_date!=='string')invalid()
   organizerRow(reminder)
  }
  for(const list of lists){

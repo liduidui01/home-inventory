@@ -20,6 +20,13 @@ internal class HouseholdUiActions(private val store:HouseholdStore) {
             "move","categorize"->{val field=if(action=="move")"location"else"category";require(v.value(field) is String){"请选择目标"};op="update";setOf(field)}
             "archive","restore"->emptySet()
             "complete"->{resource="reminders";emptySet()}
+            "reorder_reminder"->{
+                val anchor=v.value("anchor")
+                val due=v.value("date")
+                require(ids.length()==1&&(anchor is Int||anchor is Long)&&(anchor as Number).toLong()>0&&due is String&&v.value("position") in setOf("before","after")){"请选择待办的新位置"}
+                store.date(due)
+                resource="reminders";op="reorder";setOf("anchor","date","position")
+            }
             else->throw IllegalArgumentException("不支持的直接操作")
         }
         require(v.keys().asSequence().all{it in fields}){"操作字段不正确"}
@@ -46,8 +53,14 @@ internal class HouseholdUiActions(private val store:HouseholdStore) {
         val r=HouseholdStore.json("version" to 1,"request_id" to rid,"request_hash" to hash,"generation" to gen,"status" to "committed","results" to JSONArray().put(result),"can_undo" to false);store.putLocal("ui:form:$rid",r.toString());store.exec("DELETE FROM local_state WHERE key IN (SELECT key FROM local_state WHERE key LIKE 'ui:form:%' ORDER BY rowid DESC LIMIT -1 OFFSET 64)");r
     }
     fun commit(d:JSONObject):JSONObject=store.transaction {
-        if(d.optString("action") in setOf("save_item","save_reminder","save_list"))return@transaction save(d)
-        val ops=plan(d);val rid=d.optString("request_id");val gen=d.optString("generation")
+        val action=d.optString("action");val rid=d.optString("request_id");val gen=d.optString("generation")
+        val newReminder=action=="save_reminder"&&d.optJSONArray("ids")?.length()==0
+        if(action in setOf("save_item","save_reminder","save_list")&&(!newReminder||store.local("ui:form:$rid")!=null))return@transaction save(d)
+        val ops=if(newReminder){
+            require(d.keys().asSequence().all{it in setOf("request_id","generation","revision","action","ids","values")}){"表单包含不支持的字段"}
+            val values=d.optJSONObject("values")?:throw IllegalArgumentException("表单数据不正确")
+            JSONArray().put(HouseholdStore.json("resource" to "reminders","action" to "create","values" to values))
+        }else plan(d)
         if(store.local("ui:form:$rid")!=null)throw AiActionException("UI_REQUEST_CONFLICT","请求编号已用于其他操作")
         val request=HouseholdStore.json("version" to 4,"generation" to gen,"request_id" to rid,"operations" to ops)
         if(store.local("ui:household:$rid")!=null){tools.commit(request);return@transaction receipt(rid,gen)}

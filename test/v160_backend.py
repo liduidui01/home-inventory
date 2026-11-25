@@ -38,17 +38,17 @@ def migration():
             before={t:db.execute('SELECT * FROM '+t).fetchall() for t in tables}
             columns={t:[r[1] for r in db.execute('PRAGMA table_info('+t+')')] for t in tables}
         status=cli(directory,'status')
-        check(status['ok'] and status['data']['schema']==4,'schema3 household migrates in place to schema4')
+        check(status['ok'] and status['data']['schema']==5,'schema 3 household migrates in place to schema 5')
         with sqlite3.connect(directory/'household.db') as db:
             check(before=={t:db.execute('SELECT '+','.join(columns[t])+' FROM '+t).fetchall() for t in tables},'migration preserves every original column, ID, relation and check')
             check(db.execute('SELECT kind,scene FROM lists').fetchone()==('outing','custom') and db.execute('SELECT slot FROM list_entries').fetchone()==(None,),'legacy lists receive only outing/custom and null slot defaults')
-        check(cli(directory,'status')['ok'],'reopening schema4 is idempotent')
+        check(cli(directory,'status')['ok'],'reopening schema 5 is idempotent')
 
 def run(url,directory):
     c=api.Client(url)
     full=lambda:c.call('/backup')
     lists=lambda:c.state()['lists']
-    check(c.call('/health')['schema']==4 and full()['version']==4,'health and whole backup advertise schema4/version4')
+    check(c.call('/health')['schema']==5 and full()['version']==4,'schema 5 can export version 4 snapshots')
     item=c.call('/items',{'name':'衬衫','quantity':2,'tags':['上身']},status=201)['id']
     pants=c.call('/items',{'name':'长裤','quantity':1,'tags':['下身']},status=201)['id']
     outgoing=c.call('/lists',{'name':'旧接口清单'},status=201)['id']
@@ -130,7 +130,7 @@ def run(url,directory):
     undone=cli(directory,'undo',expected_revision=cli(directory,'status')['data']['revision'])
     check(undone['ok'] and full()['data']==original['data'],'one-step recovery restores exact typed family state')
     caps=cli(directory,'capabilities')['data']
-    check(caps['schema']==4 and caps['backup_versions']==[1,2,3,4],'private sync capabilities advertise readable version4 snapshots')
+    check(caps['schema']==5 and caps['backup_versions']==[1,2,3,4,5],'private sync capabilities advertise compatible snapshot formats')
 
 if __name__=='__main__':
     migration()

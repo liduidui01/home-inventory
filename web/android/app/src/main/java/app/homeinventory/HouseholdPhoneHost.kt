@@ -247,15 +247,17 @@ internal class HouseholdPhoneHost(
         }
         val remote = store.phonePeer(device, credential)
         return when (action) {
-            "capabilities" -> json("snapshot_versions" to JSONArray(listOf(4)), "schema" to 4, "max_frame" to HouseholdSync.MAX_FRAME)
+            "capabilities" -> json("snapshot_versions" to JSONArray(listOf(4,5)), "schema" to 5, "max_frame" to HouseholdSync.MAX_FRAME)
             "pull" -> {
-                require(body.optInt("snapshot_version") == 4) { "请升级应用后同步新版家庭数据" }
-                json("snapshot" to store.phoneSnapshot(device, credential), "source" to name)
+                val version=body.optInt("snapshot_version")
+                val snapshot=store.phoneSnapshot(device, credential)
+                require(version in 4..5 && snapshot.getInt("version")<=version) { "请升级接收设备后同步新版待办数据" }
+                json("snapshot" to snapshot, "source" to name)
             }
             "push" -> {
                 val id = transferId(body)
                 val snapshot = body.getJSONObject("snapshot")
-                require(snapshot.optInt("version") == 4) { "请升级应用后同步新版家庭数据" }
+                require(snapshot.optInt("version") in 4..5) { "请升级应用后同步新版家庭数据" }
                 store.phoneReceipt(device, credential, id)?.let {
                     require(it.getString("hash") == HouseholdStore.sha(snapshot.toString())) { "传输编号已用于其他数据" }
                     return it

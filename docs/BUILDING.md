@@ -45,19 +45,23 @@ npm --prefix web run build
 
 测试使用临时空库，不连接工作数据。浏览器测试使用 WSL 中已安装的 Windows Chrome 和独立临时配置，结果在 `/tmp/household-browser.html` 与 `/tmp/household-browser.png`。
 
+## v1.17.0 待办和跨页面体验
+
+`python3 test/v117_workflows.py` 验证受回执保护的新增、排序、完成、撤销和备份预检。`python3 test/v117_browser.py` 检查桌面正常入口。`npm --prefix web run build:android` 后运行 `python3 test/v115_android_ui.py`，验证安卓触控、日历、待办、助手与物品流程。部署相关验证及范围见 [v1.17.0](V1.17.0.md)。
+
 ## v1.16.0 状态变化与性能
 
 用 `python3 test/v115_android_ui.py` 检查最终安卓界面及冷启动回执。用 `python3 test/windows_desktop.py` 验证实际 Windows CEF 交互。性能对照用 `python3 test/ui_performance.py --items 5000 --output .release/motion.json`，可通过 `--web-assets` 指定从旧标签归档的前端目录，在相同宿主和合成数据下比较。设备和采样范围见 [v1.16.0](V1.16.0.md)。
 
 ## 安卓安装包
 
-使用 `dist/v1.16.0/家中物品-安装包-Android-arm64-v8a-v1.16.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.17.0/家中物品-安装包-Android-arm64-v8a-v1.17.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.16.0/家中物品-安装包-Windows-x64-v1.16.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.17.0/家中物品-安装包-Windows-x64-v1.17.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 

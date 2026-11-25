@@ -27,7 +27,7 @@ class Store
         $this->db=new PDO('sqlite:'.$directory.'/household.db',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
         $this->db->exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000');
         $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
-        if($version>4)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
+        if($version>5)throw new \RuntimeException('数据库版本较新，请使用匹配的应用版本');
         if($version===0)$this->transaction(function(){
             $this->db->exec(file_get_contents(__DIR__.'/schema.sql'));
             $this->run("INSERT INTO settings VALUES('family_name','我的家')");
@@ -46,6 +46,10 @@ class Store
         $version=(int)$this->db->query('PRAGMA user_version')->fetchColumn();
         if($version<4)$this->transaction(function(){
             $this->db->exec("ALTER TABLE lists ADD COLUMN kind TEXT NOT NULL DEFAULT 'outing'; ALTER TABLE lists ADD COLUMN scene TEXT DEFAULT 'custom'; ALTER TABLE list_entries ADD COLUMN slot TEXT; PRAGMA user_version=4");
+        });
+        if($version<5)$this->transaction(function(){
+            if(!in_array('sort_order',array_column($this->all("PRAGMA table_info(reminders)"),'name'),true))$this->db->exec('ALTER TABLE reminders ADD COLUMN sort_order INTEGER CHECK(sort_order>=0)');
+            $this->db->exec('PRAGMA user_version=5');
         });
         // Local authorization and recovery state never enters a family export.
         $this->db->exec('CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
@@ -96,7 +100,7 @@ class Store
             $i['daily_cost']=$i['price']!==null&&$i['purchased_date']&&$i['purchased_date']<=$todayText?round((float)$i['price']/max(1,1-(int)$days($i['purchased_date'])),2):null;
         }unset($i);
         $metadata=$this->all('SELECT * FROM metadata ORDER BY kind,id');foreach($metadata as &$m){$m['fields']=$this->jsonArray($m['fields_json'],'分类字段');$m['custom_fields']=$this->jsonArray($m['custom_fields_json'],'分类自定义字段');unset($m['fields_json'],$m['custom_fields_json']);}unset($m);
-        $reminders=$this->all('SELECT * FROM reminders ORDER BY done,due_date,id');foreach($reminders as &$r){$r['days_left']=$days($r['due_date']);$r['attention']=!$r['done']&&$r['days_left']<=$r['reminder_days'];}unset($r);
+        $reminders=$this->all('SELECT * FROM reminders ORDER BY done,due_date,id');foreach($reminders as &$r){$r['days_left']=$days($r['due_date']);$r['attention']=!$r['done']&&$r['days_left']!==null&&$r['days_left']<=$r['reminder_days'];}unset($r);
         $entries=[];
         foreach($this->all('SELECT e.*,i.location,i.quantity AS available,i.unit,i.archived_at FROM list_entries e LEFT JOIN items i ON i.id=e.item_id ORDER BY e.id') as $entry)$entries[$entry['list_id']][]=$entry;
         $lists=$this->all('SELECT * FROM lists ORDER BY id');foreach($lists as &$l)$l['entries']=$entries[$l['id']]??[];unset($l);
@@ -183,16 +187,30 @@ class Store
     }
     public function deleteMetadata(int $id):array{$this->run('DELETE FROM metadata WHERE id=?',[$id]);return ['deleted'=>true];}
     public function saveReminder(array $d,?int $id=null):array{
-        $name=$this->text($d,'name','事项名称');$date=$this->date($d['due_date']??null);if(!$date)throw new InvalidArgumentException('请选择提醒日期');$days=$this->integer($d['reminder_days']??7,0,'提前天数');$interval=$this->integer($d['period_interval']??1,1,'重复间隔');$unit=$d['period_unit']??'none';if(!in_array($unit,['none','day','week','month','year'],true))throw new InvalidArgumentException('重复周期不正确');
-        $note=$this->optionalText($d['note']??'','备注',null,false);$time=$this->reminderTime($d['reminder_time']??null);
-        if($id){if(!$this->one('SELECT id FROM reminders WHERE id=?',[$id]))throw new InvalidArgumentException('事项不存在');$this->run('UPDATE reminders SET name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=?,reminder_time=? WHERE id=?',[$name,$date,$days,$unit,$interval,$note,$time,$id]);}
+        $this->validateReminder($d);
+        $name=$this->text($d,'name','待办名称');$date=$this->date($d['due_date']??null)??'';
+        $days=$this->integer($d['reminder_days']??0,0,'提前天数');$interval=$this->integer($d['period_interval']??1,1,'重复间隔');$unit=$d['period_unit']??'none';
+        $note=$this->optionalText($d['note']??'','备注',null,false);$time=$this->reminderTime($d['reminder_time']??null,true);
+        if($id){if(!$this->one('SELECT id FROM reminders WHERE id=?',[$id]))throw new InvalidArgumentException('待办不存在');$this->run('UPDATE reminders SET sort_order=CASE WHEN due_date=? THEN sort_order END,name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=?,reminder_time=? WHERE id=?',[$date,$name,$date,$days,$unit,$interval,$note,$time,$id]);}
         else{$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)',[$name,$date,$days,$unit,$interval,$note,bin2hex(random_bytes(12)),$time]);$id=(int)$this->db->lastInsertId();}return ['id'=>$id];
+    }
+    private function reorderReminder(int $id,int $anchor,string $date,string $position):array{
+        $rows=$this->all('SELECT id,sort_order FROM reminders WHERE done=0 AND due_date=? ORDER BY sort_order IS NULL,sort_order,reminder_time,id',[$date]);
+        $ids=array_map('intval',array_column($rows,'id'));
+        if($id===$anchor||!in_array($id,$ids,true)||!in_array($anchor,$ids,true))throw new InvalidArgumentException('待办安排已变化，请刷新后重新移动');
+        $ordered=array_values(array_diff($ids,[$id]));
+        array_splice($ordered,array_search($anchor,$ordered,true)+($position==='after'?1:0),0,[$id]);
+        if($ordered!==$ids){
+            $old=array_column($rows,'sort_order','id');
+            foreach($ordered as $index=>$rowId)if($old[$rowId]!==$index)$this->run('UPDATE reminders SET sort_order=? WHERE id=?',[$index,$rowId]);
+        }
+        return ['id'=>$id];
     }
     public function completeReminder(int $id,array $d=[]):array{
         return $this->transaction(function()use($id,$d){$r=$this->one('SELECT * FROM reminders WHERE id=? AND done=0',[$id]);if(!$r)throw new InvalidArgumentException('事项不存在或已完成');$next=null;
             if(isset($d['renew_date'])){$next=$this->date($d['renew_date']);if(!$next||$next<=$r['due_date'])throw new InvalidArgumentException('续期日期应晚于原日期');$this->run('UPDATE reminders SET done=1 WHERE id=?',[$id]);$this->run('INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)',[$r['name'],$next,$r['reminder_days'],$r['period_unit'],$r['period_interval'],$r['note'],$r['series_id'],$r['reminder_time']]);}
             elseif($r['period_unit']==='none')$this->run('UPDATE reminders SET done=1 WHERE id=?',[$id]);
-            else{$next=self::nextDate(max($r['due_date'],date('Y-m-d')),$r['period_unit'],(int)$r['period_interval']);$this->run('UPDATE reminders SET due_date=? WHERE id=?',[$next,$id]);}
+            else{$next=self::nextDate(max($r['due_date'],date('Y-m-d')),$r['period_unit'],(int)$r['period_interval']);$this->run('UPDATE reminders SET due_date=?,sort_order=NULL WHERE id=?',[$next,$id]);}
             $this->run('INSERT INTO reminder_logs(reminder_id,scheduled_date,next_date,member_id) VALUES(?,?,?,?)',[$id,$r['due_date'],$next,$this->memberId]);return ['next_date'=>$next];
         });
     }
@@ -425,8 +443,9 @@ class Store
         }
         foreach($data['reminders'] as $row){
             $this->backupText($row,'name','备份提醒名称');
-            if(!$this->date($row['due_date']??null))throw new InvalidArgumentException('备份提醒缺少日期');
-            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');$this->reminderTime($row['reminder_time']??null);
+            $this->validateReminderSchedule($row);
+            if(isset($row['sort_order']))$this->backupInteger($row['sort_order'],0,'备份待办顺序');
+            $this->backupInteger($row['reminder_days']??7,0,'备份提前天数');
             $this->backupInteger($row['period_interval']??1,1,'备份重复间隔');
             if(!in_array($row['period_unit']??'none',['none','day','week','month','year'],true))throw new InvalidArgumentException('备份重复周期不正确');
             if(!in_array($row['done']??0,[0,1,'0','1',false,true],true))throw new InvalidArgumentException('备份提醒完成状态不正确');

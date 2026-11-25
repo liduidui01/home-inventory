@@ -34,7 +34,7 @@ export function needsAttention(item:Item,date:string,today:string){
  return !item.archived_at&&(item.due_date===date||(date===today&&(item.attention||item.low_stock)))
 }
 export function onSchedule(reminder:Reminder,date:string,today:string){
- return reminder.due_date===date||(!reminder.done&&date===today&&reminder.due_date<today)
+ return Boolean(reminder.due_date)&&(reminder.due_date===date||(!reminder.done&&date===today&&reminder.due_date<today))
 }
 export function markedDates(items:Item[],reminders:Reminder[],recorded:string[],today:string){
  const marked=new Set(recorded)

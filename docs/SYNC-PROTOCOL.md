@@ -45,11 +45,13 @@
 
 | `op` | `body` | 成功 `data` |
 | --- | --- | --- |
-| `capabilities` | `{}` | `{snapshot_versions:[1,2,3,4],schema:4,app_version:"1.6.0",max_frame:41943040}` |
-| `pull` | `{snapshot_version:4}` | `{snapshot,source}`，完整 v4 家庭快照及电脑名称 |
+| `capabilities` | `{}` | `{snapshot_versions:[1,2,3,4,5],schema:5,app_version:"1.17.0",max_frame:41943040}` |
+| `pull` | `{snapshot_version:4或5}` | `{snapshot,source}`，接收端可读取的完整家庭快照及来源名称 |
 | `push` | `{transfer_id,snapshot}` | 原子覆盖结果 `{applied,transfer_id,hash,revision}` |
 | `status` | `{transfer_id}` | `{state:"pending"}`、`{state:"unknown"}` 或 `{state:"applied",result}` |
 | `unbind` | `{}` | 解除当前设备绑定的结果 |
+
+v1.17 起，包含无日期待办、空提醒时间或手动排序的快照使用 v5。仅含旧字段的数据继续导出 v4。接收设备只支持 v4 时，发送端在覆盖确认前提示升级。v1 至 v5 的完整备份可在新版设置中恢复。
 
 `transfer_id` 是新生成的 32 位十六进制编号。上传完整校验后才产生电脑接收申请；本地确认时再次在同一数据库事务中检查设备授权与接收端数据版本，然后覆盖并保存唯一恢复点。确认期间本机数据变化时，拒绝本次覆盖。
 

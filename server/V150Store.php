@@ -8,8 +8,8 @@ trait V150Store
 {
     public const DEFAULT_UNITS=['件','个','盒','瓶','包','袋','套','双','克','千克','毫升','升','厘米','米'];
     private const BACKUP_TABLES=['settings','members','metadata','items','item_history','reminders','reminder_logs','lists','list_entries','import_sources','item_photos','import_batches'];
-    private function reminderTime(mixed $value):string{
-        if($value===null||$value==='')return '09:00';
+    private function reminderTime(mixed $value,bool $optional=false):string{
+        if($value===null||$value==='')return $optional?'':'09:00';
         if(!is_string($value)||!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value))throw new InvalidArgumentException('提醒时刻应为 HH:mm');
         return $value;
     }
@@ -66,10 +66,23 @@ trait V150Store
         return $this->transaction(function()use($id,$photo){if(!$this->one('SELECT id FROM items WHERE id=?',[$id]))throw new InvalidArgumentException('物品不存在');$this->writePhoto($id,$photo);$this->run('UPDATE items SET updated_at=CURRENT_TIMESTAMP,updated_by=? WHERE id=?',[$this->memberId,$id]);$this->history($id,'photo',$photo===null?'移除物品主图':'保存物品主图');return ['saved'=>true,'photo_hash'=>$photo['hash']??null];});
     }
     private function backupCurrent():array{
-        return $this->transaction(function(){$data=[];foreach(self::BACKUP_TABLES as $table){$data[$table]=$this->all("SELECT * FROM $table");if($table==='item_photos')foreach($data[$table] as &$row)$row['data']=base64_encode($row['data']);unset($row);}return ['format'=>'household-backup','version'=>4,'exported_at'=>date(DATE_ATOM),'data'=>$data];});
+        return $this->transaction(function(){
+            $data=[];$version=4;
+            foreach(self::BACKUP_TABLES as $table){
+                $data[$table]=$this->all("SELECT * FROM $table");
+                if($table==='item_photos')foreach($data[$table] as &$row)$row['data']=base64_encode($row['data']);
+                if($table==='reminders')foreach($data[$table] as &$row){
+                    if($row['due_date']===''||$row['reminder_time']===''||$row['sort_order']!==null)$version=5;
+                    if($row['sort_order']===null)unset($row['sort_order']);
+                }
+                if($table==='reminder_logs')foreach($data[$table] as $log)if($log['scheduled_date']==='')$version=5;
+                unset($row);
+            }
+            return ['format'=>'household-backup','version'=>$version,'exported_at'=>date(DATE_ATOM),'data'=>$data];
+        });
     }
     private function restoreCurrent(array $body):array{
-        if(($body['format']??'')!=='household-backup'||!in_array($body['version']??0,[1,2,3,4],true)||!is_array($body['data']??null))throw new InvalidArgumentException('不是此应用的完整备份，较新格式请升级应用');
+        if(($body['format']??'')!=='household-backup'||!in_array($body['version']??0,[1,2,3,4,5],true)||!is_array($body['data']??null))throw new InvalidArgumentException('不是此应用的完整备份，较新格式请升级应用');
         if($body['version']===1)$body['data']['import_sources']=[];
         if($body['version']<3){$body['data']['item_photos']=[];$body['data']['import_batches']=[];foreach(['items','reminders'] as $table){foreach($body['data'][$table]??[] as $index=>$row){$row['reminder_time']='09:00';$body['data'][$table][$index]=$row;}}}
         if($body['version']<4){
@@ -89,7 +102,17 @@ trait V150Store
     public function previewHouseholdImport(array $d):array{require_once __DIR__.'/HouseholdImport.php';return (new HouseholdImport($this))->preview($d['document']??null);}
     public function commitHouseholdImport(array $d):array{require_once __DIR__.'/HouseholdImport.php';return (new HouseholdImport($this))->commit($d);}
     public function validateReminder(array $d):void{
-        $this->text($d,'name','事项名称');if(!$this->date($d['due_date']??null))throw new InvalidArgumentException('请选择提醒日期');$this->integer($d['reminder_days']??7,0,'提前天数');$this->integer($d['period_interval']??1,1,'重复间隔');$this->reminderTime($d['reminder_time']??null);if(!in_array($d['period_unit']??'none',['none','day','week','month','year'],true))throw new InvalidArgumentException('重复周期不正确');$this->optionalText($d['note']??'','备注',null,false);
+        $this->text($d,'name','待办名称');
+        $this->validateReminderSchedule($d);
+        $this->integer($d['reminder_days']??0,0,'提前天数');$this->integer($d['period_interval']??1,1,'重复间隔');
+        $this->optionalText($d['note']??'','备注',null,false);
+    }
+    private function validateReminderSchedule(array $d):void{
+        $date=$this->date($d['due_date']??null);
+        $time=$this->reminderTime($d['reminder_time']??null,true);
+        $unit=$d['period_unit']??'none';
+        if(!in_array($unit,['none','day','week','month','year'],true))throw new InvalidArgumentException('重复周期不正确');
+        if(!$date&&($time!==''||$unit!=='none'))throw new InvalidArgumentException('设置提醒或重复前，请先选择日期');
     }
     public function validateMetadata(array $d):void{$this->metadataValues($d);}
 }

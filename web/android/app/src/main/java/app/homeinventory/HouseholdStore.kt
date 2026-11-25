@@ -35,7 +35,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         db = SQLiteDatabase.openOrCreateDatabase(file, null)
         db.setForeignKeyConstraintsEnabled(true)
         db.rawQuery("PRAGMA busy_timeout=5000",null).use{it.moveToFirst()}
-        require(db.version <= 4) { "数据库版本较新，请使用匹配的应用版本" }
+        require(db.version <= 5) { "数据库版本较新，请使用匹配的应用版本" }
         if (db.version == 0) transaction {
             context.assets.open("schema.sql").bufferedReader().use { source ->
                 source.readText().split(';').map { it.trim() }.filter { it.isNotEmpty() }.forEach { db.execSQL(it) }
@@ -69,6 +69,11 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             if("scene" !in listColumns)exec("ALTER TABLE lists ADD COLUMN scene TEXT DEFAULT 'custom'")
             if(query("PRAGMA table_info(list_entries)").objects().none{it.getString("name")=="slot"})exec("ALTER TABLE list_entries ADD COLUMN slot TEXT")
             db.version=4
+        }
+        if (db.version < 5) transaction {
+            if(query("PRAGMA table_info(reminders)").objects().none{it.getString("name")=="sort_order"})
+                exec("ALTER TABLE reminders ADD COLUMN sort_order INTEGER CHECK(sort_order>=0)")
+            db.version=5
         }
         exec("CREATE TABLE IF NOT EXISTS local_state (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
     }
@@ -240,10 +245,14 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             }
             throw NoRoute("接口不存在")
         }
-        if(path=="/health"&&method=="GET")return json("status" to "ok","application" to "home-inventory","schema" to 4)
+        if(path=="/health"&&method=="GET")return json("status" to "ok","application" to "home-inventory","schema" to 5)
         if(path=="/state"&&method=="GET")return state()
         if(path=="/backup"&&method=="GET")return backup()
-        if(path=="/backup/restore"&&method=="POST"){restore(d);return json("restored" to true)}
+        if(path=="/backup/validate"&&method=="POST")return validateSnapshot(d).put("revision",revision())
+        if(path=="/backup/restore"&&method=="POST"){
+            require(!d.has("expected_revision")||d.value("expected_revision")==revision()){"家庭数据已变化，请重新选择备份并核对"}
+            restore(d);return json("restored" to true)
+        }
         if (path == "/family/me" && method == "PUT") {
             require(d.length() == 1 && d.value("name") is String) { "请填写昵称" }
             val name = text(d, "name", "昵称")
@@ -358,7 +367,10 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         val metadata=query("SELECT * FROM metadata ORDER BY kind,id")
         metadata.objects().forEach { it.put("fields",parseArray(it.remove("fields_json"),"分类字段")).put("custom_fields",parseArray(it.remove("custom_fields_json"),"分类自定义字段")) }
         val reminders=query("SELECT * FROM reminders ORDER BY done,due_date,id")
-        reminders.objects().forEach { r -> val days=ChronoUnit.DAYS.between(now,LocalDate.parse(r.getString("due_date")));r.put("days_left",days).put("attention",r.getInt("done")==0&&days<=r.getLong("reminder_days")) }
+        reminders.objects().forEach { row ->
+            val days=row.getString("due_date").takeIf(String::isNotEmpty)?.let{ChronoUnit.DAYS.between(now,LocalDate.parse(it))}
+            row.put("days_left",days ?: JSONObject.NULL).put("attention",row.getInt("done")==0&&days!=null&&days<=row.getLong("reminder_days"))
+        }
         val lists=query("SELECT * FROM lists ORDER BY id")
         val grouped=query("SELECT e.*,i.location,i.quantity AS available,i.unit,i.archived_at FROM list_entries e LEFT JOIN items i ON i.id=e.item_id ORDER BY e.id").objects().groupBy{it.getLong("list_id")}
         lists.objects().forEach { it.put("entries",JSONArray(grouped[it.getLong("id")]?:emptyList<JSONObject>())) }
@@ -463,17 +475,43 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         };return idResult(id)
     }
     internal fun saveReminder(d:JSONObject,id:Long?):JSONObject {
-        val name=text(d,"name","事项名称");val due=date(d.value("due_date"))?:bad("请选择提醒日期")
-        val days=integer(d.value("reminder_days",7),0,"提前天数");val interval=integer(d.value("period_interval",1),1,"重复间隔")
-        val time=reminderTime(d.value("reminder_time"));val unit=d.optString("period_unit","none");require(unit in units){"重复周期不正确"};val note=optional(d.value("note"),"备注",false)
-        if(id!=null){require(one("SELECT id FROM reminders WHERE id=?",id)!=null){"事项不存在"};exec("UPDATE reminders SET name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=?,reminder_time=? WHERE id=?",name,due,days,unit,interval,note,time,id);return idResult(id)}
+        val name=text(d,"name","待办名称")
+        val due=date(d.value("due_date")).orEmpty()
+        val days=integer(d.value("reminder_days",0),0,"提前天数")
+        val unit=d.optString("period_unit","none")
+        val interval=integer(d.value("period_interval",1),1,"重复间隔")
+        val note=optional(d.value("note"),"备注",false)
+        val time=reminderTime(d.value("reminder_time"),allowEmpty=true)
+        validateReminderSchedule(due,time,unit)
+        if(id!=null){
+            require(one("SELECT id FROM reminders WHERE id=?",id)!=null){"待办不存在"}
+            exec("UPDATE reminders SET sort_order=CASE WHEN due_date=? THEN sort_order END,name=?,due_date=?,reminder_days=?,period_unit=?,period_interval=?,note=?,reminder_time=? WHERE id=?",due,name,due,days,unit,interval,note,time,id)
+            return idResult(id)
+        }
         return idResult(insert("INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)",name,due,days,unit,interval,note,randomId().take(24),time))
+    }
+    private fun validateReminderSchedule(due:String,time:String,unit:String){
+        require(unit in units){"重复周期不正确"}
+        require(due.isNotEmpty()||time.isEmpty()&&unit=="none"){"设置提醒或重复前，请先选择日期"}
+    }
+    internal fun reorderReminder(id:Long,anchor:Long,due:String,position:String):JSONObject {
+        val rows=query("SELECT id,sort_order FROM reminders WHERE done=0 AND due_date=? ORDER BY sort_order IS NULL,sort_order,reminder_time,id",due).objects()
+        val ids=rows.map{it.getLong("id")}
+        require(id!=anchor&&id in ids&&anchor in ids){"待办安排已变化，请刷新后重新移动"}
+        val ordered=ids.toMutableList()
+        ordered.remove(id)
+        ordered.add(ordered.indexOf(anchor)+(if(position=="after")1 else 0),id)
+        if(ordered!=ids){
+            val old=rows.associate{it.getLong("id") to (it.value("sort_order") as? Number)?.toInt()}
+            ordered.forEachIndexed{index,rowId->if(old[rowId]!=index)exec("UPDATE reminders SET sort_order=? WHERE id=?",index,rowId)}
+        }
+        return idResult(id)
     }
     private fun completeReminder(id:Long,d:JSONObject):JSONObject {
         val r=one("SELECT * FROM reminders WHERE id=? AND done=0",id)?:bad("事项不存在或已完成");var next:String?=null
         if(d.value("renew_date")!=null){next=date(d.value("renew_date"));require(next!=null&&next>r.getString("due_date")){"续期日期应晚于原日期"};exec("UPDATE reminders SET done=1 WHERE id=?",id);exec("INSERT INTO reminders(name,due_date,reminder_days,period_unit,period_interval,note,series_id,reminder_time) VALUES(?,?,?,?,?,?,?,?)",r.getString("name"),next,r.getLong("reminder_days"),r.getString("period_unit"),r.getLong("period_interval"),r.getString("note"),r.getString("series_id"),r.getString("reminder_time"))}
         else if(r.getString("period_unit")=="none")exec("UPDATE reminders SET done=1 WHERE id=?",id)
-        else{next=nextDate(maxOf(r.getString("due_date"),today().toString()),r.getString("period_unit"),r.getLong("period_interval"));exec("UPDATE reminders SET due_date=? WHERE id=?",next,id)}
+        else{next=nextDate(maxOf(r.getString("due_date"),today().toString()),r.getString("period_unit"),r.getLong("period_interval"));exec("UPDATE reminders SET due_date=?,sort_order=NULL WHERE id=?",next,id)}
         exec("INSERT INTO reminder_logs(reminder_id,scheduled_date,next_date,member_id) VALUES(?,?,?,?)",id,r.getString("due_date"),next,memberId());return json("next_date" to next)
     }
     internal fun listKind(value:Any?):String {require(value is String&&value in setOf("outing","outfit")){"清单类型不正确"};return value}
@@ -512,8 +550,8 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
         idResult(insert("INSERT INTO list_entries(list_id,item_id,title,quantity,checked,slot) VALUES(?,?,?,?,?,?)",list,*listEntryValues(row.getString("kind"),d).toTypedArray()))
     }
 
-    internal fun reminderTime(value:Any?):String {
-        val time=optional(value,"提醒时刻").ifBlank{"09:00"}
+    internal fun reminderTime(value:Any?,allowEmpty:Boolean=false):String {
+        val time=optional(value,"提醒时刻").ifBlank{if(allowEmpty)return "" else "09:00"}
         require(Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$").matches(time)){"提醒时刻应为 HH:mm"};return time
     }
     internal fun validatedUnits(value:Any?):JSONArray {
@@ -537,7 +575,11 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
 
     @Synchronized fun backup():JSONObject=transaction {
         val data=JSONObject();tables.forEach { data.put(it,query("SELECT * FROM $it")) }
-        json("format" to "household-backup","version" to 4,"exported_at" to OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),"data" to data)
+        val reminders=data.getJSONArray("reminders").objects()
+        val version=if(reminders.any{it.getString("due_date").isEmpty()||it.getString("reminder_time").isEmpty()||it.value("sort_order")!=null}||
+            data.getJSONArray("reminder_logs").objects().any{it.getString("scheduled_date").isEmpty()})5 else 4
+        reminders.filter{it.value("sort_order")==null}.forEach{it.remove("sort_order")}
+        json("format" to "household-backup","version" to version,"exported_at" to OffsetDateTime.now(zone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),"data" to data)
     }
     @Synchronized fun revision():String=sha(backup().getJSONObject("data").toString())
     @Synchronized fun restore(snapshot:JSONObject) {
@@ -559,7 +601,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     private fun validateBackup(snapshot:JSONObject):JSONObject {
         val version=snapshot.value("version")
-        require(snapshot.optString("format")=="household-backup"&&(version is Int||version is Long)&&snapshot.getInt("version") in setOf(1,2,3,4)){"不是此应用的完整备份"}
+        require(snapshot.optString("format")=="household-backup"&&(version is Int||version is Long)&&snapshot.getInt("version") in setOf(1,2,3,4,5)){"不是此应用的完整备份"}
         val input=snapshot.optJSONObject("data")?:bad("备份缺少数据表")
         val data=JSONObject(input.toString());if(snapshot.getInt("version")==1)data.put("import_sources",JSONArray())
         if(snapshot.getInt("version")<3){data.put("item_photos",JSONArray()).put("import_batches",JSONArray());listOf("items","reminders").forEach{table->data.optJSONArray(table)?.objects()?.forEach{it.put("reminder_time","09:00")}}}
@@ -585,7 +627,14 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             require(parseArray(row.value("tags_json")?:"[]","备份物品标签").values().all{it is String}){"备份物品标签应为文字"}
             val custom=parseObject(row.value("custom_json")?:"{}","备份物品自定义字段");custom.keys().forEach{optional(custom.value(it),"备份物品自定义字段",false)}
         }
-        data.getJSONArray("reminders").objects().forEach{row->reminderTime(row.value("reminder_time"));text(row,"name","备份提醒名称",false);require(date(row.value("due_date"))!=null){"备份提醒缺少日期"};integer(row.value("reminder_days",7),0,"备份提前天数",Long.MAX_VALUE);integer(row.value("period_interval",1),1,"备份重复间隔",Long.MAX_VALUE);require(row.optString("period_unit","none") in units){"备份重复周期不正确"};flag(row.value("done",0),"备份提醒完成状态")}
+        data.getJSONArray("reminders").objects().forEach{row->
+            text(row,"name","备份待办名称",false)
+            validateReminderSchedule(date(row.value("due_date")).orEmpty(),reminderTime(row.value("reminder_time"),allowEmpty=true),row.optString("period_unit","none"))
+            row.value("sort_order")?.let{integer(it,0,"备份待办顺序",Long.MAX_VALUE)}
+            integer(row.value("reminder_days",7),0,"备份提前天数",Long.MAX_VALUE)
+            integer(row.value("period_interval",1),1,"备份重复间隔",Long.MAX_VALUE)
+            flag(row.value("done",0),"备份提醒完成状态")
+        }
         data.getJSONArray("reminder_logs").objects().forEach{date(it.value("scheduled_date"));date(it.value("next_date"))}
         val listTypes=HashMap<Long,String>()
         data.getJSONArray("lists").objects().forEach{val kind=listKind(it.value("kind"));val scene=it.value("scene");require(if(kind=="outfit")scene==null else scene is String&&scene in setOf("travel","work","sport","custom")){"备份清单场景不正确"};listTypes[it.getLong("id")]=kind;text(it,"name","备份清单名称",false)}
@@ -685,7 +734,7 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
     }
     @Synchronized override fun close(){db.close()}
     companion object {
-        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/ai/household/query","/ai/household/preview","/household-import/preview","/imports/preview"))
+        internal fun isReadOnlyRequest(path:String,method:String)=method=="GET"||(method=="POST"&&path.substringBefore('?') in setOf("/ai/query","/ai/actions/preview","/ai/household/query","/ai/household/preview","/household-import/preview","/imports/preview","/backup/validate"))
         fun json(vararg pairs:Pair<String,Any?>):JSONObject=JSONObject().apply{pairs.forEach{put(it.first,it.second?:JSONObject.NULL)}}
         fun sha(value:String):String=MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
         fun randomId():String=UUID.randomUUID().toString().replace("-","")

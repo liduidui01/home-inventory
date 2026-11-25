@@ -21,9 +21,9 @@ function inventoryTotals(items:Item[]){
 }
 
 export function insightContext(scope:InsightScope,snapshot:State,date:string,topic:string){
- const reminders=snapshot.reminders.filter(row=>!row.done).sort((a,b)=>a.due_date.localeCompare(b.due_date)||a.id-b.id)
+ const reminders=snapshot.reminders.filter(row=>!row.done).sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999')||a.id-b.id)
  const common={local_date:date,recent_topic:clip(topic,220),
-  upcoming_reminders:reminders.slice(0,8).map(row=>({name:clip(row.name),due_date:row.due_date}))}
+  upcoming_reminders:reminders.slice(0,8).map(row=>({name:clip(row.name),...(row.due_date?{due_date:row.due_date}:{})}))}
  const recent=recentItems(snapshot.items)
  if(scope==='recent')return {...common,scope,inventory:recent.map(projectedItem)}
  const items=snapshot.items.filter(item=>!item.archived_at)

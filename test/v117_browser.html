@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>v1.17 桌面流程验收</title>
+<pre id="result" data-status="running"></pre>
+<iframe title="独立验收家庭" style="width:100%;height:950px;border:0"></iframe>
+<script type="module">
+const frame=document.querySelector('iframe'),result=document.querySelector('#result'),checks=[]
+const doc=()=>frame.contentDocument,win=()=>frame.contentWindow
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+async function wait(test,description){
+ for(let n=0;n<220;n++){const value=test();if(value)return value;await pause(35)}
+ throw new Error(description+' '+doc()?.body.innerText.slice(-900))
+}
+function check(value,label){if(!value)throw new Error(label);checks.push(label)}
+const dialog=()=>[...doc().querySelectorAll('dialog[open]')].at(-1)
+const button=(text,scope=dialog()||doc())=>[...scope.querySelectorAll('button')].find(node=>!node.disabled&&(node.textContent.trim()===text||node.getAttribute('aria-label')===text))
+const pick=async text=>(await wait(()=>button(text),text)).click()
+const input=(name,value,type='input')=>{
+ const field=doc().querySelector('[name="'+name+'"]')
+ field.value=value;field.dispatchEvent(new (win().Event)(type,{bubbles:true}))
+}
+async function visit(path){
+ const loaded=new Promise(resolve=>frame.addEventListener('load',resolve,{once:true}))
+ frame.src=path;await loaded
+ await wait(()=>doc().querySelector('.main-nav')&&!doc().querySelector('.page-state'),'页面加载')
+}
+async function read(path){const response=await fetch('/api/v1'+path);if(!response.ok)throw new Error(path);return response.json()}
+const rows=()=>[...doc().querySelectorAll('[data-reminder-id]')]
+const task=name=>rows().find(row=>row.querySelector('h3')?.textContent.endsWith(name))
+async function add(name){
+ await pick('新增待办')
+ await wait(()=>dialog()?.querySelector('[name=name]'),'新增表单')
+ check(doc().querySelector('[name=due_date]').value==='','新增没有默认日期')
+ input('name',name);await pick('保存');await wait(()=>!dialog()&&task(name),'保存待办')
+}
+function file(name,content){
+ const box=doc().querySelector('[name=restore-file]'),transfer=new (win().DataTransfer)()
+ transfer.items.add(new (win().File)([content],name,{type:'application/json'}))
+ box.files=transfer.files;box.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+}
+try{
+ await visit('/reminders?focus=999999')
+ await add('桌面待办甲');await add('桌面待办乙')
+ const newTasks=()=>rows().filter(row=>row.textContent.includes('桌面待办'))
+ check(newTasks().map(row=>row.querySelector('h3').textContent.slice(-1)).join('')==='甲乙','两条无日期待办顺序可读')
+ check((await read('/state')).reminders.filter(row=>row.name.startsWith('桌面待办')).every(row=>!row.due_date&&!row.reminder_time),'数据库真实留空')
+ check(!newTasks()[1].querySelector('[aria-label*="删除"]'),'常用列表没有删除按钮')
+ await pick('更多操作：桌面待办乙');await pick('上移')
+ await wait(()=>newTasks()[0].textContent.includes('乙'),'桌面单点上移')
+ await pick('撤销');await wait(()=>newTasks()[0].textContent.includes('甲'),'撤销排序')
+ await pick('更多操作：桌面待办甲');await pick('编辑待办')
+ await wait(()=>dialog()?.querySelector('[name=due_date]'),'编辑待办日期')
+ input('due_date','2028-06-04')
+ await wait(()=>dialog().textContent.includes('提醒、重复和备注'),'加日期后出现相关选项')
+ check(doc().querySelector('[name=reminder_time]').value==='','新加日期没有强塞具体时刻')
+ dialog().querySelector('summary').click()
+ input('period_unit','week','change')
+ await wait(()=>dialog().querySelector('[name=period_interval]'),'开启周重复')
+ input('period_interval','')
+ dialog().querySelector('details').open=false
+ await pick('保存')
+ await wait(()=>dialog()?.querySelector('details').open&&doc().activeElement?.name==='period_interval','折叠的错误能够显示并聚焦')
+ check(true,'保存时展开有错误的待办选项')
+ input('period_unit','none','change');input('reminder_time','17:30');await pick('保存')
+ const edited=await wait(()=>!dialog()&&task('桌面待办甲')?.textContent.includes('17:30')&&task('桌面待办甲'),'保存时刻')
+ const id=edited.dataset.reminderId
+ await visit('/reminders?view=calendar&focus='+id)
+ await wait(()=>doc().activeElement?.dataset.reminderId===id,'从别处定位待办并聚焦')
+ check(true,'目标链接自动选中列表并聚焦该行')
+ await pick('日历');await wait(()=>doc().querySelector('.calendar-panel'),'定位后仍可自主打开日历')
+ await pick('待处理');await wait(()=>task('桌面待办甲'),'切回待处理')
+ await pick('完成桌面待办甲');await wait(()=>!task('桌面待办甲'),'完成待办')
+ await pick('撤销');await wait(()=>task('桌面待办甲'),'撤销完成回到原列表')
+ check(true,'完成和撤销都反映真实状态')
+
+ await visit('/lists')
+ const entry=await wait(()=>doc().querySelector('.checklist-entries input'),'清单项目')
+ const before=(await read('/state')).lists[0].entries[0]
+ const fetchLive=win().fetch.bind(win())
+ let releaseWrite
+ win().fetch=async(path,options)=>{
+  if(!releaseWrite&&options?.method==='PUT'&&String(path).includes('/list-entries/'))
+   await new Promise(resolve=>{releaseWrite=resolve})
+  return fetchLive(path,options)
+ }
+ entry.click()
+ await wait(()=>releaseWrite&&doc().querySelector('.list-count').textContent.includes('正在保存'),'正在保存时可再次点击')
+ entry.click()
+ check(entry.checked===Boolean(before.checked),'第二次点击立即回显')
+ releaseWrite()
+ await wait(()=>!doc().querySelector('.list-count').textContent.includes('正在保存'),'连续勾选保存完成')
+ win().fetch=fetchLive
+ check((await read('/state')).lists[0].entries[0].checked===before.checked,'同一复选框可连按收回，最后状态落库')
+ await pick('编辑合成清单')
+ await wait(()=>dialog()?.querySelector('[name=list-scene]'),'编辑清单')
+ input('list-scene','work','change')
+ check(dialog().querySelectorAll('.outing-drafts li').length===2,'换场景保留已有项目')
+ await pick('保存');await wait(()=>!dialog(),'保存新场景')
+ const saved=(await read('/state')).lists[0]
+ check(saved.scene==='work'&&saved.entries.length===2&&saved.entries[0].item_id===before.item_id&&saved.entries[0].checked===before.checked,'改清单场景保留关联和勾选')
+
+ await visit('/settings?section=data')
+ await wait(()=>doc().querySelector('[name=restore-file]'),'备份入口')
+ file('damaged.json','{')
+ await wait(()=>doc().body.innerText.includes('无法读取备份'),'损坏文件就地报错')
+ check(!dialog(),'坏文件不弹覆盖确认')
+ const backup=await read('/backup')
+ file('household.json',JSON.stringify(backup))
+ await wait(()=>dialog()?.textContent.includes('household.json'),'合法备份显示名称和确认覆盖')
+ check(dialog().textContent.includes('替换此设备上的全部家庭数据'),'明确告知恢复后果')
+ await pick('取消');await wait(()=>!dialog(),'取消恢复')
+ check(JSON.stringify((await read('/backup')).data)===JSON.stringify(backup.data),'取消保护原家庭数据')
+ result.dataset.status='passed';result.textContent=checks.join('\n')
+}catch(error){result.dataset.status='failed';result.textContent=checks.join('\n')+'\n'+(error.stack||error)}
+</script>
+</html>

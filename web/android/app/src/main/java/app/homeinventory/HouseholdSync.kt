@@ -191,8 +191,8 @@ internal class HouseholdSync(
         return HouseholdStore.json("paired" to true,"id" to record.getString("computer_id"))
     }
     private fun previewDownload(id:String):JSONObject {
-        val remote=peer(id);requireSnapshotFour(remote);val expected=store.revision()
-        val received=authenticated(remote,"pull",HouseholdStore.json("snapshot_version" to 4))
+        val remote=peer(id);val version=supportedSnapshotVersion(remote);val expected=store.revision()
+        val received=authenticated(remote,"pull",HouseholdStore.json("snapshot_version" to version))
         val snapshot=received.optJSONObject("snapshot")?:throw IOException("另一台设备返回的快照不完整")
         val information=store.validateSnapshot(snapshot)
         val proposal=HouseholdStore.randomId();val source=received.optString("source",remote.getString("name"))
@@ -218,8 +218,9 @@ internal class HouseholdSync(
             if(previous.optString("state")=="applied")return (previous.optJSONObject("result")?:HouseholdStore.json("applied" to true)).put("message","接收设备已完成上次覆盖，未重新上传当前修改；如需发送新修改，请再次手动上传")
             throw IllegalStateException(if(previous.optString("state")=="pending")"接收设备还未确认上次上传，请在对方设备处理后查询结果" else "上次上传结果尚未确认，未重复发送。请先在接收设备核对数据，必要时在两端解绑后重新绑定")
         }
-        requireSnapshotFour(remote)
+        val version=supportedSnapshotVersion(remote)
         val transfer=HouseholdStore.randomId();val snapshot=store.syncBackup()
+        require(snapshot.getInt("version")<=version){"待办数据包含未安排日期、无提醒时刻或自定义顺序，请先升级接收设备"}
         require(HouseholdStore.json("v" to 1,"op" to "push","id" to "0".repeat(32),"device" to remote.getString("device_id"),"secret" to remote.getString("secret"),"body" to HouseholdStore.json("transfer_id" to transfer,"snapshot" to snapshot)).toString().toByteArray(Charsets.UTF_8).size<=MAX_FRAME){"完整数据（含图片）超过40MiB，未发送或覆盖，请减少图片后重试"}
         // Persist before sending: process death or loss of the response can never trigger a blind resend.
         updateVault{it.getJSONObject("peers").getJSONObject(id).put("pending_transfer",transfer)}
@@ -261,12 +262,13 @@ internal class HouseholdSync(
         updateVault{it.optJSONObject("peers")?.remove(id)}
         return HouseholdStore.json("unbound" to true)
     }
-    private fun requireSnapshotFour(remote:JSONObject) {
+    private fun supportedSnapshotVersion(remote:JSONObject):Int {
         val capabilities=try{authenticated(remote,"capabilities",JSONObject())}catch(e:RemoteFailure){
             if(e.message in setOf("不支持的同步操作","未知操作","不支持的操作"))throw IllegalStateException("电脑版本不支持新版清单数据，请将电脑和手机都升级到 v1.6.0 或更新版本",e)
             throw e
         }
-        require(capabilities.optJSONArray("snapshot_versions")?.values()?.any{it==4||it==4L}==true){"请将电脑和手机都升级到 v1.6.0 或更新版本后同步"}
+        val versions=capabilities.optJSONArray("snapshot_versions")?.values().orEmpty().filterIsInstance<Number>().map{it.toInt()}
+        return listOf(5,4).firstOrNull{it in versions}?:throw IllegalStateException("请升级对方设备后再同步")
     }
     private fun authenticated(remote:JSONObject,operation:String,body:JSONObject,timeout:Int=15000):JSONObject {
         val previous=remote.getString("host")

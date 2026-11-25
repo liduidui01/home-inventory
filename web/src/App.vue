@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,watch} from 'vue'
-import {useRoute,useRouter} from 'vue-router'
+import {useRoute,useRouter,type LocationQueryRaw} from 'vue-router'
 import {Home,Boxes,CalendarCheck2,ListChecks,MessageSquareText,Settings,Plus,ArrowLeft,RefreshCw,AlertCircle} from 'lucide-vue-next'
 import {startInsights} from './ai/insights'
 import {state,currentMember,loading,ready,refreshing,loadError,load,refreshState} from './store'
@@ -15,10 +15,15 @@ const assistantPage=computed(()=>route.path==='/assistant')
 const nav=[{to:'/assistant',label:'AI 助手',icon:MessageSquareText},{to:'/home',label:'概览',icon:Home},{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'待办',icon:CalendarCheck2},{to:'/lists',label:'清单',icon:ListChecks}]
 const mobileNav=isAndroid?[nav[1]!,nav[2]!,{...nav[0]!,label:'助手'},nav[3]!,nav[4]!]:nav
 const isPrimary=computed(()=>nav.some(n=>n.to===route.path))
-const addLabel=computed(()=>route.path==='/reminders'?'添加事项':route.path==='/lists'?'新建清单':'新增物品')
+const addLabel=computed(()=>route.path==='/reminders'?'新增待办':route.path==='/lists'?'新建清单':'新增物品')
 function skipToMain(){document.getElementById('main-content')?.focus()}
 
-function add(){const path=route.path.startsWith('/reminders')?'/reminders':route.path.startsWith('/lists')?'/lists':'/items';void router.push({path,query:{...(route.path===path?route.query:{}),add:'1'}})}
+function add(){
+ const path=route.path.startsWith('/reminders')?'/reminders':route.path.startsWith('/lists')?'/lists':'/items'
+ const query:LocationQueryRaw={...(route.path===path?route.query:{}),add:'1'}
+ if(path==='/reminders'){delete query.focus;delete query.edit}
+ void router.push({path,query})
+}
 function back(){
  if(window.history.state?.back)router.back()
  else if(route.path.startsWith('/items/')){

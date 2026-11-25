@@ -21,6 +21,7 @@ type Management='archive'|'delete'
 const scopeLabels:Record<Scope,string>={all:'在库',archive:'已移除',low:'低库存',due:'到期提醒',upcoming:'即将到期',expired:'已过期'}
 const filters:Record<Filter,string>={category:'分类',location:'位置',scope:'库存状态'}
 const route=useRoute(),router=useRouter()
+const emit=defineEmits<{'android-create-item':[]}>()
 const active=computed(()=>/^\/items(?:\/\d+)?$/.test(route.path))
 const details=computed(()=>active.value?Number(route.params.id||0):0)
 const item=computed(()=>state.value.items.find(row=>row.id===details.value))
@@ -38,7 +39,7 @@ const sortOptions=[
 ]
 const choices=computed(()=>viewDraft.value?.mode==='purchase'?sortOptions.slice(0,2):sortOptions)
 const resultsMotion=ref(0)
-const showSearch=ref(false),searchBox=ref<HTMLInputElement>(),chooser=ref<'view'|'filters'>()
+const showSearch=ref(false),searchBox=ref<HTMLInputElement>(),searchToggle=ref<HTMLButtonElement>(),chooser=ref<'view'|'filters'>()
 const filterKind=ref<Filter>('category'),filterQuery=ref('')
 const quantity=ref<'restock'|'consume'>(),error=ref(''),busy=ref(false),limit=ref(30)
 const management=ref<{action:Management;item:Item}>(),restoreTarget=ref<Item>(),cancelButton=ref<HTMLButtonElement>(),manageButton=ref<HTMLButtonElement>()
@@ -86,7 +87,6 @@ watch(()=>route.fullPath,(_path,previous)=>{
 },{immediate:true})
 watch([query,category,location,scope,mode,sorting],()=>{limit.value=30})
 async function toggleSearch(){
- if(showSearch.value&&query.value){query.value='';searchBox.value?.focus();return}
  showSearch.value=!showSearch.value
  if(showSearch.value){await nextTick();searchBox.value?.focus()}
 }
@@ -96,6 +96,10 @@ function cleanRoute(keys:string[]){
  keys.forEach(key=>delete next[key])
  void router.replace({path:route.path,query:next})
 }
+function clearSearch(){
+ query.value='';cleanRoute(['q']);(searchBox.value??searchToggle.value)?.focus()
+}
+const hasFilters=computed(()=>Boolean(category.value||location.value||scope.value!=='all'||legacy.value.state||legacy.value.empty))
 function clearFilters(){
  resultsMotion.value++
  category.value='';location.value='';scope.value='all';legacy.value={state:'',empty:''}
@@ -278,7 +282,7 @@ function modified(row:Item){
   <header class="android-topbar">
    <h1>物品</h1>
    <div class="android-tools">
-    <button class="android-icon" type="button" aria-label="搜索物品" :aria-expanded="showSearch" @click="toggleSearch"><Search :size="21"/></button>
+    <button ref="searchToggle" class="android-icon" type="button" :aria-label="showSearch?'收起搜索':'搜索物品'" :aria-expanded="showSearch" @click="toggleSearch"><Search :size="21"/></button>
     <button class="android-icon" type="button" aria-label="切换物品视图" @click="editView"><ArrowDownUp :size="20"/></button>
     <button class="android-icon" type="button" aria-label="筛选物品" @click="openFilter()"><SlidersHorizontal :size="20"/></button>
     <RouterLink class="android-icon" to="/settings" aria-label="设置"><Settings2 :size="21"/></RouterLink>
@@ -286,13 +290,14 @@ function modified(row:Item){
   </header>
   <div v-if="showSearch" class="android-search motion-reveal">
    <Search :size="18" aria-hidden="true"/><input ref="searchBox" v-model="query" type="search" placeholder="搜索名称、位置或分类" aria-label="搜索物品" @input="cleanRoute(['q'])"/>
-   <button class="android-icon" type="button" aria-label="关闭搜索" @click="query='';showSearch=false;cleanRoute(['q'])"><X :size="18"/></button>
+   <button v-if="query" class="android-icon" type="button" aria-label="清除搜索" @click="clearSearch"><X :size="18" aria-hidden="true"/></button>
   </div>
   <div class="android-inventory-meta">
    <span v-state-motion.local.subtle="resultsMotion">{{mode==='purchase'?'购买时间线':'信息流'}} · {{sortOptions.find(option=>option.value===sorting[mode])?.label}} · {{matched.length}} 件</span>
-   <button v-if="category" class="android-pill" type="button" @click="category='';cleanRoute(['category'])">{{category}} <X :size="13" aria-hidden="true"/></button>
-   <button v-if="location" class="android-pill" type="button" @click="location='';cleanRoute(['location'])">{{location}} <X :size="13" aria-hidden="true"/></button>
-   <button v-if="scope!=='all'" class="android-pill" type="button" @click="scope='all';cleanRoute(['scope'])">{{scopeLabels[scope]}} <X :size="13" aria-hidden="true"/></button>
+   <button v-if="!showSearch&&query" class="android-pill" type="button" :aria-label="'清除搜索：'+query" @click="clearSearch">{{query}} <X :size="13" aria-hidden="true"/></button>
+   <button v-if="category" class="android-pill" type="button" :aria-label="'移除分类筛选：'+category" @click="category='';cleanRoute(['category'])">{{category}} <X :size="13" aria-hidden="true"/></button>
+   <button v-if="location" class="android-pill" type="button" :aria-label="'移除位置筛选：'+location" @click="location='';cleanRoute(['location'])">{{location}} <X :size="13" aria-hidden="true"/></button>
+   <button v-if="scope!=='all'" class="android-pill" type="button" :aria-label="'移除库存状态筛选：'+scopeLabels[scope]" @click="scope='all';cleanRoute(['scope'])">{{scopeLabels[scope]}} <X :size="13" aria-hidden="true"/></button>
    <button v-if="legacy.state||legacy.empty" class="android-pill" type="button" @click="clearFilters">清除筛选 <X :size="13" aria-hidden="true"/></button>
   </div>
   <template v-if="mode==='purchase'">
@@ -320,9 +325,10 @@ function modified(row:Item){
   </div>
   <button v-if="limit<matched.length" class="android-pill android-more" type="button" @click="limit+=30">加载更多物品</button>
   <div v-if="!matched.length" class="android-empty">
-   <Archive :size="26" aria-hidden="true"/><p>{{query||category||location||scope!=='all'?'没有符合条件的物品':'这里还没有物品'}}</p>
-   <button v-if="category||location||scope!=='all'" class="android-pill" type="button" @click="clearFilters">清除筛选</button>
-   <RouterLink v-else-if="!query" to="/assistant" class="android-text-button">打开助手登记</RouterLink>
+   <Archive :size="26" aria-hidden="true"/><p>{{query||hasFilters?'没有符合条件的物品':'这里还没有物品'}}</p>
+   <button v-if="query" class="android-pill" type="button" @click="clearSearch">清除搜索</button>
+   <button v-if="hasFilters" class="android-pill" type="button" @click="clearFilters">清除筛选</button>
+   <button v-if="!query&&!hasFilters" class="android-pill" type="button" :disabled="uiBusy||!!uiPending" @click="emit('android-create-item')">新增物品</button>
   </div>
 
   <Transition name="panel"><Modal v-if="active&&chooser==='view'&&viewDraft" title="视图模式" @close="chooser=undefined">

@@ -46,7 +46,7 @@ internal object HouseholdNotifications {
             val due=it.getString("due_date");val time=it.optString("reminder_time","09:00")
             result.add(Entry("item:${it.getLong("id")}:$due:${it.getLong("reminder_days")}:$time",it.getString("name"),due,LocalDate.parse(due).minusDays(it.getLong("reminder_days")),LocalTime.parse(time)))
         }
-        state.getJSONArray("reminders").objects().filter{it.getInt("done")==0}.forEach{
+        state.getJSONArray("reminders").objects().filter{it.getInt("done")==0&&it.getString("due_date").isNotEmpty()&&it.optString("reminder_time").isNotEmpty()}.forEach{
             val due=it.getString("due_date");val time=it.optString("reminder_time","09:00")
             result.add(Entry("reminder:${it.getLong("id")}:$due:${it.getLong("reminder_days")}:$time",it.getString("name"),due,LocalDate.parse(due).minusDays(it.getLong("reminder_days")),LocalTime.parse(time)))
         }

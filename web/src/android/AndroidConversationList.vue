@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {ChevronRight,MessageCircle,Settings2,Trash2} from 'lucide-vue-next'
+import {ChevronRight,Ellipsis,MessageCircle,Settings2} from 'lucide-vue-next'
 import type {DailyConversation} from '../ai/history'
 import {addDays} from './timeline'
 import {localDateText,validDate} from '../lib/calendar'
@@ -11,10 +11,10 @@ const props=defineProps<{
  available:boolean
  error:string
  notice:string
- canClear:boolean
+ canManageHistory:boolean
  canDelete:(conversation:DailyConversation)=>boolean
 }>()
-defineEmits<{open:[id:string];remove:[conversation:DailyConversation];clear:[]}>()
+defineEmits<{open:[id:string];manage:[conversation:DailyConversation];manageHistory:[]}>()
 function dayOf(value:string|undefined){
  if(!value)return ''
  const stamp=new Date(value.replace(' ','T'))
@@ -51,6 +51,7 @@ function time(value?:string){
   <header class="android-topbar">
    <h1>助手</h1>
    <div class="android-tools">
+    <button v-if="canManageHistory" class="android-icon" type="button" aria-label="管理聊天记录" @click="$emit('manageHistory')"><Ellipsis :size="21" aria-hidden="true"/></button>
     <RouterLink to="/settings?section=ai" class="android-icon" aria-label="助手设置"><Settings2 :size="21" aria-hidden="true"/></RouterLink>
    </div>
   </header>
@@ -66,13 +67,12 @@ function time(value?:string){
      <time v-if="conversation.updated_at" :datetime="conversation.updated_at">{{time(conversation.updated_at)}}</time>
      <ChevronRight :size="16" aria-hidden="true"/>
     </button>
-    <button class="android-icon android-conversation-delete" type="button" :disabled="locked||!canDelete(conversation)" :aria-label="'删除对话「'+(conversation.title||'新对话')+'」'" @click="$emit('remove',conversation)"><Trash2 :size="16" aria-hidden="true"/></button>
+    <button v-if="canDelete(conversation)" class="android-icon android-conversation-delete" type="button" :disabled="locked" :aria-label="'更多操作：'+(conversation.title||'新对话')" @click="$emit('manage',conversation)"><Ellipsis :size="18" aria-hidden="true"/></button>
    </div>
   </section>
   <div v-if="!loading&&!groups.length" class="android-empty">
    <MessageCircle :size="26" aria-hidden="true"/>
    <p>{{available?'还没有对话':'打开设置检查 AI 连接'}}</p>
   </div>
-  <button v-if="canClear" class="android-text-button android-conversation-clear" type="button" :disabled="locked" @click="$emit('clear')">清空聊天记录</button>
  </section>
 </template>

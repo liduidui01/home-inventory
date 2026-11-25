@@ -149,7 +149,7 @@ class HouseholdV150Test {
         assertEquals(1,HouseholdNotifications.dueAt(rows,now.plusDays(1).withHour(9),delivered).size)
     }
     @Test fun archivedItemsAndCompletedRemindersNeverSchedule(){
-        val a=item(obj("name" to "牛奶","due_date" to "2026-11-01"));val b=call("/reminders","POST",obj("name" to "换滤芯","due_date" to "2026-11-01"),201).getLong("id")
+        val a=item(obj("name" to "牛奶","due_date" to "2026-11-01"));val b=call("/reminders","POST",obj("name" to "换滤芯","due_date" to "2026-11-01","reminder_time" to "09:00"),201).getLong("id")
         assertEquals(2,HouseholdNotifications.entries(store.state()).size);call("/items/$a/archive","POST");call("/reminders/$b/complete","POST");assertTrue(HouseholdNotifications.entries(store.state()).isEmpty())
     }
     @Test fun binarySafExportValidatesEncodingAndNeverKeepsLargeContentInOptions(){

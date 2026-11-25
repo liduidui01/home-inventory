@@ -35,6 +35,8 @@ watch(uiPending,(request,previous)=>{
 },{flush:'sync'})
 const calendar=ref<{date:string;range:'day'|'week'}>()
 const selectedDate=computed(()=>calendar.value?.date||(validDate(route.query.date)?route.query.date:state.value.today||today()))
+const savedTask=ref<{date:string;requestId:string}>()
+const showSavedTask=computed(()=>route.path==='/reminders'&&savedTask.value?.date&&savedTask.value.date!==selectedDate.value&&uiReceipt.value?.request_id===savedTask.value.requestId)
 const savedItem=ref<{id:number;requestId:string}>()
 const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiReceipt.value?.request_id===savedItem.value.requestId)
 const createDisabled=computed(()=>!ready.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
@@ -55,8 +57,8 @@ function created({id,date,receipt}:{id:number;date:string;receipt:UiReceipt}){
   if(id>0)savedItem.value={id,requestId:receipt.request_id}
   uiMessage.value='物品已新增'
  }else{
+  savedTask.value={date,requestId:receipt.request_id}
   uiMessage.value='待办已新增'
-  if(date!==selectedDate.value)void router.replace({path:'/reminders',query:{...route.query,date,range:calendar.value?.range==='week'?'week':undefined}})
  }
 }
 const refresh=()=>{if(!document.hidden&&!document.querySelector('dialog[open]'))void refreshState()}
@@ -94,7 +96,7 @@ function back(){backAndroidPage(router,'/reminders')}
     <button v-if="loadError" type="button" class="android-note android-retry" :disabled="refreshing" @click="load">读取失败，点击重试</button>
     <RouterView v-slot="{ Component }">
      <KeepAlive include="AndroidToday,AndroidItems,AiDaily">
-      <component :is="Component" @android-create-ready="assistantCreateReady=$event" @android-calendar-context="calendar=$event"/>
+      <component :is="Component" @android-create-ready="assistantCreateReady=$event" @android-create-item="create" @android-task-saved="savedTask=$event" @android-calendar-context="calendar=$event"/>
      </KeepAlive>
     </RouterView>
    </template>
@@ -111,6 +113,7 @@ function back(){backAndroidPage(router,'/reminders')}
   <ConfirmationHost/>
   <ActionFeedback>
    <template #success-action>
+    <RouterLink v-if="showSavedTask&&savedTask" class="button secondary" :to="{path:'/reminders',query:{date:savedTask.date}}">查看待办</RouterLink>
     <RouterLink v-if="showSavedItem&&savedItem" class="button secondary" :to="{path:'/items/'+savedItem.id,query:route.query}" @click="uiMessage=''">查看物品</RouterLink>
    </template>
   </ActionFeedback>

@@ -36,7 +36,7 @@ export interface AiGenerateCommand {profile_id:string;request_id:string;purpose?
 export interface AiGenerateResponse extends AiRawResponse {request_id:string;timing?:AiRequestTiming;text?:string;usage?:unknown}
 export interface AiImportDocument {
  format:'household-import';version:1;metadata:Record<string,unknown>[];items:Array<Record<string,unknown>&{name:string;quantity:number}>
- reminders?:Array<Record<string,unknown>&{name:string;due_date:string}>
+ reminders?:Array<Record<string,unknown>&{name:string;due_date?:string}>
  lists?:Array<Record<string,unknown>&{name:string;entries?:Record<string,unknown>[]}>
 }
 export interface AiDraft {version:1;action:'ask'|'add_items'|'setup_draft'|'organize_draft';reply:string;document:AiImportDocument|null;excluded?:Array<{name:string;reason:string}>}

@@ -10,10 +10,10 @@
 
 - `metadata`：`kind` 为 `location/category/state/tag/brand`，`value` 为名称；分类可含 `fields` 和 `custom_fields`，形状与设置相同。已有同名资料保留原配置。自定义字段应给稳定 `key`；省略时按字段顺序生成。
 - `items`：必需 `name`（非空文字）与 `quantity`（大于等于 0 的有限数值）。选填 `key/location/category/state/brand/unit/min_quantity/reminder_days/reminder_time/due_date/purchased_date/shelf_life_days/price/season/tags/custom_values/note`。`key` 是本文件内唯一关联标识；无效或重复时忽略并警告。无图像字段。
-- `reminders`：必需 `name/due_date`；选填 `reminder_days/reminder_time/period_unit/period_interval/note`。周期为 `none/day/week/month/year`。
+- `reminders`：必需 `name`；选填 `due_date/reminder_days/reminder_time/period_unit/period_interval/note`。周期为 `none/day/week/month/year`。
 - `lists`：必需 `name`，选填 `note/entries`。项目必需 `title`，选填 `quantity`（默认 1，须大于 0）、`item_key`（关联本文件物品；无法关联时作为普通文字项目）、`checked`（默认 false）。
 
-日期是 `YYYY-MM-DD`，时刻是 `HH:mm`。提醒时刻默认 `09:00`，提前天数默认应用设置（事项为 7），单位默认“件”。空白或缺失选填信息不阻止导入；选填错误显示警告并按默认值/空值处理。未在现有分类或本文件 metadata 声明的分类转为“未分类”。不猜测数量、购买时间或有效期。
+日期是 `YYYY-MM-DD`，时刻是 `HH:mm`。物品提醒时刻默认 `09:00`，提前天数默认应用设置，单位默认“件”。待办只需名称，日期及提醒时刻未填时保留为空，待办提前天数默认 0。只有提供日期后才可设置提醒时刻或重复。空白或缺失选填信息不阻止导入；选填错误显示警告并按默认值/空值处理。未在现有分类或本文件 metadata 声明的分类转为“未分类”。不猜测数量、购买时间或有效期。
 
 ## 接口
 

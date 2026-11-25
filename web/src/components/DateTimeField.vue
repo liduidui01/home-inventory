@@ -6,7 +6,7 @@ import {localDateText,monthCells,monthMove,validDate} from '../lib/calendar'
 import Modal from './Modal.vue'
 
 defineOptions({inheritAttrs:false})
-const props=withDefaults(defineProps<{label:string;type?:'date'|'time';required?:boolean;disabled?:boolean}>(),{type:'date'})
+const props=withDefaults(defineProps<{label:string;type?:'date'|'time';required?:boolean;disabled?:boolean;startDate?:string;blankTime?:boolean}>(),{type:'date'})
 const model=defineModel<string>({required:true})
 const open=ref(false),manual=ref(false),month=ref(''),selected=ref('')
 const year=ref(''),monthNumber=ref(''),day=ref(''),hours=ref(''),minutes=ref('')
@@ -24,10 +24,10 @@ const value=computed(()=>{
 })
 function dateParts(date:string){[year.value,monthNumber.value,day.value]=date.split('-') as [string,string,string]}
 function show(){
- const date=validDate(model.value)?model.value:localDateText()
+ const date=validDate(model.value)?model.value:validDate(props.startDate)?props.startDate:localDateText()
  selected.value=validDate(model.value)?model.value:''
  month.value=date.slice(0,7);dateParts(date);manual.value=false
- const time=props.type==='time'&&/^\d\d:\d\d$/.test(model.value)?model.value:'09:00'
+ const time=props.type==='time'&&/^\d\d:\d\d$/.test(model.value)?model.value:props.blankTime?'':'09:00'
  hours.value=time.slice(0,2);minutes.value=time.slice(3)
  open.value=true
 }
@@ -71,7 +71,7 @@ function choose(next:string){model.value=next;open.value=false}
       <label>日<input v-model="day" inputmode="numeric" maxlength="2" required/></label>
      </template>
     </form>
-    <p v-if="(type==='time'||manual)&&!value" class="field-error" role="status">{{type==='time'?'小时为 0–23，分钟为 0–59。':'请输入有效的年月日。'}}</p>
+    <p v-if="(type==='time'?(!blankTime||Boolean(hours||minutes)):manual)&&!value" class="field-error" role="status">{{type==='time'?'小时为 0–23，分钟为 0–59。':'请输入有效的年月日。'}}</p>
     <footer>
      <button v-if="type==='date'&&manual" type="button" class="button secondary" @click="toggleManual">查看日历</button>
      <button v-else-if="type==='date'&&!required&&model" type="button" class="button secondary" @click="choose('')">清除日期</button>

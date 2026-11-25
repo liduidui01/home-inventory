@@ -27,7 +27,7 @@ export async function discardCommittedQuickDraft(committed:UiRequest){
   transaction.onerror=transaction.onabort=()=>reject(transaction.error)
  })
 }
-export function entitySignature(value:unknown){if(!value||typeof value!=='object')return '';const row={...(value as Record<string,unknown>)};for(const field of ['attention','days_left','low_stock','daily_cost','updated_by_name'])delete row[field];return JSON.stringify(row)}
+export function entitySignature(value:unknown){if(!value||typeof value!=='object')return '';const row={...(value as Record<string,unknown>)};for(const field of ['attention','days_left','low_stock','daily_cost','updated_by_name','sort_order'])delete row[field];return JSON.stringify(row)}
 export function useFormDraft<T>(kind:'item'|'reminder'|'list',opened:Ref<boolean>,get:()=>T,set:(payload:T)=>void,variant?:'quick'){
  const restored=ref(false),error=ref(''),conflict=ref(false),conflictMessage=ref(''),context=ref<UiContext|null>(null)
  let key='',target:number|null=null,base='',initial:T,pendingDraft:Draft|undefined,timer:ReturnType<typeof setTimeout>|undefined,token=0,saved=false

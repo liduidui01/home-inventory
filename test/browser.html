@@ -6,7 +6,7 @@ const wait=async(fn,label)=>{for(let n=0;n<300;n++){if(fn())return;await new Pro
 const check=(c,m)=>{if(!c)throw new Error(m);checks.push('PASS '+m)}
 const button=text=>[...([...d().querySelectorAll('dialog[open]')].at(-1)||d()).querySelectorAll('button')].find(b=>b.textContent.trim()===text)
 const fill=(name,value)=>{const el=d().querySelector(`[name="${name}"]`);if(!el)throw new Error('缺少字段 '+name);el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}))}
-const submit=()=>d().querySelector('dialog form').requestSubmit()
+const submit=()=>d().querySelector('dialog[open] form').requestSubmit()
 const nav=async path=>{await d().querySelector('#app').__vue_app__.config.globalProperties.$router.push(path);await wait(()=>w().location.pathname===path&&!d().querySelector('.page-state'),'导航'+path)}
 const refresh=async()=>{w().dispatchEvent(new (w().Event)('focus'));await new Promise(r=>setTimeout(r,150))}
 const settingsGroup=async id=>{const control=d().querySelector(`[data-section="${id}"]`);control.click();await wait(()=>control.getAttribute('aria-current')==='page','设置分组'+id)};
@@ -14,27 +14,27 @@ try{
  await wait(()=>d()?.querySelector('.summary-grid'),'首次加载');w().localStorage.setItem('household-item-view','card');await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});frame.src='/items'});await wait(()=>d()?.querySelector('.summary-grid'),'卡片视图加载')
  check(JSON.stringify([...d().querySelectorAll('.main-nav a')].map(link=>link.getAttribute('href')))===JSON.stringify(['/assistant','/home','/items','/reminders','/lists']),'五项主导航一致')
  check(d().querySelectorAll('.summary-card').length===4,'主页提供全部、到期、库存不足、归档四个快捷面板')
- await nav('/settings');button('添加分类').click();await wait(()=>d().querySelector('dialog'),'分类弹窗');fill('value','旅行装备');button('增加字段').click();await wait(()=>d().querySelector('[aria-label="自定义字段1名称"]'),'自定义字段')
+ await nav('/settings');button('添加分类').click();await wait(()=>d().querySelector('dialog[open]'),'分类弹窗');fill('value','旅行装备');button('增加字段').click();await wait(()=>d().querySelector('[aria-label="自定义字段1名称"]'),'自定义字段')
  d().querySelector('[aria-label="自定义字段1名称"]').value='容量';d().querySelector('[aria-label="自定义字段1名称"]').dispatchEvent(new Event('input',{bubbles:true}));submit()
- await wait(()=>!d().querySelector('dialog')&&d().querySelector('.metadata-list').textContent.includes('旅行装备'),'分类保存')
+ await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('.metadata-list').textContent.includes('旅行装备'),'分类保存')
  check(d().querySelector('.metadata-list').textContent.includes('容量'),'分类可以配置自己的专属字段')
  check(!d().body.textContent.includes('原版管理'),'设置里没有原版管理')
- await nav('/items');d().querySelector('.page-add').click();await wait(()=>d().querySelector('dialog'),'登记弹窗')
+ await nav('/items');d().querySelector('.page-add').click();await wait(()=>d().querySelector('dialog[open]'),'登记弹窗')
  fill('name','旅行水杯');fill('category','旅行装备');fill('location','玄关 / 抽屉');fill('quantity',2);fill('unit','个');d().querySelector('.optional-fields').open=true
  await wait(()=>d().querySelector('[name^="custom-"]'),'分类专属输入');const custom=d().querySelector('[name^="custom-"]');custom.value='500ml';custom.dispatchEvent(new Event('input',{bubbles:true}))
  fill('due-date',new Date().toLocaleDateString('sv-SE'));fill('min-quantity',1);fill('tags','旅行、常用');fill('brand','好用');submit()
- await wait(()=>!d().querySelector('dialog')&&d().querySelector('.item-card h2')?.textContent==='旅行水杯','物品已保存')
+ await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('.item-card h2')?.textContent==='旅行水杯','物品已保存')
  check(d().querySelector('.item-location').textContent.includes('玄关'),'物品显示实际位置')
  fill('item-search','找不到的物品');await wait(()=>!d().querySelector('.item-card'),'空搜索');check(d().body.textContent.includes('没有符合条件'),'搜索可以筛选实际物品');fill('item-search','');await wait(()=>d().querySelector('.item-card'),'清除搜索')
  d().querySelector('[aria-label="用掉旅行水杯"]').click();await wait(()=>d().querySelector('[name=action-quantity]'),'扣减弹窗');fill('action-quantity',1);submit()
- await wait(()=>!d().querySelector('dialog')&&d().querySelector('.item-quantity strong')?.textContent==='1','扣减保存')
+ await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('.item-quantity strong')?.textContent==='1','扣减保存')
  check(d().querySelector('.low-stock')?.textContent.includes('需要补充'),'用量达到下限会显示补货提示')
  frame.style.width='375px';await new Promise(r=>setTimeout(r,100));check(d().documentElement.scrollWidth<=375,'375px 窄屏无横向溢出')
  frame.style.width='320px';await new Promise(r=>setTimeout(r,100));check(d().documentElement.scrollWidth<=320,'320px 窄屏无横向溢出');frame.style.width='100%'
  await nav('/reminders');check(d().body.textContent.includes('旅行水杯')&&d().body.textContent.includes('需要补充'),'提醒页聚合物品到期和库存不足')
- button('添加事项').click();await wait(()=>d().querySelector('dialog'),'事项弹窗');fill('name','换滤芯');fill('due-date',new Date().toLocaleDateString('sv-SE'));fill('period-unit','month');await wait(()=>d().querySelector('[name=period-interval]'),'重复间隔展开');fill('period-interval',3);submit();await wait(()=>!d().querySelector('dialog')&&d().querySelector('[aria-label="完成换滤芯"]'),'周期已保存')
- d().querySelector('[aria-label="完成换滤芯"]').click();await wait(()=>d().body.textContent.includes('下次日期'),'事项完成');check(d().body.textContent.includes('下次日期'),'完成周期事项会显示下一次日期')
- await nav('/lists');button('新建清单').click();await wait(()=>d().querySelector('dialog'),'清单弹窗');fill('name','出门必带');submit();await wait(()=>!d().querySelector('dialog')&&d().querySelector('.entry-form'),'清单已保存')
+ button('新增待办').click();await wait(()=>d().querySelector('dialog[open]'),'事项弹窗');fill('name','换滤芯');fill('due_date',new Date().toLocaleDateString('sv-SE'));d().querySelector('dialog[open] details').open=true;await wait(()=>d().querySelector('[name=period_unit]'),'安排日期后的重复选项');fill('period_unit','month');await wait(()=>d().querySelector('[name=period_interval]'),'重复间隔展开');fill('period_interval',3);submit();await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('[aria-label="完成换滤芯"]'),'周期已保存')
+ d().querySelector('[aria-label="完成换滤芯"]').click();await wait(()=>d().body.textContent.includes('下次 '),'事项完成');check(d().body.textContent.includes('下次 '),'完成周期事项会显示下一次日期')
+ await nav('/lists');button('新建清单').click();await wait(()=>d().querySelector('dialog[open]'),'清单弹窗');fill('name','出门必带');submit();await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('.entry-form'),'清单已保存')
  fill('entry-title','旅行水杯');d().querySelector('.entry-form').requestSubmit()
  await wait(()=>d().querySelector('.checklist-entries li'),'清单项目添加');const box=d().querySelector('.checklist-entries input[type=checkbox]');box.click();await wait(()=>d().querySelector('.checklist-entries label.done'),'勾选已保存');await refresh()
  check(d().querySelector('.checklist-entries input').checked,'出门清单手写项目，刷新后保留勾选')

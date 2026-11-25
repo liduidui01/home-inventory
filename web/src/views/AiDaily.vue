@@ -66,6 +66,9 @@ const showSuggestions=computed(()=>!isSetup.value&&(!props.androidWorkspace||and
 const separateLiveAnswer=computed(()=>androidChat.value&&!!answerMessageId.value&&!messages.value.some(row=>row.id===answerMessageId.value))
 const {householdPending,householdReceipts}=ai
 const {visibleReviews,importPending,canAttach}=ai
+const conversationMenu=ref<DailyConversation>(),historyMenu=ref(false)
+const canClearHistory=computed(()=>!loading.value&&!!support.value?.available&&!busy.value&&!reading.value&&!listening.value&&
+ !pending.value&&!householdPending.value&&!importPending.value&&(!!conversations.value.length||!!error.value))
 function householdReceiptOf(content?:string):HouseholdReceipt|undefined{try{const r=JSON.parse(content||'null');return r?.version===4?householdReceipts.value[r.request_id]:undefined}catch{return undefined}}
 const {operationDraft,operationPreview,operationCandidates,canConfirmOperation,canCancelOperation,operationEnabled}=ai
 const queryMessages=computed(()=>new Map(messages.value.map(message=>[message.id,queryMessageResult(message)] as const).filter(([,value])=>value!==null)))
@@ -217,7 +220,8 @@ async function fresh(mode:AiMode='daily'){
 }
 async function selectConversation(id:string){if(importPending.value||reading.value||listening.value)return;await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function clear(){
- if(busy.value)return
+ if(!canClearHistory.value)return
+ historyMenu.value=false;await nextTick()
  if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return
  const cleared=await ai.clearHistory()
  if(cleared){sessionDrafts.clear();sessionScroll.clear();text.value='';resetAttachments();if(props.androidWorkspace)void removeTurnUsage().catch(()=>{})}
@@ -225,6 +229,7 @@ async function clear(){
 }
 async function removeConversation(conversation:DailyConversation){
  if(busy.value||ai.deletionBlocked(conversation))return
+ conversationMenu.value=undefined;await nextTick()
  const title=conversation.title||'新对话'
  if(!await confirmAction({title:`删除「${title}」？`,message:'将删除这条本机对话。家庭数据和操作回执会保留。',confirmText:'删除对话',danger:true}))return
  const wasCurrent=current.value?.id===conversation.id
@@ -403,16 +408,16 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
 <template>
  <AndroidConversationList v-if="androidList" :conversations="conversations" :loading="loading"
   :available="!!support?.available" :locked="busy||reading||listening" :error="error" :notice="notice"
-  :can-clear="!loading&&!!support?.available&&!pending&&(!!conversations.length||!!error)"
-  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @remove="removeConversation" @clear="clear"/>
+  :can-manage-history="canClearHistory"
+  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @manage="conversationMenu=$event" @manage-history="historyMenu=true"/>
  <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
   <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div><img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/></div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside v-if="!androidChat" ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
-    <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button class="icon-button subtle" aria-label="清空聊天记录" title="清空聊天记录" :disabled="busy||!!pending||(!conversations.length&&!error)" @click="clear"><Trash2 :size="17" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
-    <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button type="button" class="ai-history-select" :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}<small>{{conversation.mode==='organize'?'家庭整理':conversation.mode==='setup'?'整理房间':'登记物品'}}</small></span></button><button type="button" class="ai-history-delete" :aria-label="'删除对话「'+(conversation.title||'新对话')+'」'" :title="ai.deletionBlocked(conversation)?'请先核对这条对话中的家庭操作':'删除对话'" :disabled="busy||ai.deletionBlocked(conversation)" @click="removeConversation(conversation)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul>
+    <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button v-if="canClearHistory" class="icon-button subtle" type="button" aria-label="管理聊天记录" title="管理聊天记录" @click="historyMenu=true"><Ellipsis :size="18" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>
+    <ul class="ai-history-list"><li v-for="conversation in conversations" :key="conversation.id"><button type="button" class="ai-history-select" :aria-current="conversation.id===current?.id?'true':undefined" :disabled="busy" @click="selectConversation(conversation.id)"><MessageSquareText :size="16" aria-hidden="true"/><span>{{conversation.title||'新对话'}}<small>{{conversation.mode==='organize'?'家庭整理':conversation.mode==='setup'?'整理房间':'登记物品'}}</small></span></button><button v-if="!ai.deletionBlocked(conversation)" type="button" class="ai-history-delete" :aria-label="'更多操作：'+(conversation.title||'新对话')" title="更多操作" :disabled="busy" @click="conversationMenu=conversation"><Ellipsis :size="18" aria-hidden="true"/></button></li></ul>
     <p class="ai-history-note">对话保存于本机。</p>
    </aside>
    <div class="ai-chat" :class="{'is-new-chat':!messages.length&&connectionReady&&!householdPending}">
@@ -576,6 +581,12 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
   </Modal></Transition>
   <Transition name="panel"><Modal v-if="startOpen" title="开始家庭整理" :busy="busy" @close="closeOrganizer"><div class="organizer-intro"><p>从这次想整理的一个房间开始，助手会依次询问柜层、物品，再按需整理家庭事项和清单。</p><ol><li>每次只答一小组问题，可以连续口述。</li><li>不知道的选填信息可以跳过，也能提前按已答内容生成。</li><li>回答完成后自动生成草稿；核对并确认后才保存。</li></ol><p class="muted small">本次回答和必要收纳资料会发送给所选 AI 服务，可能产生用量。不会自动上传整份库存或照片。</p><p v-if="!support?.available||!organizerAvailable" class="action-message" role="status">此安装组件暂不支持完整整理，请更新应用，或使用数据管理中的技能包文件导入。</p><p v-else-if="!connectionReady" class="action-message" role="status">先保存 AI 连接、密钥和模型。返回助手后仍可从这里开始。</p><footer><RouterLink v-if="!support?.available||!organizerAvailable" class="button secondary" to="/settings?section=data" @click="closeOrganizer">技能包与文件导入</RouterLink><RouterLink v-else-if="!connectionReady" class="button primary" to="/settings?section=ai" @click="startOpen=false">设置 AI 连接</RouterLink><template v-else><button v-if="resumable" class="button secondary" :disabled="busy||!!pending" @click="beginOrganizer(true)">继续上次整理</button><button class="button primary" :disabled="busy||!!pending" @click="beginOrganizer()">{{resumable?'开始新的整理':'确认开始问答'}}</button></template><button v-if="support?.available" class="button secondary" :disabled="busy||!!pending" @click="closeOrganizer();fresh('setup')">只建收纳位置</button><button class="button secondary" :disabled="busy" @click="closeOrganizer">暂不开始</button></footer></div></Modal></Transition>
  </section>
+ <Transition name="panel"><Modal v-if="conversationMenu" :title="conversationMenu.title||'新对话'" @close="conversationMenu=undefined">
+  <footer><button type="button" class="button danger-quiet" :disabled="busy||ai.deletionBlocked(conversationMenu)" @click="removeConversation(conversationMenu)"><Trash2 :size="17" aria-hidden="true"/>删除对话</button></footer>
+ </Modal></Transition>
+ <Transition name="panel"><Modal v-if="historyMenu" title="管理聊天记录" @close="historyMenu=false">
+  <footer><button type="button" class="button danger-quiet" :disabled="!canClearHistory" @click="clear"><Trash2 :size="17" aria-hidden="true"/>清空聊天记录</button></footer>
+ </Modal></Transition>
 </template>
 
 <style scoped>

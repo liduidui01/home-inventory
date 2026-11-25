@@ -103,11 +103,14 @@ internal class HouseholdImport(private val store:HouseholdStore) {
             row=index+1
             if(raw !is JSONObject){issue("","事项应为对象",true);return@forEachIndexed}
             val target=HouseholdStore.json("name" to requiredText(raw,"name"))
-            val due=try{store.date(raw.value("due_date"))?:throw IllegalArgumentException("事项日期不能为空")}catch(e:Exception){issue("due_date",e.message?:"事项日期不正确",true);""}
+            val due=try{store.date(raw.value("due_date")).orEmpty()}catch(e:Exception){issue("due_date",e.message?:"事项日期不正确",true);""}
             target.put("due_date",due).put("note",optText(raw,"note"))
-            target.put("reminder_days",optInteger(raw,"reminder_days",7L)).put("reminder_time",optional(raw,"reminder_time","09:00"){store.reminderTime(it)})
+            target.put("reminder_days",optInteger(raw,"reminder_days",0L)).put("reminder_time",optional(raw,"reminder_time",""){store.reminderTime(it,allowEmpty=true)})
             target.put("period_unit",optional(raw,"period_unit","none"){require(it is String&&it in setOf("none","day","week","month","year")){"重复周期不正确"};it})
-            target.put("period_interval",optional(raw,"period_interval",1L){store.integer(it,1,"重复间隔")});reminders.put(target)
+            target.put("period_interval",optional(raw,"period_interval",1L){store.integer(it,1,"重复间隔")})
+            if(due.isEmpty()&&(target.getString("reminder_time").isNotEmpty()||target.getString("period_unit")!="none"))
+                issue("due_date","设置提醒或重复前，请先选择日期",true)
+            reminders.put(target)
         }
         section="lists"
         input.getValue(section).values().forEachIndexed{index,raw->

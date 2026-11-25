@@ -84,6 +84,35 @@ class HouseholdSyncTest {
             assertEquals(1,client.execute("status",JSONObject()).getJSONArray("peers").length());assertFalse(store.backup().toString().contains(secret));server.finish()
         }
     }
+    @Test fun newerSnapshotsNegotiateAndProtectLegacyReceivers(){
+        store.request("/reminders","POST",obj("name" to "未安排的合成待办"))
+        assertEquals(5,store.backup().getInt("version"))
+        Server(2,false){request,socket->
+            if(request.getString("op")=="pair")reply(socket,pairResponse(request))
+            else reply(socket,obj("snapshot_versions" to org.json.JSONArray(listOf(4)),"schema" to 4))
+        }.use{server->
+            pair(server)
+            try{client.execute("upload",obj("id" to computer));fail("must protect the old receiver")}
+            catch(expected:IllegalArgumentException){assertTrue(expected.message!!.contains("升级"))}
+            assertEquals(listOf("pair","capabilities"),server.requests.map{it.getString("op")})
+            server.finish()
+        }
+        Server(3,false){request,socket->when(request.getString("op")){
+            "pair"->reply(socket,pairResponse(request))
+            "capabilities"->reply(socket,obj("snapshot_versions" to org.json.JSONArray(listOf(4,5)),"schema" to 5))
+            "push"->{
+                val snapshot=request.getJSONObject("body").getJSONObject("snapshot")
+                assertEquals(5,snapshot.getInt("version"))
+                assertEquals("",snapshot.getJSONObject("data").getJSONArray("reminders").getJSONObject(0).getString("due_date"))
+                reply(socket,obj("applied" to true))
+            }
+            else->error("unexpected RPC")
+        }}.use{server->
+            pair(server)
+            assertTrue(client.execute("upload",obj("id" to computer)).getBoolean("applied"))
+            server.finish()
+        }
+    }
     @Test fun changedCertificateIsNeverTrustedAndInventoryRemains(){
         val before=store.backup().getJSONObject("data").toString()
         Server(1){_,_->error("mismatched certificate must not receive a request")}.use{server->
@@ -119,7 +148,7 @@ class HouseholdSyncTest {
     @Test fun schemaThreeComputerCannotDiscardTypedLists(){
         Server(2,false){request,socket->if(request.getString("op")=="pair")reply(socket,pairResponse(request)) else reply(socket,obj("snapshot_versions" to org.json.JSONArray(listOf(1,2,3)),"schema" to 3))}.use{server->
             pair(server);val before=store.revision()
-            try{client.execute("upload",obj("id" to computer));fail("must require schema4")}catch(expected:Exception){assertTrue(expected.message!!.contains("v1.6.0"))}
+            try{client.execute("upload",obj("id" to computer));fail("must require schema4")}catch(expected:Exception){assertTrue(expected.message!!.contains("升级"))}
             assertEquals(before,store.revision());assertEquals(0,server.requests.count{it.getString("op")=="push"});assertEquals("none",client.execute("checkTransfer",obj("id" to computer)).getString("state"));server.finish()
         }
     }

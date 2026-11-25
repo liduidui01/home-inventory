@@ -45,7 +45,7 @@ try{
     $data=getenv('HOME_INVENTORY_DATA')?:dirname(__DIR__).'/data';
     if(!is_dir($data))mkdir($data,0700,true);
     session_save_path($data);session_name('HOUSEHOLDSID');session_set_cookie_params(['httponly'=>true,'samesite'=>'Lax','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','path'=>'/']);session_start();
-    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>4,'backup_versions'=>[1,2,3,4]]);
+    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>5,'backup_versions'=>[1,2,3,4,5]]);
     if($method==='POST'&&$path==='/api/v1/auth/owner'){
         $expected=getenv('HOME_INVENTORY_OWNER_TOKEN')?:'';
         if(strlen($expected)<48||!is_string($body['token']??null)||!hash_equals($expected,$body['token']))respond(['error'=>'管理端验证失败'],403);
@@ -128,7 +128,7 @@ try{
         echo $json;
         exit;
     }
-    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>4,'backup_versions'=>[1,2,3,4]]);
+    if($method==='GET'&&$path==='/api/v1/health')respond(['status'=>'ok','application'=>'home-inventory','schema'=>5,'backup_versions'=>[1,2,3,4,5]]);
     if($method==='POST'&&$path==='/api/v1/items/batch')respond($store->batchItems($body));
     if($method==='POST'&&$path==='/api/v1/items/clear-archive')respond($store->clearArchive($body));
     if(preg_match('#^/api/v1/items/([1-9][0-9]*)/photo$#',$path,$m)){
@@ -158,7 +158,14 @@ try{
     if($method==='DELETE'&&preg_match('#^/api/v1/family/members/([1-9][0-9]*)$#',$path,$m)){$requireOwner();respond($store->removeMember((int)$m[1]));}
     if($method==='POST'&&$path==='/api/v1/family/switch'){$requireOwner();$r=$store->switchMember($body);$setMember($r['member_id']);respond($r);}
     if($method==='GET'&&$path==='/api/v1/backup')respond($owner?$store->backup():$store->sharedBackup());
-    if($method==='POST'&&$path==='/api/v1/backup/restore'){$requireOwner();respond($store->restore($body));}
+    if($method==='POST'&&$path==='/api/v1/backup/validate'){$requireOwner();respond($store->validateSnapshot($body)+['revision'=>$store->revision()]);}
+    if($method==='POST'&&$path==='/api/v1/backup/restore'){
+        $requireOwner();
+        respond($store->transaction(function()use($store,$body){
+            if(isset($body['expected_revision'])&&(!is_string($body['expected_revision'])||!hash_equals($store->revision(),$body['expected_revision'])))throw new InvalidArgumentException('家庭数据已变化，请重新选择备份并核对');
+            return $store->restore($body);
+        }));
+    }
     if($method==='POST'&&in_array($path,['/api/v1/household-import/preview','/api/v1/household-import/commit'],true)){
         $typed=json_decode($raw);if(!isset($typed->document)||!is_object($typed->document))throw new InvalidArgumentException('家庭整理文件应为对象');foreach(['metadata','items','reminders','lists'] as $section)if(property_exists($typed->document,$section)&&!is_array($typed->document->$section))throw new InvalidArgumentException($section.' 应为数组');
     }

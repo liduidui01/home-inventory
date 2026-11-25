@@ -3,7 +3,7 @@ export const metadataLabels: Record<string,string> = { location:'位置',categor
 export interface CustomField { key?:string; label:string; type:'text'|'number'|'date' }
 export interface Metadata { id:number; kind:string; value:string; fields:string[]; custom_fields:CustomField[] }
 export interface Item { id:number; name:string; location:string; category:string; state:string; brand:string; quantity:number; unit:string; min_quantity:number|null; due_date:string|null; reminder_days:number; reminder_time:string; photo_hash:string|null; purchased_date:string|null; shelf_life_days:number|null; price:number|null; season:string; tags:string[]; custom_values:Record<string,string|number>; note:string; archived_at:string|null; days_left:number|null; attention:boolean; low_stock:boolean; daily_cost:number|null; updated_by_name:string; updated_at:string }
-export interface Reminder { id:number; name:string; due_date:string; reminder_days:number; reminder_time:string; period_unit:string; period_interval:number; note:string; done:number; days_left:number; attention:boolean }
+export interface Reminder { id:number; name:string; due_date:string; reminder_days:number; reminder_time:string; period_unit:string; period_interval:number; note:string; done:number; days_left:number|null; attention:boolean; sort_order?:number|null }
 export type ListKind = 'outing'|'outfit'
 export type OutingScene = 'travel'|'work'|'sport'|'custom'
 export type OutfitSlot = 'upper'|'lower'|'shoes'|'accessory'

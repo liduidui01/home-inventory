@@ -67,8 +67,8 @@
             {
                 "name": "换滤芯",
                 "due_date": "2027-01-01",
-                "reminder_days": 7,
-                "reminder_time": "09:00",
+                "reminder_days": 0,
+                "reminder_time": "",
                 "period_interval": 1,
                 "period_unit": "none",
                 "note": ""
@@ -115,7 +115,7 @@
             "message": "未知分类，已放入未分类"
         }
     ],
-    "hash": "6e2318dd8534f3b25eae4cb39e7c24115daeff71f31d422df1b33a0198046b19",
+    "hash": "9fb28818e5ae255a6fd42a495f2cf6d8b9b4ba074da5852914f559d06a02c1a4",
     "source_hash": "340e0933f1c6fa4f8dec68fea0358b0ee3427a54324d61c8a201027325120c7f",
     "duplicate": false,
     "can_commit": true

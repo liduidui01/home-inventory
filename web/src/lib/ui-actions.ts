@@ -1,6 +1,6 @@
 import {ref} from 'vue'
 import {api,ApiError,load,messageOf} from '../store'
-export type UiAction='consume'|'restock'|'move'|'categorize'|'archive'|'restore'|'complete'|'save_item'|'save_reminder'|'save_list'
+export type UiAction='consume'|'restock'|'move'|'categorize'|'archive'|'restore'|'complete'|'reorder_reminder'|'save_item'|'save_reminder'|'save_list'
 export interface UiContext {generation:string;revision:string}
 export interface UiRequest extends UiContext {request_id:string;action:UiAction;ids:number[];values:Record<string,unknown>}
 export interface UiReceipt {request_id:string;generation:string;status:'committed'|'undone';can_undo:boolean;results:Record<string,unknown>[]}

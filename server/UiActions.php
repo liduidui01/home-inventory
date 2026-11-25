@@ -16,6 +16,11 @@ trait UiActions {
         elseif(in_array($action,['move','categorize'],true)){$field=$action==='move'?'location':'category';$this->aiKeys($values,[$field]);if(!is_string($values[$field]??null))throw new InvalidArgumentException('请选择目标'.$field);$op='update';}
         elseif(in_array($action,['archive','restore'],true)){$this->aiKeys($values,[]);}
         elseif($action==='complete'){$resource='reminders';$this->aiKeys($values,[]);}
+        elseif($action==='reorder_reminder'){
+            $this->aiKeys($values,['anchor','date','position']);
+            if(count($ids)!==1||!is_int($values['anchor']??null)||$values['anchor']<1||!is_string($values['date']??null)||!in_array($values['position']??'', ['before','after'],true))throw new InvalidArgumentException('请选择待办的新位置');
+            $this->date($values['date']);$resource='reminders';$op='reorder';
+        }
         else throw new InvalidArgumentException('不支持的直接操作');
         return array_map(fn($id)=>['resource'=>$resource,'action'=>$op,'id'=>$id,'values'=>$values],$ids);
     }
@@ -33,8 +38,17 @@ trait UiActions {
         });
     }
     public function uiCommit(array $d):array{
-        if(in_array($d['action']??'',['save_item','save_reminder','save_list'],true))return $this->uiSave($d);
-        require_once __DIR__.'/HouseholdImport.php';$ops=$this->uiPlan($d);$id=$this->aiId($d['request_id']??null);
+        $action=$d['action']??'';
+        $newReminder=$action==='save_reminder'&&($d['ids']??null)===[];
+        if(in_array($action,['save_item','save_reminder','save_list'],true)&&!$newReminder)return $this->uiSave($d);
+        require_once __DIR__.'/HouseholdImport.php';$id=$this->aiId($d['request_id']??null);
+        if($newReminder){
+            // Preserve recovery of a pre-upgrade form receipt.
+            if($this->localValue('ui:form:'.$id))return $this->uiSave($d);
+            $this->aiKeys($d,['request_id','generation','revision','action','ids','values']);
+            if(!is_array($d['values']??null)||array_is_list($d['values']))throw new InvalidArgumentException('表单数据不正确');
+            $ops=[['resource'=>'reminders','action'=>'create','values'=>$d['values']]];
+        }else $ops=$this->uiPlan($d);
         return $this->transaction(function()use($d,$ops,$id){
             $this->aiLock();$this->aiMember();$gen=$this->aiExpected($d['generation']??null);
             $request=['version'=>4,'generation'=>$gen,'request_id'=>$id,'operations'=>$ops];

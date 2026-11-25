@@ -57,7 +57,7 @@ internal object HouseholdAiOrganizer {
         }
         for(raw in out.getJSONArray("reminders").values()){
             val row=objectRow(raw);keys(row,"name","due_date","reminder_days","reminder_time","period_unit","period_interval","note")
-            text(row,"name",true);text(row,"due_date",true)
+            text(row,"name",true);if(row.has("due_date"))text(row,"due_date")
             for(key in listOf("reminder_time","period_unit","note"))if(row.has(key))text(row,key)
             for(key in listOf("reminder_days","period_interval"))if(row.has(key))number(row,key)
         }

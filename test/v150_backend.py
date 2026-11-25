@@ -34,7 +34,7 @@ def cli(directory,operation,**body):
 
 def run(url,directory):
     c=api.Client(url)
-    check(c.call('/health')['schema']==4,'health reports schema 4')
+    check(c.call('/health')['schema']==5,'health reports schema 5')
     item=c.call('/items',{'name':'带主图的食品','quantity':2,'unit':'千克','due_date':'2026-11-30','reminder_time':'19:35','photo':photo()},status=201)['id']
     s=c.state();row=next(x for x in s['items'] if x['id']==item)
     check(row['reminder_time']=='19:35' and row['photo_hash'] and 'data' not in row,'state includes reminder clock/photo hash without image payload')
@@ -130,7 +130,7 @@ def run(url,directory):
     undone=cli(directory,'undo',expected_revision=cli(directory,'status')['data']['revision'])
     check(undone['ok'] and c.call('/backup')['data']==original['data'] and cli(directory,'status')['data']['recovery'] is None,'undo recovers exact photo snapshot and consumes the sole recovery point')
     # A schema-2 fixture must upgrade in place while retaining business identity.
-    check(c.call('/health')['backup_versions']==[1,2,3,4],'health advertises readable snapshot versions')
+    check(c.call('/health')['backup_versions']==[1,2,3,4,5],'health advertises readable snapshot versions')
 
 def migration():
     with tempfile.TemporaryDirectory(prefix='household-v150-migration-') as temp:
@@ -149,7 +149,7 @@ def migration():
         with sqlite3.connect(directory/'household.db') as db:
             after={table:db.execute('SELECT '+','.join(columns[table])+' FROM '+table).fetchall() for table in tables}
             check(after==before,'schema 2 migration preserves all existing columns and identities')
-            check(db.execute('PRAGMA user_version').fetchone()[0]==4 and db.execute('SELECT reminder_time FROM items').fetchone()[0]=='09:00' and db.execute('SELECT reminder_time FROM reminders').fetchone()[0]=='09:00','schema 4 migration supplies default reminder clocks')
+            check(db.execute('PRAGMA user_version').fetchone()[0]==5 and db.execute('SELECT reminder_time FROM items').fetchone()[0]=='09:00' and db.execute('SELECT reminder_time FROM reminders').fetchone()[0]=='09:00','schema 5 migration preserves legacy default reminder clocks')
 
 if __name__=='__main__':
     migration()

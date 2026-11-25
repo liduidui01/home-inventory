@@ -10,7 +10,7 @@ const emit=defineEmits<{close:[]}>(),router=useRouter(),query=ref(''),archiveOnl
 interface Result {key:string;kind:string;title:string;detail:string;text:string;to:RouteLocationRaw;icon:typeof Package}
 const catalog=computed<Result[]>(()=>[
  ...state.value.items.filter(i=>archiveOnly.value?!!i.archived_at:!i.archived_at).map(i=>({key:'item-'+i.id,kind:'items',title:i.name,detail:`${i.location||'未填写位置'} · ${i.quantity} ${i.unit}${i.archived_at?' · 已归档':''}`,text:itemSearchText(i),to:'/items/'+i.id,icon:Package})),
- ...state.value.reminders.map(r=>({key:'reminder-'+r.id,kind:'reminders',title:r.name,detail:`${r.done?'已完成':'家庭事项'} · ${r.due_date}`,text:r.name+' '+r.note,to:{path:'/reminders',query:{focus:r.id}},icon:CalendarCheck2})),
+ ...state.value.reminders.map(r=>({key:'reminder-'+r.id,kind:'reminders',title:r.name,detail:[r.done?'已完成':'待办',r.due_date||'未安排日期'].join(' · '),text:r.name+' '+r.note,to:{path:'/reminders',query:{focus:r.id}},icon:CalendarCheck2})),
  ...state.value.lists.map(l=>({key:'list-'+l.id,kind:'lists',title:l.name,detail:l.kind==='outfit'?'衣物穿搭':'出门清单',text:l.name+' '+l.note+' '+l.entries.map(e=>e.title).join(' '),to:{path:'/lists',query:{list:l.id}},icon:ListChecks})),
  ...state.value.metadata.filter(m=>m.kind==='location').map(m=>({key:'location-'+m.id,kind:'locations',title:m.value,detail:'按位置查看物品',text:m.value,to:{path:'/items',query:{location:m.value}},icon:MapPin}))
 ])

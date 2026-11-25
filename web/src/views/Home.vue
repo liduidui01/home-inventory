@@ -42,11 +42,11 @@ const groups=computed(()=>{
   <section class="overview-panel overview-tasks">
    <div class="overview-heading"><h2>近期家庭待办</h2><RouterLink to="/reminders">全部待办<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div>
    <RouterLink v-for="task in tasks" :key="task.id" class="overview-task" :to="{path:'/reminders',query:{focus:task.id}}">
-    <CalendarClock :size="20" aria-hidden="true"/><span><strong>{{task.name}}</strong><small>{{task.days_left<0?'已逾期':task.days_left===0?'今天':'接下来'}} · {{task.due_date}}</small></span><ChevronRight :size="17" aria-hidden="true"/>
+    <CalendarClock :size="20" aria-hidden="true"/><span><strong>{{task.name}}</strong><small>{{(task.days_left??0)<0?'已逾期':task.days_left===0?'今天':'接下来'}} · {{task.due_date}}</small></span><ChevronRight :size="17" aria-hidden="true"/>
    </RouterLink>
-   <p v-if="!tasks.length" class="overview-empty">近期没有待处理的家庭事项。</p>
-   <RouterLink class="overview-assistant" :to="{path:'/assistant',query:{prompt:'帮我看看最近有哪些到期物品、库存不足和家庭事项需要处理。'}}">
-    <MessageSquareText :size="18" aria-hidden="true"/>用助手梳理近期事项<ChevronRight :size="16" aria-hidden="true"/>
+   <p v-if="!tasks.length" class="overview-empty">近期没有待处理的家庭待办。</p>
+   <RouterLink class="overview-assistant" :to="{path:'/assistant',query:{prompt:'帮我看看最近有哪些到期物品、库存不足和家庭待办需要处理。'}}">
+    <MessageSquareText :size="18" aria-hidden="true"/>用助手梳理近期待办<ChevronRight :size="16" aria-hidden="true"/>
    </RouterLink>
   </section>
   <section v-if="drafts.length" class="overview-panel overview-drafts"><div class="overview-heading"><h2>从上次继续</h2><span class="muted small">草稿仅保存在这台设备</span></div><RouterLink v-for="entry in drafts" :key="entry.key" class="overview-task" :to="draftPath(entry.kind,entry.target)"><Pencil :size="18" aria-hidden="true"/><span><strong>{{entry.title}}</strong><small>尚未保存到家庭数据</small></span><ChevronRight :size="17" aria-hidden="true"/></RouterLink></section>

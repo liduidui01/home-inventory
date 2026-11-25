@@ -120,7 +120,24 @@ async function exportCsv(){
  }catch(e){if(!(e instanceof DownloadCancelled))error.value=messageOf(e)}finally{busy.value=false}
 }
 async function backup(){if(busy.value)return;busy.value=true;error.value='';try{const data=await api('/backup');await download(JSON.stringify(data),'家庭完整备份-'+today()+'.json');message.value='完整备份已下载，包含归档、清单、自定义字段和历史'}catch(e){if(!(e instanceof DownloadCancelled))error.value=messageOf(e)}finally{busy.value=false}}
-async function restore(event:Event){if(busy.value)return;const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';if(!file)return;confirmingRestore.value=true;const confirmed=await confirmAction({title:'从完整备份恢复',message:`将用「${file.name}」替换此设备上的全部家庭数据，包括图片、清单和历史。可以取消并先导出当前备份。`,confirmText:'替换并恢复',danger:true});confirmingRestore.value=false;if(!confirmed||busy.value)return;busy.value=true;error.value='';try{if(file.size>40*1024*1024)throw new Error('备份不能超过 40 MB');const body=JSON.parse(await file.text());await api('/backup/restore','POST',body);await load();familyName.value=state.value.family_name;reminderDays.value=state.value.reminder_days;message.value='备份已恢复'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+async function restore(event:Event){
+ if(busy.value||confirmingRestore.value)return
+ const input=event.target as HTMLInputElement,file=input.files?.[0]
+ input.value=''
+ if(!file)return
+ busy.value=true;error.value=''
+ try{
+  if(file.size>40*1024*1024)throw new Error('备份不能超过 40 MB')
+  let body:Record<string,unknown>
+  try{body=JSON.parse(await file.text())}catch{throw new Error('无法读取备份，请选择家中物品导出的 JSON 文件。')}
+  const info=await api<{family_name?:string;items:number;revision:string}>('/backup/validate','POST',body)
+  confirmingRestore.value=true
+  const family=info.family_name?`（${info.family_name}，${info.items} 条物品记录）`:''
+  if(!await confirmAction({title:'从完整备份恢复',message:`将用「${file.name}」${family}替换此设备上的全部家庭数据，包括图片、清单和历史。可取消并先导出当前备份。`,confirmText:'替换并恢复',danger:true}))return
+  await api('/backup/restore','POST',{...body,expected_revision:info.revision});await load()
+  familyName.value=state.value.family_name;reminderDays.value=state.value.reminder_days;message.value='备份已恢复'
+ }catch(e){error.value=messageOf(e)}finally{busy.value=false;confirmingRestore.value=false}
+}
 </script>
 <template>
 <div class="settings-shell">
@@ -129,7 +146,7 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
    :aria-current="section===group.id?'page':undefined" :disabled="navigationBusy"
    @click="selectSection(group.id)">
    <component :is="group.icon" :size="19" aria-hidden="true"/>
-   <span><strong>{{group.label}}</strong><small>{{group.description}}</small></span>
+   <span><strong>{{group.label}}</strong><small>{{androidWorkspace&&group.id==='data'?'导出与备份':group.description}}</small></span>
   </button>
  </nav>
  <section class="settings-content" v-state-motion.local="section" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">

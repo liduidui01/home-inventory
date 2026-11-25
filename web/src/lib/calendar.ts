@@ -28,6 +28,6 @@ export function monthCells(month:string):Array<string|null>{
 export function calendarEvents(items:Item[],reminders:Reminder[],mode:'due'|'purchase'):CalendarEvent[]{
  const rows:CalendarEvent[]=[]
  for(const item of items){const date=mode==='purchase'?item.purchased_date:item.due_date;if(!validDate(date)||(mode==='due'&&item.archived_at))continue;rows.push({key:`${mode}:${item.id}`,id:item.id,kind:mode==='purchase'?'purchase':'item_due',date,name:item.name,archived:!!item.archived_at,detail:`${item.location||'未填写位置'} · ${item.quantity} ${item.unit}`})}
- if(mode==='due')for(const reminder of reminders)if(!reminder.done&&validDate(reminder.due_date))rows.push({key:`reminder:${reminder.id}`,id:reminder.id,kind:'reminder',date:reminder.due_date,name:reminder.name,archived:false,detail:`${reminder.reminder_time||'09:00'} 提醒${reminder.period_unit!=='none'?' · 周期事项':''}`})
+ if(mode==='due')for(const reminder of reminders)if(!reminder.done&&validDate(reminder.due_date))rows.push({key:`reminder:${reminder.id}`,id:reminder.id,kind:'reminder',date:reminder.due_date,name:reminder.name,archived:false,detail:[reminder.reminder_time&&reminder.reminder_time+' 提醒',reminder.period_unit!=='none'&&'周期待办'].filter(Boolean).join(' · ')})
  return rows.sort((a,b)=>a.date.localeCompare(b.date)||a.name.localeCompare(b.name)||a.id-b.id)
 }

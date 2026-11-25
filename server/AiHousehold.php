@@ -65,6 +65,7 @@ trait AiHousehold
             if($a==='delete'){if($old['archived_at']===null)$this->archive($id,true);return $this->deleteItem($id);}
         }
         if($r==='metadata'){$this->aiKeys($v,['kind','value','fields','custom_fields']);if(in_array($a,['create','update'],true)){if($a==='create'&&($existing=$this->one('SELECT id FROM metadata WHERE kind=? AND value=?',[$v['kind']??'',$v['value']??''])))return $existing;if($old)$v=array_replace(['kind'=>$old['kind'],'value'=>$old['value'],'fields'=>json_decode($old['fields_json'],true),'custom_fields'=>json_decode($old['custom_fields_json'],true)],$v);return $this->saveMetadata($v,$a==='create'?null:$id);}if($a==='delete')return $this->deleteMetadata($id);}
+        if($r==='reminders'&&$a==='reorder')return $this->reorderReminder($id,$v['anchor'],$v['date'],$v['position']);
         if($r==='reminders'){$this->aiKeys($v,['name','due_date','reminder_days','reminder_time','period_unit','period_interval','note','renew_date']);if(in_array($a,['create','update'],true))return $this->saveReminder(array_replace($old??[],$v),$a==='create'?null:$id);if(in_array($a,['complete','renew'],true))return $this->completeReminder($id,$v);if($a==='delete')return $this->deleteReminder($id);}
         if($r==='lists'){$this->aiKeys($v,['name','kind','scene','note','entries']);if(in_array($a,['create','update'],true))return $this->saveList(array_replace($old??[],$v),$a==='create'?null:$id);if($a==='reset')return $this->resetList($id);if($a==='delete')return $this->deleteList($id);}
         if($r==='list_entries'){$this->aiKeys($v,['list_id','item_id','title','quantity','checked','slot']);if($a==='create'){$list=$v['list_id']??null;if(!is_int($list)||$list<1)throw new InvalidArgumentException('请选择清单');unset($v['list_id']);return $this->saveListEntry($list,$v);}if($a==='update'){if(array_keys($v)===['checked'])return $this->toggleEntry($id,$v);$list=$this->one('SELECT * FROM lists WHERE id=?',[$old['list_id']]);$merged=array_replace($old,$v);[$item,$title,$quantity,$checked,$slot]=$this->listEntryValues($merged,$list['kind']);$this->run('UPDATE list_entries SET item_id=?,title=?,quantity=?,checked=?,slot=? WHERE id=?',[$item,$title,$quantity,$checked,$slot,$id]);return ['id'=>$id];}if($a==='delete')return $this->deleteEntry($id);}
@@ -94,8 +95,10 @@ trait AiHousehold
         });
     }
     private function requireManualDeletion(array $plan):void{
-        foreach($plan as $operation)if(($operation['action']??null)==='delete')
-            throw new InvalidArgumentException('永久删除请在对应页面核对并确认');
+        foreach($plan as $operation){
+            if(($operation['action']??null)==='delete')throw new InvalidArgumentException('永久删除请在对应页面核对并确认');
+            if(($operation['action']??null)==='reorder')throw new InvalidArgumentException('请在待办列表移动待办');
+        }
     }
     public function householdReceipt(string $id,string $generation,string $scope='ai'):array{
         $this->aiMember();$this->aiExpected($generation);$raw=$this->localValue($scope.':household:'.$this->aiId($id));if(!$raw)throw new AiActionException('AI_ACTION_NOT_FOUND','未找到本次操作回执',404);$r=json_decode($raw,true);if($r['generation']!==$generation)throw new AiActionException('AI_STALE_GENERATION','家庭数据已替换');$r['can_undo']=$r['can_undo']&&$r['status']==='committed'&&$this->localValue($scope.':household-latest')===$id;return $r;

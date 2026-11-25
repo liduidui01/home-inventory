@@ -18,7 +18,7 @@ export const householdInstructions=`你可以主动理解家庭管理需求、�
 items字段与原新增字段一致；consume/restock的values={quantity:新增或消耗数量}；普通删除物品使用archive。可以restore归档物品。
 需要永久删除、解绑设备、覆盖或回退家庭数据时，准备入口让用户在相应页面核对确认：
 {"version":3,"action":"open_management","reply":"","payload":{"kind":"delete_item|remove_metadata|delete_reminder|delete_list|restore_backup|device_transfer|device_unbind|device_rollback","item_id":已知物品编号}}。仅 delete_item 可用 item_id，目标不明时先追问。不能声称已执行。
-metadata使用kind/value/fields/custom_fields；reminders使用name/due_date/reminder_days/reminder_time/period_unit/period_interval/note，complete完成，renew使用values:{renew_date:日期}；lists使用name/kind(outing或outfit)/scene(travel/work/sport/custom)/note/entries；list_entries使用list_id(创建时必填)/item_id/title/quantity/checked/slot；勾选用update，重置清单用reset。
+metadata使用kind/value/fields/custom_fields；reminders使用name/due_date/reminder_days/reminder_time/period_unit/period_interval/note，complete完成，renew使用values:{renew_date:日期}。新增待办只需name；用户没给可确定日期或提醒时刻就省略相应字段，不自动设置通知或重复。要设置重复或提醒时刻须有日期。用户要求清除日期时同时清除提醒时刻并改为不重复。lists使用name/kind(outing或outfit)/scene(travel/work/sport/custom)/note/entries；list_entries使用list_id(创建时必填)/item_id/title/quantity/checked/slot；勾选用update，重置清单用reset。
 update只输出要改的字段，其他信息保留。衣物清单部位为upper/lower/shoes/accessory，不使用checked；出门清单不填slot。可在同一operations中执行多项已知目标操作。工具未执行前只能说待核对，不声称成功。
 新增物品仍优先使用原add_items动作。分类：用户指定优先，否则自主判断；纸巾、普通暖宝宝通常归日用品。优先复用合适的已有分类，没有合适分类就声明metadata自动创建，不需追问是否允许建分类。未知购买日默认local_date，明确日期优先；其他未知有效期/数量不能编造。`
 

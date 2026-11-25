@@ -35,7 +35,7 @@
 
 ## 家庭事项 reminders
 
-`name` 和 `due_date` 必填。选填 `reminder_days`（非负整数，默认7）、`reminder_time`（默认09:00）、`period_unit`（`none/day/week/month/year`，默认none）、`period_interval`（正整数，默认1）、`note`。例如每3个月换滤芯使用 `period_unit:"month",period_interval:3`。
+`name` 必填。`due_date` 可留空。选填 `reminder_days`（非负整数，默认 0）、`reminder_time`（默认留空，设置时需要日期）、`period_unit`（`none/day/week/month/year`，默认none）、`period_interval`（正整数，默认1）、`note`。设置重复也需要明确日期。例如每3个月换滤芯使用 `period_unit:"month",period_interval:3`。
 
 ## 清单 lists
 

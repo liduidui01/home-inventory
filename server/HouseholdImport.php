@@ -78,8 +78,8 @@ class HouseholdImport
         }catch(\Throwable $e){$this->issue('', $e->getMessage(),true);}}
         $this->section='reminders';
         foreach($document['reminders']??[] as $index=>$raw){$this->row=$index+1;try{
-            $raw=$this->rowObject($raw);$r=['name'=>$this->text($raw['name']??'',true),'due_date'=>$this->store->date($raw['due_date']??null)];if(!$r['due_date'])throw new InvalidArgumentException('事项日期不能为空');
-            $r['reminder_days']=$this->optional($raw,'reminder_days',7,fn($v)=>$this->integer($v));$r['reminder_time']=$this->optional($raw,'reminder_time','09:00',fn($v)=>$this->time($v));$r['period_interval']=$this->optional($raw,'period_interval',1,fn($v)=>$this->integer($v,1));$r['period_unit']=$this->optional($raw,'period_unit','none',function($v){if(!in_array($v,['none','day','week','month','year'],true))throw new InvalidArgumentException();return $v;});$r['note']=$this->optional($raw,'note','',fn($v)=>$this->longText($v));$records['reminders'][]=$r;
+            $raw=$this->rowObject($raw);$r=['name'=>$this->text($raw['name']??'',true),'due_date'=>$this->store->date($raw['due_date']??null)??''];
+            $r['reminder_days']=$this->optional($raw,'reminder_days',0,fn($v)=>$this->integer($v));$r['reminder_time']=$this->optional($raw,'reminder_time','',fn($v)=>$this->time($v));$r['period_interval']=$this->optional($raw,'period_interval',1,fn($v)=>$this->integer($v,1));$r['period_unit']=$this->optional($raw,'period_unit','none',function($v){if(!in_array($v,['none','day','week','month','year'],true))throw new InvalidArgumentException();return $v;});$r['note']=$this->optional($raw,'note','',fn($v)=>$this->longText($v));$this->store->validateReminder($r);$records['reminders'][]=$r;
         }catch(\Throwable $e){$this->issue('', $e->getMessage(),true);}}
         $this->section='lists';
         foreach($document['lists']??[] as $index=>$raw){$this->row=$index+1;try{

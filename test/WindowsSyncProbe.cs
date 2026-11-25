@@ -133,14 +133,16 @@ internal static class WindowsSyncProbe
                 string secret = SyncJson.Text(first, "secret");
                 var capability = Result(Call(qr, "capabilities", firstId, secret, SyncJson.Map()));
                 var snapshotVersions = capability["snapshot_versions"] as object[];
-                Check(SyncJson.Number(capability, "schema") == 4 && snapshotVersions != null && Array.IndexOf(snapshotVersions, (object)4) >= 0, "authorized peers negotiate schema4 before transferring family data");
+                Check(SyncJson.Number(capability, "schema") == 5 && snapshotVersions != null && Array.IndexOf(snapshotVersions, (object)4) >= 0 && Array.IndexOf(snapshotVersions, (object)5) >= 0, "authorized peers negotiate both the compatible and newer snapshot formats");
                 Check(!(bool)Call(qr, "pull", firstId, secret, SyncJson.Map())["ok"], "old clients cannot download and silently discard reminder clocks or photographs");
                 var download = Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4)));
                 var snapshot = SyncJson.Object(download["snapshot"]);
                 Check(SyncJson.Number(snapshot, "version") == 4 && SyncJson.Text(snapshot, "format") == "household-backup", "an authenticated peer receives the complete v4 family backup format");
                 var legacy = SyncJson.Decode(SyncJson.Encode(snapshot)); legacy["version"] = 3;
                 Check(!(bool)Call(qr, "push", firstId, secret, SyncJson.Map("transfer_id", SyncJson.Random(16), "snapshot", legacy))["ok"], "old snapshots from network clients cannot overwrite the new family schema");
+                snapshot["version"] = 5;
                 var tables = SyncJson.Object(snapshot["data"]);
+                tables["reminders"] = new object[] { SyncJson.Map("id", 1, "name", "未安排的合成待办", "due_date", "", "series_id", "synthetic", "reminder_time", "", "sort_order", 0) };
                 tables["items"] = new object[] { SyncJson.Map("id", 1, "name", "合成旅行杯", "quantity", 2, "updated_by", 1, "tags_json", "[]", "custom_json", "{}", "reminder_time", "18:45") };
                 byte[] photo;
                 using (var bitmap = new System.Drawing.Bitmap(2, 2))
@@ -162,6 +164,10 @@ internal static class WindowsSyncProbe
                 var received = SyncJson.Object(Snapshot()["data"]);
                 Check(SyncJson.Text(SyncJson.Object(((object[])received["items"])[0]), "reminder_time") == "18:45" && SyncJson.Text(SyncJson.Object(((object[])received["item_photos"])[0]), "hash") == SyncJson.Hash(photo), "TLS whole-snapshot overwrite retains reminder clocks and exact photograph bytes");
                 Check(SyncJson.Text(SyncJson.Object(((object[])received["lists"])[0]), "kind") == "outfit" && SyncJson.Text(SyncJson.Object(((object[])received["list_entries"])[0]), "slot") == "upper", "TLS overwrite retains typed outfit lists and clothing slots");
+                Check(!(bool)Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 4))["ok"], "v4 peers are asked to upgrade before receiving the optional schedule and manual order");
+                var downloadedNew = SyncJson.Object(Result(Call(qr, "pull", firstId, secret, SyncJson.Map("snapshot_version", 5)))["snapshot"]);
+                var newReminder = SyncJson.Object(((object[])SyncJson.Object(downloadedNew["data"])["reminders"])[0]);
+                Check(SyncJson.Number(downloadedNew,"version") == 5 && SyncJson.Text(newReminder,"due_date") == "" && SyncJson.Text(newReminder,"reminder_time") == "" && SyncJson.Number(newReminder,"sort_order") == 0, "v5 round trip keeps unscheduled tasks and their manual order");
                 string recovery = SyncJson.Encode(Control("status")["recovery"]);
                 Check(Control("status")["recovery"] != null, "successful receive creates one local recovery point");
                 Result(Call(qr, "push", firstId, secret, pushBody));

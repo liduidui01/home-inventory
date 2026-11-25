@@ -105,7 +105,7 @@ trait AiActions
             if(!is_array($row)||array_is_list($row))throw new InvalidArgumentException('AI 提醒事项应为对象');
             $this->aiKeys($row,explode(' ','name due_date reminder_days reminder_time period_interval period_unit note'));
             $this->aiOrganizeScalars($row);
-            if(!is_string($row['name']??null)||trim($row['name'])===''||!is_string($row['due_date']??null)||trim($row['due_date'])==='')throw new InvalidArgumentException('AI 提醒事项需要名称和日期');
+            if(!is_string($row['name']??null)||trim($row['name'])==='')throw new InvalidArgumentException('AI 待办需要名称');
         }
         foreach($document['lists']??[] as $row){
             if(!is_array($row)||array_is_list($row))throw new InvalidArgumentException('AI 清单应为对象');

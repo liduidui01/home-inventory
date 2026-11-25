@@ -204,11 +204,15 @@ namespace HomeInventory.Desktop
             if (op == "pair") return Pair(deviceId, body);
             var credentials = SyncJson.Map("id", deviceId, "secret", SyncJson.Text(request, "secret"));
             var device = SyncJson.Object(php.Call("authenticate", credentials));
-            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4 }, "schema", 4, "app_version", "1.12.6", "max_frame", SyncJson.Limit);
-            // Whole snapshots contain fields unknown to previous releases. Never
-            // send one to a client which might discard reminders or photographs.
-            if (op == "pull" && SyncJson.Number(body, "snapshot_version") != 4) throw new InvalidDataException("家庭数据格式已更新，请将电脑和安卓均升级到 v1.6.0 后再同步");
-            if (op == "pull") return SyncJson.Map("snapshot", php.Call("snapshot", SyncJson.Map("device_auth", credentials)), "source", computerName);
+            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4, 5 }, "schema", 5, "app_version", "1.17.0", "max_frame", SyncJson.Limit);
+            if (op == "pull")
+            {
+                long version = SyncJson.Number(body, "snapshot_version");
+                var snapshot = SyncJson.Object(php.Call("snapshot", SyncJson.Map("device_auth", credentials)));
+                if ((version != 4 && version != 5) || SyncJson.Number(snapshot, "version") > version)
+                    throw new InvalidDataException("请升级接收设备后同步新版待办数据");
+                return SyncJson.Map("snapshot", snapshot, "source", computerName);
+            }
             if (op == "unbind") return php.Call("unbind", SyncJson.Map("id", deviceId, "device_auth", credentials));
             if (op == "status")
             {
@@ -223,7 +227,8 @@ namespace HomeInventory.Desktop
                 // Return the committed receipt without ever creating another recovery point.
                 object previous = php.Call("result", SyncJson.Map("transfer_id", transferId));
                 var snapshot = SyncJson.Object(body.ContainsKey("snapshot") ? body["snapshot"] : null);
-                if (SyncJson.Number(snapshot, "version") != 4) throw new InvalidDataException("家庭数据格式已更新，请将电脑和安卓均升级到 v1.6.0 后再同步");
+                long version = SyncJson.Number(snapshot, "version");
+                if (version != 4 && version != 5) throw new InvalidDataException("请升级应用后同步新版家庭数据");
                 if (previous != null) return php.Call("apply", SyncJson.Map("snapshot", snapshot, "transfer_id", transferId, "expected_revision", new string('0', 64), "source", SyncJson.Text(device, "name"), "device_auth", credentials));
                 var validation = SyncJson.Object(php.Call("validate", SyncJson.Map("snapshot", snapshot)));
                 var p = new Pending { Kind = "upload", Name = SyncJson.Text(device, "name"), DeviceId = deviceId, Secret = SyncJson.Text(request, "secret"), Snapshot = snapshot, Items = SyncJson.Number(validation, "items"), TransferId = transferId, Revision = SyncJson.Text(SyncJson.Object(php.Call("status")), "revision") };
@@ -286,7 +291,7 @@ namespace HomeInventory.Desktop
                 {
                     var approval = SyncJson.Map("id", proposal.DeviceId, "secret", proposal.Secret, "name", proposal.Name, "member_id", SyncJson.Number(body, "member_id"));
                     var device = SyncJson.Object(php.Call("approveDevice", approval));
-                    proposal.Result = SyncJson.Map("computer_id", computerId, "name", computerName, "device_id", proposal.DeviceId, "secret", proposal.Secret, "member_id", device["member_id"], "member_name", device["member_name"], "snapshot_versions", new int[] { 1, 2, 3, 4 });
+                    proposal.Result = SyncJson.Map("computer_id", computerId, "name", computerName, "device_id", proposal.DeviceId, "secret", proposal.Secret, "member_id", device["member_id"], "member_name", device["member_name"], "snapshot_versions", new int[] { 1, 2, 3, 4, 5 });
                 }
                 else
                 {
