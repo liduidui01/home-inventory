@@ -140,8 +140,10 @@ export function reloadAfterExternalChange():Promise<void>{mutationEpoch++;busine
 export const currentMember = computed(() => state.value.members.find(m => m.id === state.value.current_member_id)?.name || '我')
 export const messageOf = (error: unknown): string => connectionMessage(error)
 
+export class DownloadCancelled extends Error {constructor(){super('已取消保存')}}
+
 export async function download(content: string, name: string, type = 'application/json') {
-  if(isAndroid){const result=await saveNativeFile(content,name,type);if(!result.saved)throw new Error('已取消保存');return}
+  if(isAndroid){const result=await saveNativeFile(content,name,type);if(!result.saved)throw new DownloadCancelled();return}
   const url = URL.createObjectURL(new Blob([content], { type }))
   const link = document.createElement('a')
   link.href = url

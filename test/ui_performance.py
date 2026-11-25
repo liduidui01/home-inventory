@@ -36,6 +36,41 @@ JAVASCRIPT = r'''
  const wait=async(fn,label)=>{const end=performance.now()+30000;while(performance.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,20))}throw Error(label)};
  const measure=async(name,run)=>{const start=performance.now();await run();await paint();metrics[name]=Math.round((performance.now()-start)*10)/10};
  const check=(value,label)=>{if(!value)throw Error(label);result.checks.push(label)};
+ const round=value=>Math.round(value*10)/10;
+ const p95=values=>{const ordered=[...values].sort((a,b)=>a-b);return round(ordered[Math.ceil(ordered.length*.95)-1]||0)};
+ const sample=duration=>new Promise(resolve=>{
+  const frames=[];const end=performance.now()+duration;
+  function tick(time){frames.push(time);if(time<end)requestAnimationFrame(tick);else resolve(frames)}
+  requestAnimationFrame(tick);
+ });
+ const series=async(stimulus,verify)=>{
+  const frames=[],feedback=[],shifts=[],long=[];
+  const observers=[];
+  for(const [type,values] of [['layout-shift',shifts],['longtask',long]]){
+   if(!PerformanceObserver.supportedEntryTypes?.includes(type))continue;
+   const observer=new PerformanceObserver(list=>values.push(...list.getEntries()));
+   observer.observe({type});observers.push(observer);
+  }
+  for(let index=0;index<10;index++){
+   const trace=sample(280),start=performance.now();
+   stimulus(index);
+   await wait(verify,'interaction did not reach the expected state');
+   await new Promise(resolve=>requestAnimationFrame(resolve));
+   feedback.push(performance.now()-start);
+   const timestamps=await trace;
+   frames.push(...timestamps.slice(1).map((time,index)=>time-timestamps[index]));
+  }
+  observers.forEach(observer=>observer.disconnect());
+  let consecutive=0,maxConsecutive=0;
+  for(const frame of frames){
+   consecutive=frame>metrics.refresh_interval_ms*1.5?consecutive+1:0;
+   maxConsecutive=Math.max(maxConsecutive,consecutive);
+  }
+  return {interactions:10,frames:frames.length,interval_p95_ms:p95(frames),first_feedback_p95_ms:p95(feedback),max_consecutive_misses:maxConsecutive,
+   estimated_missed_refreshes:frames.filter(value=>value>metrics.refresh_interval_ms*1.5).length,
+   long_frames:frames.filter(value=>value>=50).length,long_tasks:long.length,
+   unexpected_layout_shift:Math.round(shifts.filter(shift=>!shift.hadRecentInput).reduce((sum,shift)=>sum+shift.value,0)*1000)/1000};
+ };
  try {
   await wait(()=>document.querySelectorAll('.item-card,.compact-item').length===60,'initial inventory did not render');
   await paint();
@@ -62,6 +97,52 @@ JAVASCRIPT = r'''
   await measure('checklist_navigation_ms',async()=>{document.querySelector('.main-nav a[href="/lists"]').click();await wait(()=>location.pathname==='/lists'&&document.querySelector('.entry-form'),'checklist did not render')});
   metrics.checklist_dom_rows=document.querySelectorAll('.checklist-entries li').length;
   metrics.inventory_picker_options=document.querySelectorAll('[name="list-item"] option').length;
+  const reference=await sample(900);
+  const gaps=reference.slice(1).map((time,index)=>time-reference[index]).sort((a,b)=>a-b);
+  metrics.refresh_interval_ms=round(gaps[Math.floor(gaps.length/2)]);
+  const checklistBox=()=>document.querySelector('.checklist-entries input[type=checkbox]');
+  let expected=false;
+  metrics.checklist_completion=await series(()=>{const box=checklistBox();expected=!box.checked;box.click()},()=>checklistBox()?.checked===expected);
+  const nav=path=>document.querySelector('.main-nav a[href="'+path+'"]');
+  let destination='';
+  metrics.page_switch=await series(index=>{destination=index%2?'/lists':'/items';nav(destination).click()},()=>location.pathname===destination);
+  nav('/items').click();
+  await wait(()=>document.querySelector('.item-card,.compact-item'),'item page for panel check');
+  const dialog=()=>document.querySelector('dialog[open]');
+  let expectDialog=false;
+  metrics.panel_toggle=await series(index=>{
+   expectDialog=index%2===0;
+   if(index%2)dialog()?.querySelector('button[aria-label="关闭"]')?.click();
+   else document.querySelector('.page-add').click()
+  },()=>!!dialog()===expectDialog);
+  const saveTranscript=async()=>{
+   const date='2026-11-25T00:00:00Z',id='perf_fixture_'+Date.now();
+   const messages=Array.from({length:160},(_,index)=>({id:'perf_message_'+index,
+    role:index%2?'assistant':'user',created_at:date,
+    content:('合成家庭整理对话 '+index+'。请检查库存和待办。').repeat(5)}));
+   const document={version:2,conversations:[{id:'perf_conversation',mode:'daily',title:'合成长对话',updated_at:date,messages}]};
+   await new Promise((resolve,reject)=>{
+    const listener=event=>{
+     if(event.detail?.id!==id)return;
+     window.removeEventListener('household-ai-response',listener);
+     clearTimeout(timer);
+     const reply=JSON.parse(event.detail.reply);
+     if(reply.ok)resolve();else reject(Error('Local synthetic transcript seed failed'));
+    };
+    const timer=setTimeout(()=>{window.removeEventListener('household-ai-response',listener);reject(Error('Local synthetic transcript seed did not reply'))},5000);
+    window.addEventListener('household-ai-response',listener);
+    CefSharp.PostMessage(JSON.stringify({channel:'household-ai-v1',id,request:JSON.stringify({action:'history.save',body:{document}})}));
+   });
+  };
+  await saveTranscript();
+  nav('/assistant').click();
+  await wait(()=>document.querySelectorAll('.ai-transcript article').length>=150,'long synthetic conversation did not render');
+  const transcript=document.querySelector('.ai-transcript');
+  let offset=0;
+  metrics.long_transcript=await series(index=>{
+   offset=index%2?transcript.scrollHeight-transcript.clientHeight:0;
+   transcript.scrollTop=offset;
+  },()=>Math.abs(transcript.scrollTop-offset)<=1);
   check(true,'search, paging, refresh, reminders and checklists completed on synthetic inventory');
  }catch(error){result.error=String(error.stack||error)}finally{result.done=true}
 })();
@@ -83,6 +164,15 @@ function Start-Child([string]$exe,[string]$arguments,[string]$working){
 try{
  $null=New-Item -ItemType Directory -Path $work
  Copy-Item -LiteralPath $source -Destination $root -Recurse
+ $override='__WEB_ASSETS__'
+ if($override){
+  $dest=Join-Path $root 'app/public/app'
+  Remove-Item -LiteralPath $dest -Recurse -Force
+  Copy-Item -LiteralPath $override -Destination $dest -Recurse
+ }
+ $offlineAI=Join-Path $root 'data/ai'
+ $null=New-Item -ItemType Directory -Force -Path $offlineAI
+ [IO.File]::WriteAllBytes((Join-Path $offlineAI 'ai-defaults-v1.applied'),[byte[]]@(1))
  $seed=Join-Path $root 'seed.php';$js=Join-Path $work 'performance.js';$report=Join-Path $work 'report.json'
  [IO.File]::WriteAllBytes($seed,[Convert]::FromBase64String('__SEED__'))
  [IO.File]::WriteAllBytes($js,[Convert]::FromBase64String('__JAVASCRIPT__'))
@@ -123,14 +213,17 @@ def main():
     parser.add_argument('--payload',type=Path,default=ROOT/'.release/windows/家中物品')
     parser.add_argument('--source',type=Path,default=ROOT)
     parser.add_argument('--items',type=int,default=1000)
+    parser.add_argument('--web-assets',type=Path,help='Compare another tagged front-end bundle in the same isolated renderer')
     parser.add_argument('--output',type=Path,required=True)
     args=parser.parse_args()
     if not 1000<=args.items<=20000:parser.error('use 1000–20000 synthetic items')
     payload=args.payload.resolve()
     if (payload/'data').exists() and any((payload/'data').iterdir()):parser.error('refusing to copy a used database')
+    if args.web_assets and not (args.web_assets/'index.html').is_file():parser.error('expected an existing front-end bundle')
     args.output.parent.mkdir(parents=True,exist_ok=True)
     win=lambda p:subprocess.check_output(['wslpath','-w',str(p.resolve())],text=True).strip().replace("'","''")
     replacements={
+        '__WEB_ASSETS__':win(args.web_assets) if args.web_assets else '',
         '__PAYLOAD__':win(payload),'__PROBE__':win(args.source/'test/DesktopProbe.cs'),
         '__MANIFEST__':win(args.source/'desktop/windows/app.manifest'),'__OUTPUT__':win(args.output),
         '__COUNT__':str(args.items),'__SEED__':base64.b64encode(SEED.encode()).decode(),

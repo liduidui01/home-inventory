@@ -74,6 +74,10 @@ async function apply(){
 }
 function pickModel(id:string){model.value=id;void apply()}
 function pickReasoning(value:string){reasoning.value=value;void apply()}
+function selectDesktopProfile(){
+ chooseProfile()
+ if(model.value&&selected.value?.has_key&&!refreshing.value)void apply()
+}
 async function refresh(){
  const id=profileId.value
  if(!selected.value?.has_key||props.busy||refreshing.value)return
@@ -126,15 +130,16 @@ async function refresh(){
   </Modal>
   <section v-else-if="open" :id="panelId" class="ai-model-panel" :style="{'--ai-model-panel-height':panelHeight+'px'}" aria-label="选择连接与模型" @keydown.esc.stop="close">
    <template v-if="profiles.length&&(canSelect||busy)">
-    <label>服务<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="chooseProfile()"><option v-for="value in fixedProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option><optgroup v-if="otherProfiles.length" label="更多连接"><option v-for="value in otherProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></optgroup></select></label>
+    <label>服务<select v-model="profileId" name="ai-chat-profile" :disabled="busy||applying" @change="selectDesktopProfile"><option v-for="value in fixedProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option><optgroup v-if="otherProfiles.length" label="更多连接"><option v-for="value in otherProfiles" :key="value.id" :value="value.id">{{connectionName(value)}}{{value.has_key?'':'（待填密钥）'}}</option></optgroup></select></label>
     <p v-if="selected&&fixedNames.has(selected.id)">{{description}}</p>
     <div class="ai-model-row">
-     <label>模型<select v-model="model" name="ai-chat-model" :disabled="busy||applying||!models.length"><option value="" disabled>{{models.length?'选择模型':'暂无可选模型'}}</option><option v-for="value in models" :key="value.id" :value="value.id">{{value.name}}</option></select></label>
+     <label>模型<select v-model="model" name="ai-chat-model" @change="apply" :disabled="busy||applying||!models.length"><option value="" disabled>{{models.length?'选择模型':'暂无可选模型'}}</option><option v-for="value in models" :key="value.id" :value="value.id">{{value.name}}</option></select></label>
      <button v-if="selected?.has_key" type="button" class="icon-button ai-model-refresh" :disabled="busy||applying" aria-label="刷新模型目录" title="刷新模型目录" @click="refresh"><RefreshCw :size="17" aria-hidden="true"/></button>
     </div>
-    <label v-if="options.length>1">推理强度<select v-model="reasoning" name="ai-chat-reasoning" :disabled="busy||applying"><option v-for="option in options" :key="option.value" :value="option.value">{{option.label}}</option></select></label>
+    <label v-if="options.length>1">推理强度<select v-model="reasoning" name="ai-chat-reasoning" @change="apply" :disabled="busy||applying"><option v-for="option in options" :key="option.value" :value="option.value">{{option.label}}</option></select></label>
     <p v-if="selected&&!selected.has_key" class="ai-model-note">此连接尚未设置密钥，请到连接设置补充后再发送。</p>
-    <footer><button type="button" class="button secondary" :disabled="applying" @click="close">取消</button><button type="button" class="button primary" :disabled="!canSelect||applying||!selected?.has_key||!models.some(choice=>choice.id===model)" @click="apply">{{applying?'正在应用…':'应用选择'}}</button></footer>
+    <p v-if="applying||refreshing" role="status">{{applying?'正在切换模型…':'正在读取模型…'}}</p>
+    <p v-if="issue" class="field-error" role="alert">{{issue}} <button v-if="model&&!refreshing" type="button" class="button secondary" @click="apply">重试切换</button></p>
    </template>
    <p v-else>{{profiles.length?'当前暂不能切换模型，请先处理正在进行的操作。':'添加连接后即可选择模型。'}}</p>
    <RouterLink class="ai-model-settings" to="/settings?section=ai">管理连接</RouterLink>
@@ -149,7 +154,7 @@ async function refresh(){
 .ai-model-toggle>span>span{color:var(--muted)}
 .ai-model-toggle>svg{flex-shrink:0;color:var(--muted)}
 .ai-model-toggle:hover,.ai-model-toggle[aria-expanded=true]{background:var(--surface-muted)}
-.ai-model-panel{position:absolute;z-index:12;bottom:calc(100% + 8px);left:0;display:grid;gap:10px;width:min(340px,calc(100vw - 60px));max-height:min(360px,var(--ai-model-panel-height));overflow-y:auto;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:0 10px 30px #12234323}
+.ai-model-panel{position:absolute;z-index:12;bottom:calc(100% + 8px);left:0;display:grid;gap:10px;width:min(340px,calc(100vw - 60px));max-height:min(360px,var(--ai-model-panel-height));overflow-y:auto;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:0 10px 30px var(--panel-shadow)}
 .ai-model-panel label{display:grid;gap:4px;min-width:0;font-size:13px;font-weight:600}
 .ai-model-panel select{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:9px;color:var(--ink);background:var(--surface);font-size:14px}
 .ai-model-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px}

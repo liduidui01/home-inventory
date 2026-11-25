@@ -43,5 +43,5 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); window.removeEvent
     <button v-else-if="error" type="button" class="item-photo-retry" @click="read"><ImageIcon :size="22" aria-hidden="true"/><span>图片未能读取，点击重试</span></button>
     <div v-else class="item-photo-loading" role="status"><ImageIcon :size="24" aria-hidden="true"/><span class="sr-only">正在读取图片</span></div>
   </div>
-  <Modal v-if="enlarged" :title="name+'的图片'" @close="enlarged=false"><img class="item-photo-full" :src="source" :alt="`${name}的图片`"/></Modal>
+  <Transition name="panel"><Modal v-if="enlarged" :title="name+'的图片'" @close="enlarged=false"><img class="item-photo-full" :src="source" :alt="`${name}的图片`"/></Modal></Transition>
 </template>

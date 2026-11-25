@@ -7,6 +7,7 @@ import {state,currentMember,loading,ready,refreshing,loadError,load,refreshState
 import {isAndroid} from './platform'
 import {installAndroidInteraction} from './lib/android-interaction'
 import ConfirmationHost from './components/ConfirmationHost.vue'
+import {vStateMotion} from './lib/state-motion'
 import ActionFeedback from './components/ActionFeedback.vue'
 import appIcon from './assets/home-inventory-icon.png'
 const route=useRoute(),router=useRouter()
@@ -62,7 +63,7 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     </div>
    </div>
   </header>
-  <main id="main-content" class="main-content" :class="{'assistant-main':assistantPage,'settings-main':route.path==='/settings'}" tabindex="-1">
+  <main id="main-content" v-state-motion="route.path.startsWith('/items/')?'/items':route.path" class="main-content" :class="{'assistant-main':assistantPage,'settings-main':route.path==='/settings'}" tabindex="-1">
    <header class="page-header">
     <button v-if="!isPrimary" class="icon-button mobile-back" aria-label="返回" @click="back"><ArrowLeft :size="22" aria-hidden="true"/></button>
     <div class="page-heading"><h1>{{route.meta.title}}</h1></div>

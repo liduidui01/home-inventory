@@ -44,6 +44,12 @@
 
 验收覆盖首屏目标、长文字和内容密度、窄屏与短屏、键盘跳转、明确的空态，以及真实 API 的保存、导入和回执。技能建议用于决定信息层级、命名和触控，基础视觉延用项目既有约定。[frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design) · [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) · [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines)
 
+## 状态变化与系统配色
+
+- 常用动作约 90ms，局部变化约 160ms，页面切换约 220ms。关闭面板使用较短的 140ms。复用共享的缓动和对齐关系，完成状态由实际回执决定。
+- 面板打开和关闭沿同一方向。内容变化保留阅读、输入和滚动位置。滚动、键盘和窗口缩放跟随实时尺寸。大型清单与流式消息只处理用户能感知的变化。
+- 深浅色自动跟随系统。文本、边界、提示、对话、原生加载层和系统栏共享相应色值。系统减少动态效果时停用可选运动，保留焦点和反馈文字。 [Apple 动效指南](https://developer.apple.com/design/human-interface-guidelines/motion)
+
 ## 技术与验证边界
 
 普通操作复用业务事务和校验，但单独保存回执，不占用AI撤销位置。请求使用持久编号，结果不明先核对或重试原编号，放弃请求后写取消标记。后续家庭数据已变化时拒绝旧撤销；普通表单保存不提供误导性的整份照片撤销。

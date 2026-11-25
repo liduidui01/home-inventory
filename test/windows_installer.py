@@ -101,6 +101,9 @@ function Start-App {
  $info=New-Object Diagnostics.ProcessStartInfo
  $info.FileName=Join-Path $target '家中物品.exe'
  $info.WorkingDirectory=$target;$info.UseShellExecute=$false
+ $offlineAI=Join-Path $data 'ai'
+ $null=New-Item -ItemType Directory -Force -Path $offlineAI
+ [IO.File]::WriteAllBytes((Join-Path $offlineAI 'ai-defaults-v1.applied'),[byte[]]@(1))
  $info.EnvironmentVariables['HOME_INVENTORY_DATA']=$data
  $script:cookie=New-Object Net.CookieContainer
  $script:app=[Diagnostics.Process]::Start($info)

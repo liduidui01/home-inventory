@@ -3,7 +3,7 @@ import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {confirmAction} from '../lib/confirm'
 import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot,Search } from 'lucide-vue-next'
-import { api,state,load,messageOf,download,today } from '../store'
+import { api,state,load,messageOf,download,today,DownloadCancelled } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
 import Modal from '../components/Modal.vue'
@@ -14,6 +14,7 @@ import OrderImport from '../components/OrderImport.vue'
 import PageControls from '../components/PageControls.vue'
 import HouseholdImport from '../components/HouseholdImport.vue'
 import AiSettings from '../components/AiSettings.vue'
+import {vStateMotion} from '../lib/state-motion'
 import {APP_VERSION} from '../version'
 import NotificationSettings from '../components/NotificationSettings.vue'
 import {useSuccessMessage} from '../lib/feedback'
@@ -31,6 +32,8 @@ type SettingsSection=typeof groups[number]['id']
 const visibleGroups=computed(()=>props.androidWorkspace?groups.filter(group=>group.id!=='storage'):groups)
 function validSection(value:unknown):SettingsSection{return visibleGroups.value.some(g=>g.id===value)?value as SettingsSection:props.androidWorkspace?'family':'storage'}
 const section=computed(()=>validSection(route.query.section))
+const visited=ref(new Set<SettingsSection>())
+watch(section,value=>visited.value.add(value),{immediate:true})
 const currentGroup=computed(()=>groups.find(g=>g.id===section.value)!)
 const childBusy=reactive({household:false,orders:false,devices:false,notifications:false,ai:false})
 const confirmingRestore=ref(false)
@@ -114,10 +117,10 @@ async function exportCsv(){
  const rows=state.value.items.filter(i=>!i.archived_at).map(i=>[i.name,i.location,i.category,i.state,i.brand,i.quantity,i.unit,i.min_quantity,i.reminder_days,i.reminder_time,i.due_date,i.purchased_date,i.shelf_life_days,i.price,i.season,i.tags.join('|'),i.note])
  await download('\uFEFF'+[columns,...rows].map(r=>r.map(escape).join(',')).join('\r\n'),'家中物品-'+today()+'.csv','text/csv;charset=utf-8')
  message.value='已导出当前物品清单'
- }catch(e){error.value=messageOf(e)}finally{busy.value=false}
+ }catch(e){if(!(e instanceof DownloadCancelled))error.value=messageOf(e)}finally{busy.value=false}
 }
-async function backup(){if(busy.value)return;busy.value=true;error.value='';try{const data=await api('/backup');await download(JSON.stringify(data),'家庭完整备份-'+today()+'.json');message.value='完整备份已下载，包含归档、清单、自定义字段和历史'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
-async function restore(event:Event){if(busy.value)return;const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';if(!file)return;confirmingRestore.value=true;const confirmed=await confirmAction({title:'从完整备份恢复',message:'将用备份替换当前全部家庭数据，包含图片、清单和历史。建议先导出当前完整备份。确认继续？',confirmText:'替换并恢复',danger:true});confirmingRestore.value=false;if(!confirmed||busy.value)return;busy.value=true;error.value='';try{if(file.size>40*1024*1024)throw new Error('备份不能超过 40 MB');const body=JSON.parse(await file.text());await api('/backup/restore','POST',body);await load();familyName.value=state.value.family_name;reminderDays.value=state.value.reminder_days;message.value='备份已恢复'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
+async function backup(){if(busy.value)return;busy.value=true;error.value='';try{const data=await api('/backup');await download(JSON.stringify(data),'家庭完整备份-'+today()+'.json');message.value='完整备份已下载，包含归档、清单、自定义字段和历史'}catch(e){if(!(e instanceof DownloadCancelled))error.value=messageOf(e)}finally{busy.value=false}}
+async function restore(event:Event){if(busy.value)return;const input=event.target as HTMLInputElement,file=input.files?.[0];input.value='';if(!file)return;confirmingRestore.value=true;const confirmed=await confirmAction({title:'从完整备份恢复',message:`将用「${file.name}」替换此设备上的全部家庭数据，包括图片、清单和历史。可以取消并先导出当前备份。`,confirmText:'替换并恢复',danger:true});confirmingRestore.value=false;if(!confirmed||busy.value)return;busy.value=true;error.value='';try{if(file.size>40*1024*1024)throw new Error('备份不能超过 40 MB');const body=JSON.parse(await file.text());await api('/backup/restore','POST',body);await load();familyName.value=state.value.family_name;reminderDays.value=state.value.reminder_days;message.value='备份已恢复'}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
 </script>
 <template>
 <div class="settings-shell">
@@ -129,18 +132,18 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
    <span><strong>{{group.label}}</strong><small>{{group.description}}</small></span>
   </button>
  </nav>
- <section class="settings-content" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">
+ <section class="settings-content" v-state-motion.local="section" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">
   <header v-if="section!=='ai'" class="settings-group-heading">
    <h2 id="settings-section-title" ref="sectionHeading" tabindex="-1">{{currentGroup.label}}</h2>
   </header>
   <p v-if="error" class="action-message action-error" role="alert">{{error}}</p>
   <p v-if="message" class="action-message action-success" role="status">{{message}}</p>
   <p v-if="navigationBusy" class="settings-progress muted small" role="status">正在处理，请完成后再切换设置分组。</p>
-  <div v-if="!androidWorkspace" v-show="section==='storage'" class="settings-group" data-settings-group="storage">
+  <div v-if="!androidWorkspace&&visited.has('storage')" v-show="section==='storage'" class="settings-group" data-settings-group="storage">
 <section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">管理登记时可选的位置、分类等资料。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="section-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><label class="search-field metadata-search"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索收纳选项</span><input v-model="metadataQuery" name="metadata-search" type="search" :placeholder="'搜索'+metadataLabels[kind]"/></label><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small" role="status">{{metadataQuery.trim()?'没有匹配的'+metadataLabels[kind]:'还没有'+metadataLabels[kind]}}</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
 <section id="unit-settings" class="panel"><div class="section-heading"><div><h2>常用单位</h2><p class="muted small">登记物品时可以选择，也可以直接填写。移除常用单位不会改变已有物品，不进行自动换算。</p></div></div><div class="unit-chips"><span v-for="(unit,index) in units" :key="unit">{{unit}}<button type="button" class="icon-button subtle" :aria-label="'移除常用单位'+unit" :disabled="busy" @click="units.splice(index,1)"><Trash2 :size="15" aria-hidden="true"/></button></span></div><form class="unit-form" @submit.prevent="addUnit"><label class="standalone-field"><span>新增单位</span><input v-model.trim="unitName" name="new-unit" maxlength="50" placeholder="例如：克、毫升、米" :disabled="busy"/></label><button class="button secondary" :disabled="busy||!unitName">添加单位</button></form><p v-if="unitError" class="field-error" role="alert">{{unitError}}</p><button class="button secondary" :disabled="busy" @click="saveUnits">保存常用单位</button></section>
   </div>
-  <div v-show="section==='family'" class="settings-group" data-settings-group="family">
+  <div v-if="visited.has('family')" v-show="section==='family'" class="settings-group" data-settings-group="family">
 <section id="family-settings" class="panel"><div class="section-heading"><h2>家庭与提醒设置</h2></div><form class="form-grid" @submit.prevent="saveSettings"><label><span>家庭名称</span><input v-model.trim="familyName" name="family-name" required :disabled="busy"/></label><label><span>新物品默认提前提醒天数</span><input v-model.number="reminderDays" name="default-reminder-days" type="number" min="0" step="1" required :disabled="busy"/></label><button class="button secondary" :disabled="busy">保存设置</button></form></section>
 <section class="panel">
   <div class="section-heading"><div><h2>个人署名</h2><p class="muted small">修改昵称后，你的已有记录也会显示新名字。</p></div></div>
@@ -163,13 +166,13 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   </ul>
 </section>
   </div>
-  <div v-show="section==='devices'" class="settings-group" data-settings-group="devices">
+  <div v-if="visited.has('devices')" v-show="section==='devices'" class="settings-group" data-settings-group="devices">
    <DeviceSync :active="section==='devices'" @busy="childBusy.devices=$event"/>
    <NotificationSettings v-if="isAndroid" @busy="childBusy.notifications=$event"/>
    <p v-else class="muted small settings-platform-note">电脑可以编辑提醒时间，同步到安卓后由手机发送后台通知。</p>
   </div>
-  <div v-show="section==='ai'" class="settings-group" data-settings-group="ai"><AiSettings @busy="childBusy.ai=$event"/></div>
-  <div v-show="section==='data'" class="settings-group" data-settings-group="data">
+  <div v-if="visited.has('ai')" v-show="section==='ai'" class="settings-group" data-settings-group="ai"><AiSettings @busy="childBusy.ai=$event"/></div>
+  <div v-if="visited.has('data')" v-show="section==='data'" class="settings-group" data-settings-group="data">
    <HouseholdImport v-if="!props.androidWorkspace" @busy="childBusy.household=$event"/>
    <OrderImport v-if="!props.androidWorkspace" id="order-import" @busy="childBusy.orders=$event"/>
    <section id="backup-settings" class="panel">
@@ -191,8 +194,8 @@ async function restore(event:Event){if(busy.value)return;const input=event.targe
   </div>
  </section>
  <p class="settings-version">家中物品 v{{APP_VERSION}}</p>
-<Modal v-if="show" :title="(editing?'编辑':'添加')+metadataLabels[meta.kind]" :busy="busy" @close="closeMeta"><form @submit.prevent="saveMeta"><fieldset class="plain-fieldset" :disabled="busy"><label class="standalone-field"><span>名称 *</span><input v-model.trim="meta.value" name="value" required/></label><template v-if="meta.kind==='category'"><h3 class="subheading">这个分类需要哪些字段</h3><div class="field-checks"><label v-for="(label,key) in fieldLabels" :key="key"><input v-model="meta.fields" type="checkbox" :value="key"/>{{label}}</label></div><p class="muted small">名称、位置、数量、单位和库存下限始终可用。日均成本根据购买总价和已使用天数自动计算。</p><h3 class="subheading">自定义专属字段</h3><div v-for="(f,index) in meta.custom_fields" :key="index" class="custom-field-row"><input v-model.trim="f.label" :aria-label="`自定义字段${index+1}名称`" required placeholder="例如：尺码"/><AppSelect v-model="f.type" :label="`字段${index+1}类型`" :options="[{value:'text',label:'文字'},{value:'number',label:'数字'},{value:'date',label:'日期'}] as const"/><button class="icon-button" type="button" :aria-label="'移除字段'+f.label" @click="meta.custom_fields.splice(index,1)"><Trash2 :size="16" aria-hidden="true"/></button></div><button class="button secondary" type="button" :disabled="meta.custom_fields.length>=20" @click="meta.custom_fields.push({label:'',type:'text'})"><Plus :size="16" aria-hidden="true"/>增加字段</button></template></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="closeMeta">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal>
-<Modal v-if="removingMember" title="移除家庭成员" :busy="busy" @close="removingMember=undefined"><p>移除“{{removingMember.name}}”的访问权限？</p><p class="muted">关联设备将解绑。已登记的物品、历史和对方设备上的离线副本会保留。</p><footer><button autofocus class="button secondary" :disabled="busy" @click="removingMember=undefined">取消</button><button class="button danger" :disabled="busy" @click="removeMember">{{busy?'正在处理…':'确认撤销权限'}}</button></footer></Modal>
+<Transition name="panel"><Modal v-if="show" :title="(editing?'编辑':'添加')+metadataLabels[meta.kind]" :busy="busy" @close="closeMeta"><form @submit.prevent="saveMeta"><fieldset class="plain-fieldset" :disabled="busy"><label class="standalone-field"><span>名称 *</span><input v-model.trim="meta.value" name="value" required/></label><template v-if="meta.kind==='category'"><h3 class="subheading">这个分类需要哪些字段</h3><div class="field-checks"><label v-for="(label,key) in fieldLabels" :key="key"><input v-model="meta.fields" type="checkbox" :value="key"/>{{label}}</label></div><p class="muted small">名称、位置、数量、单位和库存下限始终可用。日均成本根据购买总价和已使用天数自动计算。</p><h3 class="subheading">自定义专属字段</h3><div v-for="(f,index) in meta.custom_fields" :key="index" class="custom-field-row"><input v-model.trim="f.label" :aria-label="`自定义字段${index+1}名称`" required placeholder="例如：尺码"/><AppSelect v-model="f.type" :label="`字段${index+1}类型`" :options="[{value:'text',label:'文字'},{value:'number',label:'数字'},{value:'date',label:'日期'}] as const"/><button class="icon-button" type="button" :aria-label="'移除字段'+f.label" @click="meta.custom_fields.splice(index,1)"><Trash2 :size="16" aria-hidden="true"/></button></div><button class="button secondary" type="button" :disabled="meta.custom_fields.length>=20" @click="meta.custom_fields.push({label:'',type:'text'})"><Plus :size="16" aria-hidden="true"/>增加字段</button></template></fieldset><p v-if="formError" class="field-error" role="alert">{{formError}}</p><footer><button class="button secondary" type="button" :disabled="busy" @click="closeMeta">取消</button><button class="button primary" :disabled="busy">保存</button></footer></form></Modal></Transition>
+<Transition name="panel"><Modal v-if="removingMember" title="移除家庭成员" :busy="busy" @close="removingMember=undefined"><p>移除“{{removingMember.name}}”的访问权限？</p><p class="muted">关联设备将解绑。已登记的物品、历史和对方设备上的离线副本会保留。</p><footer><button autofocus class="button secondary" :disabled="busy" @click="removingMember=undefined">取消</button><button class="button danger" :disabled="busy" @click="removeMember">{{busy?'正在处理…':'确认撤销权限'}}</button></footer></Modal></Transition>
 </div>
 </template>
 

@@ -1,12 +1,15 @@
 package app.homeinventory;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 import android.os.Bundle;
 import android.os.Build;
 import android.content.Intent;
-import android.graphics.Color;
+import android.content.res.Configuration;
+import android.animation.ValueAnimator;
 import android.view.WindowManager;
 import android.view.View;
+import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -14,6 +17,39 @@ import androidx.core.view.WindowInsetsCompat;
 
 public class MainActivity extends BridgeActivity {
     private boolean backRequestPending;
+    private boolean dark;
+
+    private void applySystemTheme() {
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        int background = getColor(R.color.household_window_background);
+        View decor = getWindow().getDecorView();
+        getWindow().setStatusBarColor(background);
+        getWindow().setNavigationBarColor(background);
+        WindowCompat.getInsetsController(getWindow(), decor).setAppearanceLightStatusBars(!dark);
+        WindowCompat.getInsetsController(getWindow(), decor).setAppearanceLightNavigationBars(!dark);
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setBackgroundColor(background);
+            publishSystemTheme();
+        }
+    }
+
+    private void publishSystemTheme() {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        boolean reducedMotion = !ValueAnimator.areAnimatorsEnabled();
+        getBridge().getWebView().evaluateJavascript(
+            "(function(d,r){if(window.householdSystemDark===d&&window.householdReduceMotion===r)return;window.householdSystemDark=d;window.householdReduceMotion=r;window.dispatchEvent(new Event('household-theme'))})(" + dark + "," + reducedMotion + ")", null);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        applySystemTheme();
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        publishSystemTheme();
+    }
 
     private void publishImeVisibility() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
@@ -37,12 +73,13 @@ public class MainActivity extends BridgeActivity {
     @Override public void onCreate(Bundle state) {
         registerPlugin(HouseholdPlugin.class);
         registerPlugin(HouseholdAiPlugin.class);
+        bridgeBuilder.addWebViewListener(new WebViewListener() {
+            @Override public void onPageLoaded(WebView view) { publishSystemTheme(); }
+        });
         super.onCreate(state);
         rememberNotificationRoute(getIntent());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        getWindow().setStatusBarColor(Color.rgb(246,245,241));
-        getWindow().setNavigationBarColor(Color.rgb(246,245,241));
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        applySystemTheme();
         // Capacitor 8's built-in SystemBars owns safe-area and IME insets.
         // Observe layout after Capacitor has applied its insets without replacing its listener.
         if (getBridge() != null && getBridge().getWebView() != null) {

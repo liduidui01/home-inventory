@@ -13,6 +13,10 @@ namespace HomeInventory.Desktop
         private bool finished;
         private bool closingRequested;
 
+        private static Color Accent(bool dark) { return dark ? Color.FromArgb(143,186,255) : Color.FromArgb(21,93,195); }
+        private static Color Secondary(bool dark) { return dark ? Color.FromArgb(182,195,212) : Color.FromArgb(88,99,115); }
+        private static Color Surface(bool dark) { return dark ? Color.FromArgb(32,39,51) : Color.White; }
+
         private StartupWindow()
         {
             Text = "家中物品 · 正在启动";
@@ -23,12 +27,13 @@ namespace HomeInventory.Desktop
             MaximizeBox = false;
             MinimizeBox = false;
             Font = new Font("Microsoft YaHei UI", 10F);
-            BackColor = Color.FromArgb(245, 245, 247);
+            bool dark = DesktopWindow.SystemUsesDarkApps();
+            BackColor = DesktopWindow.AppBackground(dark);
             AutoScaleMode = AutoScaleMode.Dpi;
-            Label heading = new Label { Text = "家中物品", Font = new Font(Font.FontFamily, 17F, FontStyle.Bold), ForeColor = Color.FromArgb(0, 102, 204), Bounds = new Rectangle(28, 24, 400, 40) };
-            message = new Label { Text = "正在打开你的家庭收纳空间…", AutoSize = false, ForeColor = Color.FromArgb(99,99,102), Bounds = new Rectangle(28, 76, 404, 36) };
-            ProgressBar progress = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Bounds = new Rectangle(28, 126, 404, 8) };
-            cancel = new Button { Text = "取消启动", Bounds = new Rectangle(320, 164, 112, 40), FlatStyle = FlatStyle.Flat, BackColor = Color.White, ForeColor = Color.FromArgb(0,102,204) };
+            Label heading = new Label { Text = "家中物品", Font = new Font(Font.FontFamily, 17F, FontStyle.Bold), ForeColor = Accent(dark), Bounds = new Rectangle(28, 24, 400, 40) };
+            message = new Label { Text = "正在打开你的家庭收纳空间…", AutoSize = false, ForeColor = Secondary(dark), Bounds = new Rectangle(28, 76, 404, 36) };
+            ProgressBar progress = new ProgressBar { Style = DesktopWindow.SystemReducesMotion() ? ProgressBarStyle.Blocks : ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Bounds = new Rectangle(28, 126, 404, 8) };
+            cancel = new Button { Text = "取消启动", Bounds = new Rectangle(320, 164, 112, 40), FlatStyle = FlatStyle.Flat, BackColor = Surface(dark), ForeColor = Accent(dark) };
             cancel.Click += delegate { Close(); };
             CancelButton = cancel;
             Controls.Add(message);
@@ -49,11 +54,12 @@ namespace HomeInventory.Desktop
                 window.FormBorderStyle = FormBorderStyle.FixedDialog;
                 window.StartPosition = FormStartPosition.CenterScreen;
                 window.MaximizeBox = false; window.MinimizeBox = false;
-                window.BackColor = Color.FromArgb(245,245,247);
-                Label title = new Label { Text = "暂时无法打开家中物品", Font = new Font(window.Font.FontFamily, 16F, FontStyle.Bold), ForeColor = Color.FromArgb(0,102,204), Bounds = new Rectangle(28,24,484,40) };
-                Label description = new Label { Text = "请查看原因后重新打开应用。已保存的家庭数据仍保留在本机。", ForeColor = Color.FromArgb(99,99,102), Bounds = new Rectangle(28,76,484,48) };
-                TextBox details = new TextBox { Text = reason, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Color.White, BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(28,136,484,104) };
-                Button close = new Button { Text = "关闭", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(0,102,204), ForeColor = Color.White, Bounds = new Rectangle(400,262,112,40) };
+                bool dark = DesktopWindow.SystemUsesDarkApps();
+                window.BackColor = DesktopWindow.AppBackground(dark);
+                Label title = new Label { Text = "暂时无法打开家中物品", Font = new Font(window.Font.FontFamily, 16F, FontStyle.Bold), ForeColor = Accent(dark), Bounds = new Rectangle(28,24,484,40) };
+                Label description = new Label { Text = "请查看原因后重新打开应用。已保存的家庭数据仍保留在本机。", ForeColor = Secondary(dark), Bounds = new Rectangle(28,76,484,48) };
+                TextBox details = new TextBox { Text = reason, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Surface(dark), ForeColor = Secondary(dark), BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(28,136,484,104) };
+                Button close = new Button { Text = "关闭", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Accent(dark), ForeColor = dark ? Color.FromArgb(21,43,73) : Color.White, Bounds = new Rectangle(400,262,112,40) };
                 window.Controls.Add(title); window.Controls.Add(description); window.Controls.Add(details); window.Controls.Add(close);
                 window.AcceptButton = close; window.CancelButton = close;
                 window.ShowDialog();

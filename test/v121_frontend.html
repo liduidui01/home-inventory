@@ -166,9 +166,9 @@ async function assistantChecks(){
  const mockWrite=(name,quantity)=>({version:1,action:'add_items',reply:'',document:{format:'household-import',version:1,metadata:[],items:[{name,quantity,unit:'件'}]}})
  const chooseMode=async(text)=>{
   find('.ai-write-mode').click()
-  await wait(()=>find('.ai-write-options'),'write mode sheet')
-  ;[...doc().querySelectorAll('.ai-write-options button')].find(el=>el.querySelector('strong')?.textContent===text).click()
-  await wait(()=>!find('.ai-write-options'),'write mode persisted')
+  await wait(()=>find('dialog[open] .ai-write-options'),'write mode sheet')
+  ;[...doc().querySelectorAll('dialog[open] .ai-write-options button')].find(el=>el.querySelector('strong')?.textContent===text).click()
+  await wait(()=>!find('dialog[open] .ai-write-options')&&find('.ai-write-mode')?.getAttribute('aria-label')?.includes(text),'write mode persisted')
  }
  const answerAppeared=text=>[...doc().querySelectorAll('.ai-transcript article')].some(row=>row.textContent.includes(text))
  check(find('.ai-write-mode').getAttribute('aria-label').includes('先批准'),'first launch defaults to approval')
@@ -225,7 +225,7 @@ async function assistantChecks(){
  mock.reply={version:3,action:'household_actions',reply:'',payload:{operations:[{resource:'items',action:'archive',id:cup.id}]}}
  fill(find('#ai-message'),'删除合成饮水杯')
  await send()
- await wait(()=>[...doc().querySelectorAll('.ai-message')].some(row=>row.textContent.includes('归档')),'direct archive result')
+ await wait(()=>[...doc().querySelectorAll('.ai-message')].some(row=>/归档|移除/.test(row.textContent)),'direct archive result')
 
  if(!android){
   const stream='BT /F1 22 Tf 40 170 Td (Synthetic PDF inventory) Tj ET'
@@ -256,7 +256,7 @@ async function assistantChecks(){
  const multimodal=mock.calls.filter(call=>call.action==='chat.generate').at(-1).body.request.body.messages.at(-1).content
  check(Array.isArray(multimodal)&&multimodal[1].image_url.url.startsWith('data:image/jpeg;base64,'),'image becomes an inline multimodal request')
  const suggestions=find('.ai-insights'),transcript=find('.ai-transcript')
- check(suggestions?.previousElementSibling===transcript&&suggestions.nextElementSibling===find('.ai-composer'),
+ check(suggestions&&!!(transcript.compareDocumentPosition(suggestions)&Node.DOCUMENT_POSITION_FOLLOWING)&&suggestions.nextElementSibling===find('.ai-composer'),
   'suggestions stay between the scrolling conversation and composer')
  check(suggestions.querySelectorAll('button').length===3,'exactly three contextual suggestions after a long conversation')
  transcript.scrollTop=0
@@ -268,6 +268,22 @@ async function assistantChecks(){
  suggested.click()
  await wait(()=>find('#ai-message').value===suggested.textContent.trim(),'suggestion fills editor')
  check(find('#ai-message').value===suggested.textContent.trim(),'suggestion fills the editable composer')
+ fill(find('#ai-message'),'保留当前草稿')
+ suggested.click()
+ await wait(()=>find('#ai-message').value.startsWith('保留当前草稿\n'),'suggestion is appended after the current draft')
+ check(!!find('.ai-attachment-chip'),'suggestions preserve existing text and attachments')
+ find('.ai-model-toggle').click()
+ await wait(()=>find('[name=ai-chat-profile]'),'model chooser opens')
+ const profilePicker=find('[name=ai-chat-profile]')
+ profilePicker.value='builtin_hx'
+ profilePicker.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+ await wait(()=>find('[name=ai-chat-model]:not(:disabled)')?.querySelector('option[value="gpt-5.5"]'),'model catalog loaded')
+ const modelPicker=find('[name=ai-chat-model]')
+ modelPicker.value='gpt-5.5'
+ modelPicker.dispatchEvent(new (win().Event)('change',{bubbles:true}))
+ await wait(()=>mock.getConfig().active_profile_id==='builtin_hx'&&mock.getConfig().profiles.find(p=>p.id==='builtin_hx').model==='gpt-5.5'&&!find('.ai-model-panel'),'the selected model applies immediately without a separate save step')
+ check(find('#ai-message').value.startsWith('保留当前草稿')&&!!find('.ai-attachment-chip'),'model switching keeps the current draft and attachment')
+
  check(doc().documentElement.scrollWidth<=win().innerWidth+1,'no horizontal overflow with all composer controls')
 }
 

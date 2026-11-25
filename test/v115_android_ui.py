@@ -71,6 +71,10 @@ BRIDGE = '''
     return committed
    }
   }
+  if(options.method==='GET'&&options.path.startsWith('/ui/actions/')&&mock.failReceiptOnce){
+   mock.failReceiptOnce=false
+   return wrap({error:'合成回执暂时不可用'},503)
+  }
   if(options.path.startsWith('/timeline?')){
    const range=new URLSearchParams(options.path.split('?')[1]),entries=[
     {key:'old:1',kind:'consume',id:1,name:'合成纸巾',date:'2026-10-31',time:'18:20',detail:'用掉 1 包'},
@@ -103,7 +107,7 @@ const frame=document.querySelector('iframe'),result=document.querySelector('#res
 const doc=()=>frame.contentDocument
 const win=()=>frame.contentWindow
 const sheet=()=>[...doc().querySelectorAll('dialog[open]')].at(-1)
-const buttons=()=>[...doc().querySelectorAll('button')]
+const buttons=()=>[...doc().querySelectorAll('button')].filter(button=>!button.closest('[inert]'))
 const button=label=>buttons().find(e=>e.textContent.trim()===label||e.getAttribute('aria-label')===label)
 const tab=label=>[...doc().querySelectorAll('.android-tabs a')].find(e=>e.textContent.trim()===label)
 const wait=async (predicate,label)=>{
@@ -483,10 +487,25 @@ try{
  input(doc().querySelector('input[aria-label="搜索物品"]'),'纸巾')
  await wait(()=>doc().querySelector('.android-stock-row')?.textContent.includes('纸巾'),'用户调整搜索')
  await pick('新增物品')
- const quickForm=await wait(()=>doc().querySelector('dialog[open] .android-quick-form'),'物品底部表单')
+ let quickForm=await wait(()=>doc().querySelector('dialog[open] .android-quick-form'),'物品底部表单')
  check(quickForm.querySelectorAll('input').length===1&&quickForm.innerText.includes('默认 1 件'),'快捷物品只显示名称，默认 1 件')
- const quickName=quickForm.querySelector('[name=name]')
+ let quickName=quickForm.querySelector('[name=name]')
  input(quickName,'合成手动新增物品')
+ hostBack()
+ await wait(()=>!sheet(),'返回时保存未提交的快捷草稿')
+ check(!doc().documentElement.classList.contains('android-sheet-open'),'关闭面板立即释放底层滚动')
+ win().householdSystemDark=true
+ win().householdReduceMotion=true
+ win().dispatchEvent(new (win().Event)('household-theme'))
+ await pick('新增物品')
+ quickForm=await wait(()=>sheet()?.querySelector('.android-quick-form'),'再次打开快捷草稿')
+ quickName=await wait(()=>quickForm.querySelector('[name=name]')?.value==='合成手动新增物品'&&quickForm.querySelector('[name=name]'),'恢复上次草稿')
+ check(doc().documentElement.dataset.systemTheme==='dark'&&win().getComputedStyle(sheet()).backgroundColor==='rgb(32, 39, 51)','深色使用本机面板背景')
+ check(win().getComputedStyle(sheet()).animationName==='none','系统减少动态效果停用入场动画')
+ check(quickForm.innerText.includes('已恢复上次草稿'),'界面标示已恢复的草稿')
+ win().householdSystemDark=false
+ win().householdReduceMotion=false
+ win().dispatchEvent(new (win().Event)('household-theme'))
  quickName.focus()
  await viewport(393,527,true)
  visibleControl(button('保存'),'键盘打开时仍可保存新增物品')
@@ -499,9 +518,7 @@ try{
  check(quickName.value==='合成手动新增物品','保存失败保留名称')
  mock.loseQuickOnce=true
  await pick('保存')
- const checkRequest=await wait(()=>doc().querySelector('dialog[open] .pending-action-panel button'),'保存回应丢失，出现核对按钮')
- checkRequest.click()
- await wait(()=>!doc().querySelector('dialog[open]')&&doc().body.innerText.includes('物品已新增'),'核对成功从同一表单退出')
+ await wait(()=>!doc().querySelector('dialog[open]')&&doc().body.innerText.includes('物品已新增'),'保存回应丢失时自动核对原回执并退出同一表单')
  check(doc().querySelector('input[aria-label="搜索物品"]').value==='纸巾'&&doc().querySelector('.android-feed'),'核对保存后搜索和排序保留')
  clickLink('查看物品')
  await wait(()=>doc().querySelector('.android-item-summary')&&doc().querySelector('dialog[open] h2')?.textContent.includes('合成手动新增物品'),'成功提示能打开被筛选隐藏的新增物品')
@@ -614,6 +631,23 @@ try{
  doc().querySelector('.android-calendar-title').click()
  await wait(()=>doc().querySelector('[aria-label="2026-11-28"]'),'周期完成记录移除后刷新月历标记')
  checks.push('新增、长按、取消、完成和删除完整通过')
+ tab('物品').click()
+ await pick('新增物品')
+ input(await wait(quickTaskName,'重启核对草稿名称'),'合成重启核对库存')
+ await pause(350)
+ mock.loseQuickOnce=true
+ mock.failReceiptOnce=true
+ await pick('保存')
+ await wait(()=>sheet()?.querySelector('.pending-action-panel'),'临时无法自动核对时保留待核对请求')
+ win().location.reload()
+ await wait(()=>doc()?.body.innerText.includes('已核对原操作完成'),'重新打开时自动核对已保存的原请求')
+ ;(await wait(()=>tab('物品'),'重启后的物品入口')).click()
+ await pick('新增物品')
+ const checkedDraft=await wait(quickTaskName,'重新打开新增')
+ await pause(150)
+ check(checkedDraft.value===''&&!sheet().innerText.includes('已恢复上次草稿'),'冷启动核对已提交回执后清理匹配草稿')
+ hostBack()
+ await wait(()=>!sheet(),'退出核对后的空表单')
  result.textContent=JSON.stringify({passed:true,checks})
 }catch(error){result.textContent=JSON.stringify({passed:false,checks,error:String(error.stack||error)})}
 </script></html>
@@ -662,6 +696,7 @@ def main():
             assert any(row['note']=='验证编辑已有待办' for row in client.call('/state')['reminders'])
             backup = client.call('/backup')['data']
             assert not any(row['name']=='合成牛奶' for row in backup['items'])
+            assert sum(row['name']=='合成重启核对库存' for row in backup['items'])==1
             added = [row for row in backup['items'] if row['name']=='合成手动新增物品']
             assert len(added)==1 and added[0]['quantity']==1 and added[0]['unit']=='件' and not added[0]['purchased_date']
             assert all(not row['name'].startswith('合成快捷') for row in backup['reminders'])

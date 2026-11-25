@@ -9,17 +9,17 @@
         <item name="colorAccent">@color/colorAccent</item>
     </style>
 
-    <style name="HouseholdNoActionBarBase" parent="Theme.AppCompat.Light.NoActionBar">
+    <style name="HouseholdNoActionBarBase" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
-        <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/household_window_background</item>
     </style>
 
     <style name="AppTheme.NoActionBar" parent="HouseholdNoActionBarBase" />
 
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">#f6f5f1</item>
+        <item name="windowSplashScreenBackground">@color/household_window_background</item>
         <item name="windowSplashScreenAnimatedIcon">@drawable/ic_household</item>
         <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>

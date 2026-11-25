@@ -5,7 +5,7 @@ const props=defineProps<{preview?:HouseholdPreview|null;receipt?:HouseholdReceip
 defineEmits<{confirm:[];cancel:[];check:[];undo:[id:string]}>()
 const data=computed(()=>props.receipt??props.preview)
 const names:Record<string,string>={items:'物品',metadata:'基础资料',reminders:'事项',lists:'清单',list_entries:'清单项目'}
-const actions:Record<string,string>={create:'新增',update:'修改',delete:'永久删除',archive:'归档',restore:'恢复',consume:'用掉',restock:'补货',complete:'完成',renew:'续期',reset:'重置'}
+const actions:Record<string,string>={create:'新增',update:'修改',delete:'永久删除',archive:'移除',restore:'恢复',consume:'用掉',restock:'补货',complete:'完成',renew:'续期',reset:'重置'}
 const rows=computed(()=>data.value?.changes.filter(c=>names[c.table])??[])
 const label=(row:Record<string,unknown>|null)=>String(row?.name??row?.value??row?.title??'记录')
 </script>

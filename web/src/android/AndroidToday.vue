@@ -286,12 +286,12 @@ function purchase(amount:number){
   <p v-else-if="!historyError" class="android-empty" role="status">{{loading?'正在读取记录…':scope==='week'?'这周还没有安排或记录。':'这天还没有待办或记录。'}}</p>
   <RouterLink class="android-assist-link" :to="{path:'/assistant',query:{prompt:scope==='week'?'请帮我安排 '+week[0]+' 至 ' +weekEnd+' 的家庭待办。':'请帮我安排 '+selected+' 的家庭待办。'}}"><MessageCircle :size="17" aria-hidden="true"/>让助手安排</RouterLink>
   <QuantitySheet v-if="active&&quantity" :item="state.items.find(item=>item.id===quantity?.id)||quantity" mode="restock" @close="quantity=undefined" @purchase="purchase"/>
-  <Modal v-if="active&&menuTask" title="待办操作" @close="menuId=0">
+  <Transition name="panel"><Modal v-if="active&&menuTask" title="待办操作" @close="menuId=0">
    <p class="android-note">{{menuTask.name}}</p>
    <div class="android-task-actions">
     <button type="button" class="button secondary" @click="editFromMenu"><Pencil :size="17" aria-hidden="true"/>编辑</button>
     <button type="button" class="button danger-quiet" :disabled="deleting||uiBusy||!!uiPending" @click="deleteFromMenu"><Trash2 :size="17" aria-hidden="true"/>删除</button>
    </div>
-  </Modal>
+  </Modal></Transition>
  </div>
 </template>

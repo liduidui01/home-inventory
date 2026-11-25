@@ -76,7 +76,7 @@ async function downloadSkill(){
    <p v-if="preview.errors.length" class="field-error">必要信息仍需修正；目前尚未导入任何记录。选填信息的警告不阻止导入。</p>
    <button class="button primary" :disabled="busy||!preview.can_commit||preview.duplicate" @click="confirming=true">确认并新增全部记录</button>
   </div>
-  <Modal v-if="confirming&&preview" title="导入家庭整理文件" :busy="busy" @close="confirming=false"><p>将新增 {{preview.summary.items}} 件物品、{{preview.summary.reminders}} 条事项、{{preview.summary.lists}} 张清单和 {{preview.summary.metadata}} 条收纳资料。</p><p class="muted">请确认这就是家中的实际情况。选填信息的错误将按预览中的警告忽略。</p><p v-if="error" class="field-error" role="alert">{{error}}</p><footer><button autofocus class="button secondary" :disabled="busy" @click="confirming=false">返回核对</button><button class="button primary" :disabled="busy" @click="commit">{{busy?'正在导入…':'确认导入'}}</button></footer></Modal>
+  <Transition name="panel"><Modal v-if="confirming&&preview" title="导入家庭整理文件" :busy="busy" @close="confirming=false"><p>将新增 {{preview.summary.items}} 件物品、{{preview.summary.reminders}} 条事项、{{preview.summary.lists}} 张清单和 {{preview.summary.metadata}} 条收纳资料。</p><p class="muted">请确认这就是家中的实际情况。选填信息的错误将按预览中的警告忽略。</p><p v-if="error" class="field-error" role="alert">{{error}}</p><footer><button autofocus class="button secondary" :disabled="busy" @click="confirming=false">返回核对</button><button class="button primary" :disabled="busy" @click="commit">{{busy?'正在导入…':'确认导入'}}</button></footer></Modal></Transition>
  </section>
 </template>
 <style scoped>

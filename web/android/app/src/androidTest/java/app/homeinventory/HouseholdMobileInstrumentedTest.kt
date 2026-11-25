@@ -30,7 +30,7 @@ class HouseholdMobileInstrumentedTest {
     private lateinit var activity: MainActivity
     private lateinit var webView: WebView
 
-    private fun withApp(requireHome: Boolean = true, check: () -> Unit) {
+    private fun withApp(requireHome: Boolean = true, shellOverride: String? = null, check: () -> Unit) {
         val context = instrumentation.targetContext
         assertEquals("Use test/android_ai_instrumented.py --stage 9 on the owned AVD only",
             "stage9", InstrumentationRegistry.getArguments().getString("household_owned_avd"))
@@ -46,7 +46,8 @@ class HouseholdMobileInstrumentedTest {
             }
             val shell = "window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform()==='android' && " +
                 "location.hash==='#/home' && !!document.querySelector('.app-shell') && !!document.querySelector('.mobile-bottom-nav')"
-            awaitJs(shell + if (requireHome) " && !!document.querySelector('.mobile-home #home-search')" else "", 120000)
+            val readiness = shellOverride ?: (shell + if (requireHome) " && !!document.querySelector('.mobile-home #home-search')" else "")
+            awaitJs(readiness, 120000)
             if (requireHome) {
                 // Behavioral tests require App.onMounted's listener; the diagnosis must observe its absence.
                 awaitJs("(()=>{const e=new CustomEvent('household-back',{cancelable:true,detail:{action:'fallback'}});" +
@@ -83,7 +84,7 @@ class HouseholdMobileInstrumentedTest {
             val diagnostic = js("JSON.stringify({hash:location.hash,ready:document.readyState," +
                 "platform:window.Capacitor&&window.Capacitor.getPlatform?window.Capacitor.getPlatform():null," +
                 "app:!!document.querySelector('.app-shell'),home:!!document.querySelector('.mobile-home')," +
-                "nav:!!document.querySelector('.mobile-bottom-nav')})")
+                "nav:!!document.querySelector('.mobile-bottom-nav,.android-tabs'),text:document.body.innerText.slice(0,200)})")
             fail("WebView condition did not become true: $expression; state=$diagnostic")
         }
     }
@@ -99,6 +100,23 @@ class HouseholdMobileInstrumentedTest {
                 ?.isVisible(WindowInsetsCompat.Type.ime()) == true
         }
         return visible
+    }
+
+    @Test fun quickItemDraftResumesAfterNativeBack() = withApp(false, "!!document.querySelector('.android-today')") {
+        awaitJs("typeof window.householdSystemDark==='boolean' && !!document.documentElement.dataset.systemTheme")
+        js("document.querySelector('.android-tabs a[href=\"#/items\"]').click()")
+        awaitJs("!!document.querySelector('.android-create-button[aria-label=\"新增物品\"]:not(:disabled)')")
+        js("document.querySelector('.android-create-button').click()")
+        val field = "document.querySelector('dialog[open] .android-quick-form input[name=name]')"
+        awaitJs("!!$field")
+        val title = "Native offline fixture ${SystemClock.uptimeMillis()}"
+        js("(function(){var f=$field;f.value='$title';f.dispatchEvent(new Event('input',{bubbles:true}));return true})()")
+        nativeBack()
+        awaitJs("!document.querySelector('dialog[open]') && !document.documentElement.classList.contains('android-sheet-open')")
+        js("document.querySelector('.android-create-button').click()")
+        awaitJs("$field && $field.value==='$title'")
+        js("document.querySelector('dialog[open] button[type=submit]').click()")
+        awaitJs("!document.querySelector('dialog[open]') && document.body.innerText.indexOf('$title')>=0", 30000)
     }
 
     /** Single-method diagnosis only: never emits household rows or changes stored data. */

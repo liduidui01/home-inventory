@@ -46,14 +46,14 @@ onBeforeUnmount(()=>{request++;window.clearTimeout(timer)})
   <button type="button" class="android-icon android-usage-button" aria-label="查看用量" :disabled="regenerating" @click="openUsage"><ChartNoAxesColumn :size="16" aria-hidden="true"/>用量</button>
   <span class="android-answer-feedback" role="status">{{feedback||(regenerating?'正在重新生成…':'')}}</span>
  </div>
- <Modal v-if="usageOpen" title="本轮用量" @close="closeUsage">
+ <Transition name="panel"><Modal v-if="usageOpen" title="本轮用量" @close="closeUsage">
   <p v-if="loading" role="status">正在读取用量…</p>
   <template v-else-if="usage">
    <dl class="android-token-usage"><div><dt>输入 Token</dt><dd>{{usage.input_tokens.toLocaleString()}}</dd></div><div><dt>输出 Token</dt><dd>{{usage.output_tokens.toLocaleString()}}</dd></div></dl>
    <p v-if="!usage.complete" class="muted small">部分调用未回传用量，这里显示已回传的计数。</p>
   </template>
   <p v-else>无用量记录。服务未回传计数，或这条回答来自较早版本。</p>
- </Modal>
+ </Modal></Transition>
 </template>
 
 <style scoped>

@@ -10,6 +10,11 @@ import './v170-ai.css'
 import './assistant.css'
 import './mobile.css'
 import './android/android.css'
+import './theme.css'
+import './motion.css'
+import {installSystemTheme} from './lib/system-theme'
+
+installSystemTheme()
 
 const scrollByPage = new Map<string,number>()
 const tabPath = (path:string) => path.startsWith('/items/') ? '/items' : path

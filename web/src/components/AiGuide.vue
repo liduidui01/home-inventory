@@ -22,11 +22,11 @@ async function save(format:'html'|'md'){
 <template>
  <div class="ai-guide-entry">
   <button type="button" class="button secondary" @click="open=true"><BookOpen :size="16" aria-hidden="true"/>配置指南</button>
-  <Modal v-if="open" title="AI 连接配置指南" :busy="busy" @close="open=false">
+  <Transition name="panel"><Modal v-if="open" title="AI 连接配置指南" :busy="busy" @close="open=false">
    <div class="ai-guide-actions"><button type="button" class="button primary" :disabled="busy" @click="save('html')"><Download :size="16" aria-hidden="true"/>下载离线 HTML</button><button type="button" class="button secondary" :disabled="busy" @click="save('md')">下载 Markdown</button><span class="muted small">保存后无需联网，HTML 可打印为 PDF。</span></div>
    <p v-if="message" role="status" class="action-message action-success">{{message}}</p><p v-if="error" role="alert" class="action-message action-error">{{error}}</p>
    <iframe :src="url('html')" title="AI 连接完整配置步骤" class="ai-guide-frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals"/>
-  </Modal>
+  </Modal></Transition>
  </div>
 </template>
 <style scoped>

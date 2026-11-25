@@ -1,3 +1,11 @@
+<script lang="ts">
+import type {PreparedAttachment} from '../ai/attachments'
+
+type ComposerFile = {source:File;prepared:PreparedAttachment}
+const sessionDrafts = new Map<string,{text:string;files:ComposerFile[]}>()
+const sessionScroll = new Map<string,{top:number;following:boolean}>()
+let draftGeneration = ''
+</script>
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
@@ -6,7 +14,6 @@ import {ArrowLeft,Maximize2,MessageSquareText,Search,Plus,ArrowUp,Square,Setting
 import {useDailyAi} from '../ai/daily'
 import type {WriteMode} from '../ai/daily'
 import {attachmentAccept,prepareAttachment} from '../ai/attachments'
-import type {PreparedAttachment} from '../ai/attachments'
 import {fixedAiConnectionNames} from '../ai/config'
 import {isAndroid,hasNativeDictation} from '../platform'
 import AiDictation from '../components/AiDictation.vue'
@@ -86,26 +93,29 @@ async function beginOrganizer(resume=false){
  focusComposer()
 }
 async function organizerShortcut(value:string){if(!canSend.value)return;const previous=setupDraft.value?.id;await ai.send(value);if(setupDraft.value&&setupDraft.value.id!==previous)focusPreview();else focusComposer()}
-const text=ref(''),composer=ref<HTMLTextAreaElement>(),end=ref<HTMLElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>(),historyPanel=ref<HTMLElement>()
+const text=ref(''),composer=ref<HTMLTextAreaElement>(),pageElement=ref<HTMLElement>(),historyTrigger=ref<HTMLButtonElement>(),historyPanel=ref<HTMLElement>()
 const attachmentOpen=ref(false),modeOpen=ref(false),expandedInput=ref(false),suggestionsOpen=ref(false),fileInput=ref<HTMLInputElement>(),imageInput=ref<HTMLInputElement>()
-const files=ref<Array<{source:File;prepared:PreparedAttachment}>>([]),reading=ref(false),composerError=ref('')
+const files=ref<ComposerFile[]>([]),reading=ref(false),composerError=ref('')
 const transcript=ref<HTMLElement>(),following=ref(true)
-const sessionDrafts=new Map<string,{text:string;files:typeof files.value}>()
-const sessionScroll=new Map<string,{top:number;following:boolean}>()
+function rememberComposer(id:string){
+ if(text.value||files.value.length)sessionDrafts.set(id,{text:text.value,files:[...files.value]})
+ else sessionDrafts.delete(id)
+}
 watch(()=>current.value?.id,(id,previous)=>{
- if(!props.androidWorkspace||id===previous)return
- if(previous&&(text.value||files.value.length))sessionDrafts.set(previous,{text:text.value,files:[...files.value]})
- else if(previous)sessionDrafts.delete(previous)
+ if(id===previous)return
+ if(previous)rememberComposer(previous)
  resetAttachments()
  text.value=id?sessionDrafts.get(id)?.text||'':''
  files.value=id?sessionDrafts.get(id)?.files||[]:[]
  following.value=id?sessionScroll.get(id)?.following??true:true
 },{flush:'sync'})
-watch(generation,(id,previous)=>{
- if(props.androidWorkspace&&previous&&id&&id!==previous){
+watch(generation,id=>{
+ if(!id)return
+ if(draftGeneration&&id!==draftGeneration){
   sessionDrafts.clear();sessionScroll.clear();text.value='';resetAttachments()
  }
-})
+ draftGeneration=id
+},{flush:'sync'})
 const reviewPages=ref<Record<string,number>>({})
 const reviewPageSize=12
 const listening=ref(false)
@@ -174,9 +184,15 @@ async function send(){
  else if(!isAndroid)focusComposer()
 }
 function shortcut(event:KeyboardEvent){if(event.isComposing||event.key!=='Enter'||(!event.ctrlKey&&!event.metaKey))return;event.preventDefault();void send()}
-function example(){text.value=isSetup.value?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏';focusComposer()}
+function example(){inventoryExample(isSetup.value?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏')}
 function correct(){focusComposer()}
-function inventoryExample(value:string){text.value=value;focusComposer()}
+function addPrompt(value:string){
+ if(!value||text.value.split('\n').includes(value))return
+ const next=text.value?[text.value,value].join('\n'):value
+ if(next.length>12000){composerError.value='草稿已保留。请缩短内容后再添加。';return}
+ text.value=next
+}
+function inventoryExample(value:string){addPrompt(value);focusComposer()}
 async function cancelDraft(){await ai.cancelDraft();focusComposer()}
 async function confirmSetup(revision:string){await ai.confirmSetup(revision);if(setupDraft.value)focusPreview();else focusComposer()}
 async function confirmOperation(id:string){await ai.confirmOperation(id);if(operationDraft.value)focusOperation();else focusComposer()}
@@ -184,8 +200,8 @@ async function cancelOperation(){await ai.cancelOperation();focusComposer()}
 async function inspectOperation(){await ai.inspectOperation();focusOperation()}
 async function chooseOperationTarget(id:number){await ai.chooseOperationTarget(id);focusOperation()}
 function operationOf(receipt:AiReceipt){return 'operation' in receipt?receipt.operation:undefined}
-function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update_items'?'修改':operationOf(receipt)==='archive_items'?'归档':'登记'}
-function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已归档 ${receipt.items.length} 条物品`:receipt.mode==='organize'?`已保存 ${receipt.items.length} 条物品、${receipt.summary.reminders} 条事项、${receipt.summary.lists} 张清单`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
+function operationLabel(receipt:AiReceipt){return operationOf(receipt)==='update_items'?'修改':operationOf(receipt)==='archive_items'?'移除':'登记'}
+function receiptTitle(receipt:AiReceipt){return receipt.status==='undone'?`这批${operationLabel(receipt)}已撤销`:operationOf(receipt)==='update_items'?`已修改 ${receipt.items.length} 条物品`:operationOf(receipt)==='archive_items'?`已移除 ${receipt.items.length} 条物品`:receipt.mode==='organize'?`已保存 ${receipt.items.length} 条物品、${receipt.summary.reminders} 条事项、${receipt.summary.lists} 张清单`:receipt.mode==='setup'?`已新增 ${receipt.summary.metadata} 项收纳资料${receipt.items.length?'、'+receipt.items.length+' 条物品':''}`:`已登记 ${receipt.items.length} 条物品`}
 const metadataText=(row:Record<string,unknown>)=>`${({location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'} as Record<string,string>)[String(row.kind)]||'资料'}：${String(row.value)}`
 function syncTaskRoute(){if(props.androidWorkspace){if(androidChat.value&&current.value)void router.replace({path:'/assistant/chat',query:{session:current.value.id,...(taskMode.value==='daily'?{}:{task:taskMode.value})}});return}const task=taskMode.value==='daily'?undefined:taskMode.value;if(route.path==='/assistant'&&route.query.task!==task){const query:LocationQueryRaw={...route.query,task};if(!startOpen.value&&!organizerIntent())delete query.start;void router.replace({path:route.path,query})}}
 async function fresh(mode:AiMode='daily'){
@@ -196,14 +212,14 @@ async function fresh(mode:AiMode='daily'){
   return
  }
  if(busy.value||pending.value||importPending.value){syncTaskRoute();return}
- resetAttachments();await ai.newConversation(mode);syncTaskRoute();historyOpen.value=false;focusComposer()
+ await ai.newConversation(mode,!!text.value||!!files.value.length);syncTaskRoute();historyOpen.value=false;focusComposer()
 }
-async function selectConversation(id:string){if(importPending.value)return;resetAttachments();await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
+async function selectConversation(id:string){if(importPending.value||reading.value||listening.value)return;await ai.selectConversation(id);syncTaskRoute();historyOpen.value=false;focusComposer()}
 async function clear(){
  if(busy.value)return
  if(!await confirmAction({title:'清空这台设备的聊天记录？',message:'所有本机 AI 对话将被清空，已登记的物品、收纳资料和数据库回执仍保留。',confirmText:'清空聊天记录',danger:true}))return
  const cleared=await ai.clearHistory()
- if(cleared&&props.androidWorkspace){sessionDrafts.clear();sessionScroll.clear();void removeTurnUsage().catch(()=>{})}
+ if(cleared){sessionDrafts.clear();sessionScroll.clear();text.value='';resetAttachments();if(props.androidWorkspace)void removeTurnUsage().catch(()=>{})}
  if(!androidList.value)focusComposer()
 }
 async function removeConversation(conversation:DailyConversation){
@@ -212,15 +228,16 @@ async function removeConversation(conversation:DailyConversation){
  if(!await confirmAction({title:`删除「${title}」？`,message:'将删除这条本机对话。家庭数据和操作回执会保留。',confirmText:'删除对话',danger:true}))return
  const wasCurrent=current.value?.id===conversation.id
  if(!await ai.deleteConversation(conversation.id))return
- if(props.androidWorkspace){sessionDrafts.delete(conversation.id);sessionScroll.delete(conversation.id);void removeTurnUsage(conversation.id).catch(()=>{})}
- else if(wasCurrent){text.value='';syncTaskRoute()}
+ sessionDrafts.delete(conversation.id);sessionScroll.delete(conversation.id)
+ if(props.androidWorkspace){void removeTurnUsage(conversation.id).catch(()=>{})}
+ else if(wasCurrent)syncTaskRoute()
  await nextTick()
  const next=historyPanel.value?.querySelector<HTMLElement>('.ai-history-select[aria-current=true],.ai-history-select:not(:disabled)')
  if(next)next.focus({preventScroll:true})
  else if(historyOpen.value)closeHistory()
  else if(!androidList.value)focusComposer()
 }
-async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;const label=operationLabel(receipt),message=label==='登记'?`将撤销本批新增的 ${receipt.items.length} 条物品、${receipt.summary.metadata} 项专属收纳资料${receipt.mode==='organize'?'、'+receipt.summary.reminders+' 条事项和 '+receipt.summary.lists+' 张清单':''}。其他数据保留；本批已有后续修改时会停止撤销。`:`将恢复本批 ${receipt.items.length} 条物品${label==='归档'?'归档前的状态':'修改前的信息'}，其他物品保留。本批物品已有后续修改时会停止撤销。`;if(!await confirmAction({title:`撤销这批${label}？`,message,confirmText:`撤销这批${label}`}))return;await ai.undo(id);focusComposer()}
+async function undo(id:string){const receipt=receipts.value[id]?.receipt;if(!receipt?.can_undo||busy.value)return;const label=operationLabel(receipt),message=label==='登记'?`将撤销本批新增的 ${receipt.items.length} 条物品、${receipt.summary.metadata} 项专属收纳资料${receipt.mode==='organize'?'、'+receipt.summary.reminders+' 条事项和 '+receipt.summary.lists+' 张清单':''}。其他数据保留；本批已有后续修改时会停止撤销。`:`将恢复本批 ${receipt.items.length} 条物品${label==='移除'?'移除前的状态':'修改前的信息'}，其他物品保留。本批物品已有后续修改时会停止撤销。`;if(!await confirmAction({title:`撤销这批${label}？`,message,confirmText:`撤销这批${label}`}))return;await ai.undo(id);focusComposer()}
 const receiptState=(id:string)=>receipts.value[id]
 const issueText=(issue:unknown)=>typeof issue==='string'?issue:issue&&typeof issue==='object'&&'message' in issue?String(issue.message):'有选填信息未采用，请查看物品详情。'
 function dismissHistory(event:Event){if(route.path==='/assistant'&&historyOpen.value){event.preventDefault();closeHistory()}}
@@ -267,9 +284,7 @@ async function applyAndroidRoute(){
   ai.newConversation(props.mode,!!text.value||!!files.value.length)
  }
  if(token!==routeTask||!androidChat.value)return
- if(typeof prompt==='string'&&prompt&&!text.value.split('\n').includes(prompt)){
-  text.value=[text.value.trimEnd(),prompt].filter(Boolean).join('\n').slice(0,12000)
- }
+ if(typeof prompt==='string')addPrompt(prompt)
  if(start==='1'){openOrganizer();return}
  const task=taskMode.value==='daily'?undefined:taskMode.value
  if(current.value&&(session!==current.value.id||typeof prompt==='string'||isFresh||route.query.task!==task))syncTaskRoute()
@@ -292,7 +307,7 @@ function afterViewportChange(){
 }
 function readTranscript(){
  const node=transcript.value
- if(props.androidWorkspace&&node){
+ if(node){
   following.value=node.scrollHeight-node.scrollTop-node.clientHeight<=28
   if(current.value)sessionScroll.set(current.value.id,{top:node.scrollTop,following:following.value})
  }
@@ -313,6 +328,14 @@ async function leaveAssistant(){
  await ai.flushHistory()
  return true
 }
+function applyDesktopPrompt(){
+ const prompt=route.query.prompt
+ if(!initialized||props.androidWorkspace||route.path!=='/assistant'||typeof prompt!=='string')return
+ addPrompt(prompt)
+ const {prompt:_prompt,...query}=route.query
+ void router.replace({path:route.path,query})
+}
+watch(()=>route.query.prompt,applyDesktopPrompt)
 onMounted(()=>{
  window.addEventListener('household-focus-assistant',requestComposerFocus)
  window.addEventListener('household-dismiss-overlay',dismissHistory)
@@ -321,13 +344,14 @@ onMounted(()=>{
  void ai.init().then(()=>{
   initialized=true
   if(props.androidWorkspace){void applyAndroidRoute();return}
-  if(typeof route.query.prompt==='string')text.value=route.query.prompt
+  applyDesktopPrompt()
   if(route.query.start==='1'||organizerIntent())openOrganizer();else syncTaskRoute()
  })
 })
 onBeforeRouteLeave(leaveAssistant)
 onBeforeRouteUpdate((to,from)=>props.androidWorkspace&&from.path==='/assistant/chat'&&to.path!==from.path?leaveAssistant():true)
 onBeforeUnmount(()=>{
+ if(current.value)rememberComposer(current.value.id)
  testing.value?.abort();fileBatch++
  window.removeEventListener('household-focus-assistant',requestComposerFocus)
  window.removeEventListener('household-dismiss-overlay',dismissHistory)
@@ -338,15 +362,14 @@ onBeforeUnmount(()=>{
 watch(()=>props.mode,(mode,previous)=>{if(!props.androidWorkspace&&mode!==previous&&mode!==taskMode.value)void fresh(mode)})
 watch([text,composer],sizeComposer,{flush:'post'})
 watch([transcript,()=>current.value?.id],([node,id])=>{
- if(!props.androidWorkspace||!node||!id)return
+ if(!node||!id)return
  const saved=sessionScroll.get(id)
  if(saved&&!saved.following){following.value=false;node.scrollTop=saved.top}
  else scrollLatest()
 },{flush:'post'})
 watch([()=>messages.value.length,()=>visibleReviews.value.length,phase,answerText,androidChat],async()=>{
  await nextTick()
- if(props.androidWorkspace){if(androidChat.value&&following.value)scrollLatest()}
- else end.value?.scrollIntoView({block:'nearest',behavior:'auto'})
+ if(following.value)scrollLatest()
 })
 async function markAnswerVisible(){
  await nextTick()
@@ -475,9 +498,8 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
   <div v-if="pending&&!busy" class="ai-pending" role="status"><p>{{pending.operation?'有一批操作尚待核对。先确认数据库结果，再继续操作或清空聊天。取消会先核对，已执行的操作需另外撤销。':'有一批登记尚待核对。先确认它的结果，再继续登记或清空聊天。'}}</p><button class="button secondary" @click="ai.retryPending()"><RefreshCw :size="16" aria-hidden="true"/>{{pending.operation?'重新核对操作结果':'重新核对登记结果'}}</button></div>
     <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
-     <div ref="end" class="ai-transcript-end"/>
     </div>
-    <button v-if="androidChat&&!following" type="button" class="android-jump-latest android-text-button" @click="scrollLatest">回到最新消息</button>
+    <button v-if="!following" type="button" class="android-jump-latest button secondary compact" @click="scrollLatest">回到最新消息</button>
     <button v-if="androidChat&&showSuggestions" class="android-compact-suggestions android-text-button" type="button" @click="suggestionsOpen=true">猜你想问</button>
     <AiInsights v-if="showSuggestions" :class="{'android-wide-suggestions':androidChat}" :generation="generation" :disabled="busy||listening" @question="inventoryExample"/>
     <form v-if="profile?.has_key||!isSetup" class="ai-composer" @submit.prevent="send">
@@ -504,35 +526,35 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
     </form>
    </div>
   </div>
-  <Modal v-if="suggestionsOpen&&showSuggestions" title="猜你想问" @close="suggestionsOpen=false">
+  <Transition name="panel"><Modal v-if="suggestionsOpen&&showSuggestions" title="猜你想问" @close="suggestionsOpen=false">
    <AiInsights :generation="generation" :disabled="busy||listening" @question="chooseSuggestion"/>
-  </Modal>
-  <Modal v-if="expandedInput" class="android-compose-full" title="编辑消息" @close="closeExpandedInput">
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="expandedInput" class="android-compose-full" title="编辑消息" @close="closeExpandedInput">
    <textarea v-model="text" maxlength="12000" aria-label="编辑消息" :readonly="busy"/>
    <footer><button type="button" class="button primary" @click="closeExpandedInput">完成</button></footer>
-  </Modal>
-  <Modal v-if="toolsOpen" title="助手工具" @close="toolsOpen=false">
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="toolsOpen" title="助手工具" @close="toolsOpen=false">
    <div class="assistant-tools"><button v-if="androidChat&&!isSetup" class="button secondary" :disabled="busy" @click="toolsOpen=false;modeOpen=true"><ShieldCheck :size="19" aria-hidden="true"/>写入模式</button><button class="button secondary" aria-label="开始家庭整理" :disabled="busy||!!pending" @click="toolsOpen=false;openOrganizer()"><MessageSquareText :size="19" aria-hidden="true"/>家庭整理</button><button class="button secondary" :disabled="busy||!!pending||!support?.available" @click="fresh('daily')"><Plus :size="19" aria-hidden="true"/>新对话</button><button class="button secondary ai-legacy-setup" :disabled="busy||!!pending||!support?.available" @click="fresh('setup')"><Plus :size="19" aria-hidden="true"/>整理房间与柜层</button><button class="button secondary ai-test-connection" :disabled="busy||!!pending||!connectionReady" @click="testConnection"><PlugZap :size="19" aria-hidden="true"/>测试连接</button><RouterLink class="button secondary" to="/settings?section=ai" @click="toolsOpen=false"><Settings2 :size="19" aria-hidden="true"/>连接设置</RouterLink></div>
     <div v-if="connectionTest" class="ai-connection-result" :class="'is-'+connectionTest.state" :role="connectionTest.state==='fail'?'alert':'status'"><div><strong>{{testLabel}}</strong><span>{{testElapsed}}</span><button v-if="testing" class="button secondary" @click="testing.abort()">停止测试</button><button v-else class="icon-button" aria-label="收起连接测试结果" @click="connectionTester.clear">×</button></div><p>{{connectionTest.detail}}</p></div>
    <p v-if="latestModel" class="muted small">上轮模型 <span class="ai-message-model">{{latestModel}}</span></p>
    <p v-if="lastTiming&&!busy" class="muted small">最近一次请求 {{(lastTiming.total_ms/1000).toFixed(1)}} 秒<span v-if="queryTiming"> · 本机检索 {{(queryTiming.local_ms/1000).toFixed(2)}} 秒</span></p>
-  </Modal>
-  <Modal v-if="attachmentOpen" title="添加附件" @close="attachmentOpen=false">
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="attachmentOpen" title="添加附件" @close="attachmentOpen=false">
    <div class="ai-attachment-sheet">
     <img :src="attachmentArt" width="636" height="550" alt=""/>
     <div><button type="button" class="button secondary" @click="imageInput?.click()"><PhotoIcon :size="20" aria-hidden="true"/>选择图片</button><button type="button" class="button secondary" @click="fileInput?.click()"><FileText :size="20" aria-hidden="true"/>选择文件</button></div>
    </div>
    <p class="muted small">支持 Excel、CSV、JSON、PDF 和文本。</p>
-  </Modal>
+  </Modal></Transition>
   <input ref="imageInput" type="file" accept="image/*" aria-label="选择图片" hidden multiple @change="chooseFiles"/>
   <input ref="fileInput" type="file" :accept="attachmentAccept" aria-label="选择文件" hidden multiple @change="chooseFiles"/>
-  <Modal v-if="modeOpen" title="写入模式" @close="modeOpen=false">
+  <Transition name="panel"><Modal v-if="modeOpen" title="写入模式" @close="modeOpen=false">
    <div class="ai-write-options">
     <button type="button" :aria-pressed="writeMode==='approve'" @click="writeMode='approve';modeOpen=false"><ShieldCheck :size="20" aria-hidden="true"/><span><strong>先批准</strong><small>看过要保存的内容，再写入。</small></span><Check v-if="writeMode==='approve'" :size="18" aria-hidden="true"/></button>
-    <button type="button" :aria-pressed="writeMode==='direct'" @click="writeMode='direct';modeOpen=false"><Zap :size="20" aria-hidden="true"/><span><strong>直接写入</strong><small>明确的增改、归档和导入会直接完成。</small></span><Check v-if="writeMode==='direct'" :size="18" aria-hidden="true"/></button>
+    <button type="button" :aria-pressed="writeMode==='direct'" @click="writeMode='direct';modeOpen=false"><Zap :size="20" aria-hidden="true"/><span><strong>直接写入</strong><small>明确的增改、移除和导入会直接完成。</small></span><Check v-if="writeMode==='direct'" :size="18" aria-hidden="true"/></button>
    </div>
-  </Modal>
-  <Modal v-if="startOpen" title="开始家庭整理" :busy="busy" @close="closeOrganizer"><div class="organizer-intro"><p>从这次想整理的一个房间开始，助手会依次询问柜层、物品，再按需整理家庭事项和清单。</p><ol><li>每次只答一小组问题，可以连续口述。</li><li>不知道的选填信息可以跳过，也能提前按已答内容生成。</li><li>回答完成后自动生成草稿；核对并确认后才保存。</li></ol><p class="muted small">本次回答和必要收纳资料会发送给所选 AI 服务，可能产生用量。不会自动上传整份库存或照片。</p><p v-if="!support?.available||!organizerAvailable" class="action-message" role="status">此安装组件暂不支持完整整理，请更新应用，或使用数据管理中的技能包文件导入。</p><p v-else-if="!connectionReady" class="action-message" role="status">先保存 AI 连接、密钥和模型。返回助手后仍可从这里开始。</p><footer><RouterLink v-if="!support?.available||!organizerAvailable" class="button secondary" to="/settings?section=data" @click="closeOrganizer">技能包与文件导入</RouterLink><RouterLink v-else-if="!connectionReady" class="button primary" to="/settings?section=ai" @click="startOpen=false">设置 AI 连接</RouterLink><template v-else><button v-if="resumable" class="button secondary" :disabled="busy||!!pending" @click="beginOrganizer(true)">继续上次整理</button><button class="button primary" :disabled="busy||!!pending" @click="beginOrganizer()">{{resumable?'开始新的整理':'确认开始问答'}}</button></template><button v-if="support?.available" class="button secondary" :disabled="busy||!!pending" @click="closeOrganizer();fresh('setup')">只建收纳位置</button><button class="button secondary" :disabled="busy" @click="closeOrganizer">暂不开始</button></footer></div></Modal>
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="startOpen" title="开始家庭整理" :busy="busy" @close="closeOrganizer"><div class="organizer-intro"><p>从这次想整理的一个房间开始，助手会依次询问柜层、物品，再按需整理家庭事项和清单。</p><ol><li>每次只答一小组问题，可以连续口述。</li><li>不知道的选填信息可以跳过，也能提前按已答内容生成。</li><li>回答完成后自动生成草稿；核对并确认后才保存。</li></ol><p class="muted small">本次回答和必要收纳资料会发送给所选 AI 服务，可能产生用量。不会自动上传整份库存或照片。</p><p v-if="!support?.available||!organizerAvailable" class="action-message" role="status">此安装组件暂不支持完整整理，请更新应用，或使用数据管理中的技能包文件导入。</p><p v-else-if="!connectionReady" class="action-message" role="status">先保存 AI 连接、密钥和模型。返回助手后仍可从这里开始。</p><footer><RouterLink v-if="!support?.available||!organizerAvailable" class="button secondary" to="/settings?section=data" @click="closeOrganizer">技能包与文件导入</RouterLink><RouterLink v-else-if="!connectionReady" class="button primary" to="/settings?section=ai" @click="startOpen=false">设置 AI 连接</RouterLink><template v-else><button v-if="resumable" class="button secondary" :disabled="busy||!!pending" @click="beginOrganizer(true)">继续上次整理</button><button class="button primary" :disabled="busy||!!pending" @click="beginOrganizer()">{{resumable?'开始新的整理':'确认开始问答'}}</button></template><button v-if="support?.available" class="button secondary" :disabled="busy||!!pending" @click="closeOrganizer();fresh('setup')">只建收纳位置</button><button class="button secondary" :disabled="busy" @click="closeOrganizer">暂不开始</button></footer></div></Modal></Transition>
  </section>
 </template>
 

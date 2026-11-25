@@ -291,7 +291,7 @@ function modified(row:Item){
    <RouterLink v-else-if="!query" to="/assistant" class="android-text-button">打开助手登记</RouterLink>
   </div>
 
-  <Modal v-if="active&&chooser==='view'&&viewDraft" title="视图模式" @close="chooser=undefined">
+  <Transition name="panel"><Modal v-if="active&&chooser==='view'&&viewDraft" title="视图模式" @close="chooser=undefined">
    <div class="android-view-segments" role="group" aria-label="视图模式">
     <button v-for="option in viewOptions" :key="option.value" type="button" :aria-pressed="viewDraft.mode===option.value" @click="viewDraft.mode=option.value"><component :is="option.icon" :size="17" aria-hidden="true"/>{{option.label}}</button>
    </div>
@@ -303,8 +303,8 @@ function modified(row:Item){
     </button>
    </div>
    <footer><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyView">确定</button></footer>
-  </Modal>
-  <Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" title="筛选物品" :show-pending="false" @close="chooser=undefined">
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" title="筛选物品" :show-pending="false" @close="chooser=undefined">
    <div class="android-filter-tabs" aria-label="筛选类型"><button v-for="(label,key) in filters" :key="key" type="button" class="android-pill" :aria-pressed="filterKind===key" @click="filterKind=key;filterQuery=''">{{label}}</button></div>
    <label v-if="filterKind!=='scope'" class="android-search"><Search :size="17" aria-hidden="true"/><input v-model="filterQuery" type="search" :aria-label="'查找'+filters[filterKind]" :placeholder="'查找'+filters[filterKind]"/></label>
    <div class="android-filter-options" role="group" :aria-label="filters[filterKind]">
@@ -312,8 +312,8 @@ function modified(row:Item){
     <p v-if="!options.length" class="android-note">没有匹配的选项。</p>
    </div>
    <footer><button class="android-text-button android-filter-reset" type="button" @click="resetFilterDraft">清除</button><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyFilters">确定</button></footer>
-  </Modal>
-  <Modal v-if="active&&details&&!quantity" :title="management?(management.action==='archive'?'移除物品':'永久删除物品'):summaryItem?.name||'这件物品已不存在'" :busy="busy||uiBusy" @close="dismissDetail">
+  </Modal></Transition>
+  <Transition name="panel"><Modal v-if="active&&details&&!quantity" :title="management?(management.action==='archive'?'移除物品':'永久删除物品'):summaryItem?.name||'这件物品已不存在'" :busy="busy||uiBusy" @close="dismissDetail">
    <template v-if="management">
     <div class="android-item-confirm"><strong>{{management.item.name}}</strong><p>{{management.action==='archive'?'这件物品会移到「已移除」，以后可以恢复。':'物品及其操作记录将被永久删除，无法恢复。'}}</p></div>
     <p v-if="error&&!uiPending" class="field-error" role="alert">{{error}}</p>
@@ -342,7 +342,7 @@ function modified(row:Item){
     </footer>
     <button ref="manageButton" class="android-text-button android-item-remove" type="button" :disabled="changingItem" @click="startManagement(summaryItem,summaryItem.archived_at?'delete':'archive')">{{summaryItem.archived_at?'永久删除':'移除物品'}}</button>
    </template>
-  </Modal>
+  </Modal></Transition>
   <QuantitySheet v-if="active&&item&&quantity" :item="item" :mode="quantity" @close="quantity=undefined" @purchase="openNewBatch"/>
   <RouterView/>
  </div>

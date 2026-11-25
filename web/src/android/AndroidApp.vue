@@ -6,9 +6,11 @@ import {startInsights} from '../ai/insights'
 import {backAndroidPage,installAndroidInteraction} from '../lib/android-interaction'
 import {load,loadError,ready,refreshState,refreshing,state,today} from '../store'
 import {validDate} from '../lib/calendar'
+import {discardCommittedQuickDraft} from '../lib/drafts'
 import {uiBusy,uiMessage,uiPending,uiReceipt} from '../lib/ui-actions'
 import type {UiReceipt} from '../lib/ui-actions'
 import ConfirmationHost from '../components/ConfirmationHost.vue'
+import {vStateMotion} from '../lib/state-motion'
 import ActionFeedback from '../components/ActionFeedback.vue'
 import AndroidQuickCreate from './AndroidQuickCreate.vue'
 const route=useRoute(),router=useRouter()
@@ -24,15 +26,20 @@ const active=(path:string)=>route.path===path||route.path.startsWith(path+'/')
 const currentTab=computed(()=>tabs.find(tab=>active(tab.path)))
 const assistantCreateReady=ref(false)
 const quickCreate=ref<'item'|'reminder'>()
+watch(uiPending,(request,previous)=>{
+ const receipt=uiReceipt.value
+ if(!request&&previous&&!quickCreate.value&&receipt?.request_id===previous.request_id&&receipt.status==='committed')
+  void discardCommittedQuickDraft(previous).catch(()=>{})
+},{flush:'sync'})
 const calendar=ref<{date:string;range:'day'|'week'}>()
 const selectedDate=computed(()=>calendar.value?.date||(validDate(route.query.date)?route.query.date:state.value.today||today()))
 const savedItem=ref<{id:number;requestId:string}>()
 const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiReceipt.value?.request_id===savedItem.value.requestId)
-const createDisabled=computed(()=>!ready.value||!!quickCreate.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
+const createDisabled=computed(()=>!ready.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
  (currentTab.value?.path==='/assistant'?!assistantCreateReady.value:uiBusy.value||!!uiPending.value))
 watch(()=>route.path,()=>{quickCreate.value=undefined})
 function create(){
- if(createDisabled.value)return
+ if(createDisabled.value||quickCreate.value)return
  const path=currentTab.value?.path
  if(path==='/assistant'){void router.push({path:'/assistant/chat',query:{fresh:'1'}});return}
  if(path==='/reminders')quickCreate.value='reminder'
@@ -71,7 +78,7 @@ function back(){backAndroidPage(router,'/reminders')}
 </script>
 <template>
  <div class="android-workspace android-shell" :class="{'android-chat-shell':chat}">
-  <main id="main-content" class="main-content android-main" :class="{'settings-main':route.path==='/settings'}">
+  <main id="main-content" v-state-motion="route.path.startsWith('/items/')?'/items':route.path" class="main-content android-main" :class="{'settings-main':route.path==='/settings'}">
    <header v-if="subpage" class="android-topbar android-subpage-header">
     <button v-if="subpage" type="button" class="android-icon" aria-label="返回" @click="back"><ArrowLeft :size="21"/></button>
     <h1>{{route.meta.title}}</h1>
@@ -98,7 +105,7 @@ function back(){backAndroidPage(router,'/reminders')}
    </nav>
    <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create"><Plus :size="26" aria-hidden="true"/></button>
   </div>
-  <AndroidQuickCreate v-if="quickCreate" :kind="quickCreate" :date="selectedDate" @close="quickCreate=undefined" @saved="created"/>
+  <Transition name="panel"><AndroidQuickCreate v-if="quickCreate" :kind="quickCreate" :date="selectedDate" @close="quickCreate=undefined" @saved="created"/></Transition>
   <ConfirmationHost/>
   <ActionFeedback>
    <template #success-action>

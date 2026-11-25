@@ -1,0 +1,73 @@
+:root {
+  --motion-press: 90ms;
+  --motion-local: 160ms;
+  --motion-exit: 140ms;
+  --motion-ease: cubic-bezier(.2,.75,.25,1);
+}
+
+:is(.button,.icon-button,.android-icon,.android-pill,.android-text-button,.android-create-button,.android-tabs a,.main-nav a,.checklist-choice,.settings-group-nav button) {
+  transition: background-color var(--motion-press) var(--motion-ease), color var(--motion-press) var(--motion-ease), transform var(--motion-press) var(--motion-ease);
+}
+:is(.button,.icon-button,.android-icon,.android-pill,.android-create-button):active:not(:disabled) {
+  transform: scale(.97);
+}
+@media (hover: none) {
+  .icon-button:hover:not(:active) { background-color: transparent; }
+}
+.checklist-progress-track > span {
+  height: 100%;
+  display: block;
+  background: var(--green);
+  transform-origin: left center;
+  transition: transform var(--motion-local) var(--motion-ease);
+}
+:is(.list-count,.compact-quantity,.quantity-after,.android-item-quantity) { font-variant-numeric: tabular-nums; }
+
+.native-dialog { --panel-offset: 5px; }
+.native-dialog.android-sheet { --panel-offset: 8px; }
+@media (prefers-reduced-motion: no-preference) {
+  .native-dialog[open] { animation: panel-in var(--motion-local) var(--motion-ease); }
+  .native-dialog[open]::backdrop { animation: reveal var(--motion-local) var(--motion-ease); }
+}
+@keyframes panel-in {
+  from { opacity: 0; transform: translateY(var(--panel-offset)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes reveal { from { opacity: 0; } to { opacity: 1; } }
+
+.native-dialog.panel-leave-active:not([open]) {
+  display: block;
+  pointer-events: none;
+  z-index: 70;
+  transition: opacity var(--motion-exit) var(--motion-ease), transform var(--motion-exit) var(--motion-ease);
+}
+.native-dialog.panel-leave-active:not(.android-sheet) {
+  position: fixed;
+  inset: 0;
+  height: max-content;
+}
+.native-dialog.panel-leave-from { opacity: var(--panel-leave-opacity,1); transform: var(--panel-leave-transform,none); }
+.native-dialog.panel-leave-to { opacity: 0; transform: translateY(var(--panel-offset)); }
+
+.feedback-enter-active,.feedback-leave-active { transition: opacity var(--motion-local) var(--motion-ease), transform var(--motion-local) var(--motion-ease); }
+.feedback-leave-active { pointer-events: none; position: absolute; inset: auto 0 0; }
+.feedback-enter-from,.feedback-leave-to { opacity: 0; transform: translateY(4px); }
+
+.ai-status .spin { opacity: 0; animation: spin .85s linear .12s infinite, reveal 1ms .12s forwards; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.button,.icon-button,.android-icon,.android-pill,.android-create-button):active:not(:disabled),
+  .native-dialog.panel-leave-to, .feedback-enter-from,.feedback-leave-to { transform: none; }
+  .native-dialog.panel-leave-active:not([open]) { display: none; }
+  .spin { animation: none !important; }
+  .ai-status .spin { opacity: 1; }
+}
+:root[data-reduced-motion="true"] *,
+:root[data-reduced-motion="true"] *::before,
+:root[data-reduced-motion="true"] *::after {
+  scroll-behavior: auto !important;
+  animation: none !important;
+  transition: none !important;
+}
+:root[data-reduced-motion="true"] :is(.button,.icon-button,.android-icon,.android-pill,.android-create-button):active:not(:disabled) { transform: none; }
+:root[data-reduced-motion="true"] .native-dialog.panel-leave-active:not([open]) { display: none; }
+:root[data-reduced-motion="true"] .ai-status .spin { opacity: 1; }

@@ -251,13 +251,13 @@ onBeforeUnmount(() => {
       <button class="button secondary" :disabled="!canWrite" @click="undo"><RotateCcw :size="16" aria-hidden="true"/>回退到上次覆盖前</button>
     </div>
     <p v-else class="muted small sync-recovery-note">接收成功后，可在这里回退到上次覆盖前。</p>
-    <Modal v-if="confirmation" :title="confirmation.title" :busy="busy" @close="confirmation=undefined">
+    <Transition name="panel"><Modal v-if="confirmation" :title="confirmation.title" :busy="busy" @close="confirmation=undefined">
       <p>{{confirmation.text}}</p><p v-if="error" class="field-error" role="alert">{{error}}</p>
       <footer>
         <button class="button secondary" :disabled="busy" @click="confirmation=undefined">取消</button>
         <button class="button primary" :disabled="!canWrite" @click="run(confirmation.action,confirmation.body)">{{busy?'正在处理…':confirmation.button}}</button>
       </footer>
-    </Modal>
+    </Modal></Transition>
   </section>
 </template>
 

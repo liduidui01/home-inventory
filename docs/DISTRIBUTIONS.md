@@ -21,22 +21,23 @@ dist/
   v1.12.6/
   v1.13.0/
   v1.13.1/
-  v1.14.0/                 当前 Windows
+  v1.14.0/
   v1.15.0/
   v1.15.1/
   v1.15.2/
   v1.15.3/
-  v1.15.4/                 当前安卓
+  v1.15.4/
+  v1.16.0/                 当前 Windows 和安卓
 ```
 
 ## 当前下载入口
 
-Android v1.15.4 与 Windows v1.14.0 各提供一个正式安装包，预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[安卓离线使用说明](../dist/v1.15.4/使用说明-v1.15.4.html)。
+Android 和 Windows v1.16.0 各提供一个正式安装包，预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[离线说明](../dist/v1.16.0/使用说明-v1.16.0.html)。
 
-- [Windows x64 安装包](../dist/v1.14.0/家中物品-安装包-Windows-x64-v1.14.0.msi)
-- [安卓 ARM64 安装包](../dist/v1.15.4/家中物品-安装包-Android-arm64-v8a-v1.15.4.apk)
-- [标签源码](../dist/v1.15.4/家中物品-源码-v1.15.4.zip)
-- [校验清单](../dist/v1.15.4/SHA256SUMS-v1.15.4.txt)
+- [Windows x64 安装包](../dist/v1.16.0/家中物品-安装包-Windows-x64-v1.16.0.msi)
+- [安卓 ARM64 安装包](../dist/v1.16.0/家中物品-安装包-Android-arm64-v8a-v1.16.0.apk)
+- [标签源码](../dist/v1.16.0/家中物品-源码-v1.16.0.zip)
+- [校验清单](../dist/v1.16.0/SHA256SUMS-v1.16.0.txt)
 
 ## 已删除的旧Grocy包
 

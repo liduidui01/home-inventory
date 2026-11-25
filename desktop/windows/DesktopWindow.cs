@@ -7,6 +7,7 @@ using System.Threading;
 using System.Windows.Forms;
 using CefSharp;
 using CefSharp.WinForms;
+using Microsoft.Win32;
 
 namespace HomeInventory.Desktop
 {
@@ -27,6 +28,46 @@ namespace HomeInventory.Desktop
         private readonly AiBridge aiBridge;
         private readonly SpeechBridge speechBridge;
         private volatile bool minimized;
+
+        [DllImport("user32.dll")]
+        private static extern bool SystemParametersInfo(uint action, uint parameter, [MarshalAs(UnmanagedType.Bool)] out bool value, uint flags);
+
+        internal static bool SystemReducesMotion()
+        {
+            bool enabled;
+            return SystemParametersInfo(0x1042, 0, out enabled, 0) && !enabled;
+        }
+
+        internal static bool SystemUsesDarkApps()
+        {
+            try
+            {
+                object value = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+                return value is int && (int)value == 0;
+            }
+            catch (System.Security.SecurityException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (IOException) { return false; }
+        }
+
+        internal static Color AppBackground(bool dark)
+        {
+            return dark ? Color.FromArgb(21, 26, 34) : Color.FromArgb(246, 247, 248);
+        }
+
+        private void ApplySystemTheme(bool dark)
+        {
+            BackColor = loading.BackColor = AppBackground(dark);
+            loading.ForeColor = status.ForeColor = dark ? Color.FromArgb(143, 186, 255) : Color.FromArgb(21, 93, 195);
+            status.BackColor = dark ? Color.FromArgb(32, 39, 51) : Color.FromArgb(240, 243, 246);
+            if (Browser != null && Browser.CanExecuteJavascriptInMainFrame && IsApplicationUrl(Browser.Address))
+                Browser.ExecuteScriptAsync("window.householdSystemDark=" + (dark ? "true" : "false") + ";window.householdReduceMotion=" + (SystemReducesMotion() ? "true" : "false") + ";window.dispatchEvent(new Event('household-theme'));");
+        }
+
+        private void SystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs args)
+        {
+            Ui(delegate { ApplySystemTheme(SystemUsesDarkApps()); });
+        }
 
         public ChromiumWebBrowser Browser { get; private set; }
 
@@ -58,6 +99,7 @@ namespace HomeInventory.Desktop
             // before constructing the first ChromiumWebBrowser.
             CefSharpSettings.ConcurrentTaskExecution = true;
             CefSettings settings = new CefSettings();
+            settings.BackgroundColor = unchecked((uint)AppBackground(SystemUsesDarkApps()).ToArgb());
             settings.BrowserSubprocessPath = Path.Combine(root, "CefSharp.BrowserSubprocess.exe");
             settings.ResourcesDirPath = root;
             settings.LocalesDirPath = Path.Combine(root, "locales");
@@ -95,21 +137,16 @@ namespace HomeInventory.Desktop
             MinimumSize = new Size(720, 540);
             AutoScaleMode = AutoScaleMode.Dpi;
             Font = new Font("Microsoft YaHei UI", 9F);
-            BackColor = Color.FromArgb(245, 245, 247);
 
             loading = new Label();
             loading.Text = "正在打开家中物品…";
             loading.TextAlign = ContentAlignment.MiddleCenter;
             loading.Dock = DockStyle.Fill;
             loading.Font = new Font(Font.FontFamily, 12F);
-            loading.BackColor = Color.FromArgb(245,245,247);
-            loading.ForeColor = Color.FromArgb(0,102,204);
             loading.Padding = new Padding(48);
 
             status = new StatusStrip();
             status.SizingGrip = false;
-            status.BackColor = Color.FromArgb(232,241,230);
-            status.ForeColor = Color.FromArgb(0,102,204);
             status.Padding = new Padding(12,6,12,6);
             status.Visible = false;
             statusText = new ToolStripStatusLabel();
@@ -140,6 +177,8 @@ namespace HomeInventory.Desktop
             Controls.Add(Browser);
             Controls.Add(loading);
             Controls.Add(status);
+            ApplySystemTheme(SystemUsesDarkApps());
+            SystemEvents.UserPreferenceChanged += SystemPreferenceChanged;
             loading.BringToFront();
 
             if (activation != null)
@@ -238,6 +277,7 @@ namespace HomeInventory.Desktop
             Ui(delegate
             {
                 if (mainLoadFailed || serviceStopped) return;
+                ApplySystemTheme(SystemUsesDarkApps());
                 loading.Visible = false;
                 Browser.Visible = true;
                 Browser.Focus();
@@ -382,6 +422,7 @@ namespace HomeInventory.Desktop
         {
             if (disposing)
             {
+                SystemEvents.UserPreferenceChanged -= SystemPreferenceChanged;
                 if (activationTimer != null) activationTimer.Dispose();
                 if (serviceTimer != null) serviceTimer.Dispose();
                 if (aiBridge != null) aiBridge.Dispose();

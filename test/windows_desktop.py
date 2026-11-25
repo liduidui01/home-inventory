@@ -43,12 +43,21 @@ JAVASCRIPT = r'''
     check(innerWidth>=700&&innerHeight>=400,'embedded renderer fills a usable desktop viewport');
     check(!!document.querySelector('.sidebar-profile[href="/settings"]'),'embedded Chromium renders the household navigation');
     check(document.documentElement.scrollWidth<=window.innerWidth+2,'desktop page fits its window without horizontal overflow');
+    const dark=window.householdSystemDark, reduced=window.householdReduceMotion;
+    window.householdSystemDark=true;window.householdReduceMotion=true;
+    window.dispatchEvent(new Event('household-theme'));
+    const primary=getComputedStyle(document.querySelector('.page-add'));
+    check(document.documentElement.dataset.systemTheme==='dark'&&primary.color==='rgb(21, 43, 73)','the host theme signal switches the real renderer to readable dark controls');
+    check(document.documentElement.dataset.reducedMotion==='true','the host accessibility signal disables optional animation');
+    window.householdSystemDark=dark;window.householdReduceMotion=reduced;
+    window.dispatchEvent(new Event('household-theme'));
     document.querySelector('.page-add').click();
     await wait(()=>document.querySelector('dialog[open] [name="name"]'),'Item form did not open');
     field('name','桌面合成旅行杯'); field('quantity','2'); field('location','测试柜子');
     document.querySelector('dialog[open] form').requestSubmit();
     await wait(()=>[...document.querySelectorAll('.item-card h2,.compact-item h2')].some(n=>n.textContent==='桌面合成旅行杯'),'Saved item did not appear');
     check((await getState()).items.some(i=>i.name==='桌面合成旅行杯'&&i.quantity===2),'desktop item form persists Chinese name and quantity');
+    await wait(()=>!document.querySelector('dialog[open]'),'Saved inventory form did not close');
     const search=document.querySelector('[name="item-search"]');search.focus();
     check(document.activeElement===search,'embedded search accepts keyboard focus');
     document.querySelector('.sidebar-profile[href="/settings"]').click();
@@ -163,6 +172,9 @@ function Stop-Child($p) {
 try {
  $null=New-Item -ItemType Directory -Path $work
  Copy-Item -LiteralPath $source -Destination $root -Recurse
+ $aiStub=Join-Path $root 'data/ai'
+ $null=New-Item -ItemType Directory -Force -Path $aiStub
+ [IO.File]::WriteAllBytes((Join-Path $aiStub 'ai-defaults-v1.applied'),[byte[]]@(1))
  $null=New-Item -ItemType Directory -Path (Join-Path $root 'data') -Force
  # Do not launch the user's browser: the default entry must create its own form.
  $main=Start-Child $exe ''
