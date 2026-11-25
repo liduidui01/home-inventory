@@ -11,7 +11,7 @@ export const getUiContext=()=>api<UiContext>('/ui/context')
 function remember(request:UiRequest|null){if(request)localStorage.setItem(storageKey,JSON.stringify(request));else try{localStorage.removeItem(storageKey)}catch{/* Committed results must survive local cleanup failure. */}uiPending.value=request}
 function accept(receipt:UiReceipt,message:string){uiReceipt.value=receipt;remember(null);uiMessage.value=message;uiError.value=''}
 function readReceipt(request:UiRequest){return api<UiReceipt>('/ui/actions/'+request.request_id+'?generation='+request.generation)}
-export async function runUiAction(action:UiAction,ids:number[],values:Record<string,unknown>={},context?:UiContext):Promise<UiReceipt>{
+export async function runUiAction(action:UiAction,ids:number[],values:Record<string,unknown>={},context?:UiContext,feedback?:false|((receipt:UiReceipt)=>void)):Promise<UiReceipt>{
  if(uiBusy.value||uiPending.value)throw new Error('请先核对上一次操作的结果')
  uiBusy.value=true;uiError.value='';uiReceipt.value=null;uiMessage.value=''
  let request:UiRequest|undefined,tracked=false
@@ -19,11 +19,11 @@ export async function runUiAction(action:UiAction,ids:number[],values:Record<str
   const c=context||await getUiContext()
   request={...c,request_id:'ui_'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join(''),action,ids,values}
   remember(request);tracked=true
-  const r=await api<UiReceipt>('/ui/actions','POST',request);accept(r,'操作已完成');tracked=false;await load();return r
+  const r=await api<UiReceipt>('/ui/actions','POST',request);accept(r,feedback===undefined?'操作已完成':'');tracked=false;if(feedback)feedback(r);await load();return r
  }catch(e){
   if(e instanceof ApiError&&e.status>=400&&e.status<500&&e.status!==408){remember(null);await load()}
   else if(request&&tracked){
-   try{const receipt=await readReceipt(request);accept(receipt,'已核对原操作完成');await load();return receipt}
+   try{const receipt=await readReceipt(request);accept(receipt,feedback===undefined?'已核对原操作完成':'');if(feedback)feedback(receipt);await load();return receipt}
    catch{/* Keep the exact pending request available for recovery. */}
   }
   uiError.value=messageOf(e)+(uiPending.value?'，请核对原操作结果。':'');throw e
@@ -45,7 +45,7 @@ export async function cancelUiAction(){
 }
 export async function undoUiAction(){
  const r=uiReceipt.value;if(!r?.can_undo||uiBusy.value)return;uiBusy.value=true
- try{const undone=await api<UiReceipt>('/ui/actions/'+r.request_id+'/undo','POST',{generation:r.generation});uiReceipt.value=undone;uiMessage.value='已撤销，数据已恢复';uiError.value='';await load()}
+ try{const undone=await api<UiReceipt>('/ui/actions/'+r.request_id+'/undo','POST',{generation:r.generation});await load();uiReceipt.value=undone;uiMessage.value='已撤销，数据已恢复';uiError.value=''}
  catch(e){
   if(e instanceof ApiError&&e.status>=400&&e.status<500&&e.status!==408)r.can_undo=false
   uiError.value=messageOf(e)

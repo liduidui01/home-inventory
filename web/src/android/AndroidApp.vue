@@ -16,6 +16,7 @@ import AndroidQuickCreate from './AndroidQuickCreate.vue'
 const route=useRoute(),router=useRouter()
 const chat=computed(()=>route.path==='/assistant/chat')
 const subpage=computed(()=>route.path==='/settings'||route.path==='/reminders/edit')
+const pageMotion=computed(()=>chat.value||subpage.value?route.path:ready.value?'tabs':loadError.value?'error':'loading')
 watch(chat,value=>document.documentElement.classList.toggle('android-chat-active',value),{immediate:true})
 const tabs=[
  {path:'/reminders',title:'待办',icon:CalendarDays,create:'新增待办'},
@@ -24,6 +25,7 @@ const tabs=[
 ] as const
 const active=(path:string)=>route.path===path||route.path.startsWith(path+'/')
 const currentTab=computed(()=>tabs.find(tab=>active(tab.path)))
+const tabIndex=computed(()=>tabs.findIndex(tab=>active(tab.path)))
 const assistantCreateReady=ref(false)
 const quickCreate=ref<'item'|'reminder'>()
 watch(uiPending,(request,previous)=>{
@@ -78,7 +80,7 @@ function back(){backAndroidPage(router,'/reminders')}
 </script>
 <template>
  <div class="android-workspace android-shell" :class="{'android-chat-shell':chat}">
-  <main id="main-content" v-state-motion="route.path.startsWith('/items/')?'/items':route.path" class="main-content android-main" :class="{'settings-main':route.path==='/settings'}">
+  <main id="main-content" v-state-motion.subtle="pageMotion" class="main-content android-main" :class="{'settings-main':route.path==='/settings'}">
    <header v-if="subpage" class="android-topbar android-subpage-header">
     <button v-if="subpage" type="button" class="android-icon" aria-label="返回" @click="back"><ArrowLeft :size="21"/></button>
     <h1>{{route.meta.title}}</h1>
@@ -98,7 +100,7 @@ function back(){backAndroidPage(router,'/reminders')}
    </template>
   </main>
   <div v-if="currentTab&&!subpage&&!chat" class="android-bottom-bar">
-   <nav class="android-tabs" aria-label="主导航">
+   <nav class="android-tabs" :style="{'--tab-position':tabIndex}" aria-label="主导航">
     <RouterLink v-for="tab in tabs" :key="tab.path" :to="tab.path" :aria-current="active(tab.path)?'page':undefined" :class="{selected:active(tab.path)}">
      <component :is="tab.icon" :size="21" aria-hidden="true"/><span>{{tab.title}}</span>
     </RouterLink>

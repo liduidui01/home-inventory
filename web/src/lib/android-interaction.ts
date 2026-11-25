@@ -16,11 +16,14 @@ export function openAndroidSheet(sheet:HTMLDialogElement){
   backgroundTop=window.scrollY
   document.documentElement.classList.add('android-sheet-open')
  }
+ // A successor takes over immediately even when a previous sheet is visually leaving.
+ document.querySelectorAll('.android-sheet:not([open])[inert]').forEach(element=>element.setAttribute('data-panel-covered',''))
  androidSheets.push(sheet)
  sheet.showModal()
 }
 
 export function closeAndroidSheet(sheet:HTMLDialogElement){
+ if(androidSheets.length>1)sheet.setAttribute('data-panel-covered','')
  sheet.close()
  const index=androidSheets.indexOf(sheet)
  if(index===-1)return
@@ -48,6 +51,7 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
  const host=window as AndroidWindow
  root.classList.add('android-app')
  let baselineHeight=window.innerHeight,baselineWidth=window.innerWidth,frame=0
+ let lastHeight=-1,lastInset=-1
  let validationField:HTMLInputElement|HTMLTextAreaElement|undefined,validationHint:HTMLElement|undefined,submitted=false
 
  function removeValidation(){
@@ -88,8 +92,9 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
   const inferred=!!editing&&baselineHeight-height>80
   const keyboard=typeof host.householdImeVisible==='boolean'?host.householdImeVisible:inferred
   if(!keyboard)baselineHeight=window.innerHeight
-  root.style.setProperty('--android-viewport-height',height+'px')
-  root.style.setProperty('--android-viewport-bottom-inset',Math.max(0,window.innerHeight-top-height)+'px')
+  const inset=Math.max(0,window.innerHeight-top-height)
+  if(height!==lastHeight){lastHeight=height;root.style.setProperty('--android-viewport-height',height+'px')}
+  if(inset!==lastInset){lastInset=inset;root.style.setProperty('--android-viewport-bottom-inset',inset+'px')}
   root.classList.toggle('android-keyboard',keyboard)
   root.classList.toggle('android-compact-height',height<440)
  }

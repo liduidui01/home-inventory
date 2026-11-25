@@ -27,16 +27,16 @@ function choose(value:T){selection.value=value;open.value=false}
   <button v-bind="$attrs" type="button" class="android-field-trigger" :class="{'android-field-icon':iconOnly}" aria-haspopup="dialog" :aria-expanded="open" :aria-label="chosen&&!iconOnly?`${label}，${chosen.label}`:label" :disabled="disabled" @click="show">
    <span v-if="!iconOnly">{{chosen?.label||label}}</span><ChevronDown :size="18" aria-hidden="true"/>
   </button>
-  <Teleport v-if="open" to="body">
-   <Modal :title="label" :show-pending="false" @close="open=false">
+  <Teleport to="body">
+   <Transition name="panel"><Modal v-if="open" :title="label" :show-pending="false" @close="open=false">
     <label v-if="options.length>8" class="android-search android-field-search"><Search :size="17" aria-hidden="true"/><input v-model="query" type="search" :aria-label="'查找'+label" placeholder="搜索选项" autocomplete="off"/></label>
     <div class="android-field-options" role="group" :aria-label="label">
      <button v-for="option in filtered" :key="String(option.value)" type="button" class="android-option" :aria-pressed="option.value===model" :disabled="option.disabled" @click="choose(option.value)">
-      <span>{{option.label}}</span><Check v-if="option.value===model" :size="18" aria-hidden="true"/>
+      <span>{{option.label}}</span><Check class="motion-check" v-if="option.value===model" :size="18" aria-hidden="true"/>
      </button>
     </div>
     <p v-if="!filtered.length" class="muted small" role="status">{{query?'没有匹配的选项。':'暂无选项。'}}</p>
-   </Modal>
+   </Modal></Transition>
   </Teleport>
  </template>
  <select v-else v-bind="$attrs" v-model="selection" :aria-label="label" :disabled="disabled">

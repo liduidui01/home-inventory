@@ -5,9 +5,10 @@ import {Archive,ArrowDown,ArrowDownUp,ArrowUp,CalendarClock,Check,ChevronRight,G
 import {api,load,loadError,messageOf,reloadAfterExternalChange,state} from '../store'
 import {validDate} from '../lib/calendar'
 import {matchesItem,matchesText} from '../lib/search'
-import {getUiContext,runUiAction,uiBusy,uiPending,uiMessage,uiReceipt} from '../lib/ui-actions'
+import {getUiContext,runUiAction,uiBusy,uiPending,uiMessage,uiReceipt,undoUiAction,uiError} from '../lib/ui-actions'
 import ItemPhoto from '../components/ItemPhoto.vue'
 import Modal from '../components/Modal.vue'
+import {vStateMotion} from '../lib/state-motion'
 import QuantitySheet from '../components/QuantitySheet.vue'
 import type {Item} from '../types'
 import {monthTitle,newPurchasePrompt,shortDate,weekday} from './timeline'
@@ -36,11 +37,16 @@ const sortOptions=[
  {value:'modified' as const,label:'最近修改',icon:CalendarClock}
 ]
 const choices=computed(()=>viewDraft.value?.mode==='purchase'?sortOptions.slice(0,2):sortOptions)
+const resultsMotion=ref(0)
 const showSearch=ref(false),searchBox=ref<HTMLInputElement>(),chooser=ref<'view'|'filters'>()
 const filterKind=ref<Filter>('category'),filterQuery=ref('')
 const quantity=ref<'restock'|'consume'>(),error=ref(''),busy=ref(false),limit=ref(30)
 const management=ref<{action:Management;item:Item}>(),restoreTarget=ref<Item>(),cancelButton=ref<HTMLButtonElement>(),manageButton=ref<HTMLButtonElement>()
 const changingItem=computed(()=>busy.value||uiBusy.value||!!uiPending.value)
+const sheetContent=ref<HTMLElement>()
+let detailScroll=0
+const quantityFeedback=ref<{id:string;message:string}>()
+const quantityReceipt=computed(()=>uiReceipt.value?.request_id===quantityFeedback.value?.id?uiReceipt.value:undefined)
 const summaryItem=computed(()=>restoreTarget.value?.id===details.value?restoreTarget.value:item.value)
 try{
  if(localStorage.getItem('household-android-item-mode')==='updated')mode.value='updated'
@@ -54,6 +60,7 @@ function editView(){
 }
 function applyView(){
  if(!viewDraft.value)return
+ if(mode.value!==viewDraft.value.mode||sorting.value[mode.value]!==viewDraft.value.sorting[mode.value])resultsMotion.value++
  mode.value=viewDraft.value.mode
  sorting.value=viewDraft.value.sorting
  chooser.value=undefined
@@ -64,7 +71,7 @@ function applyView(){
 }
 function stringValue(value:unknown){return typeof value==='string'?value:''}
 watch(()=>route.fullPath,(_path,previous)=>{
- management.value=undefined;restoreTarget.value=undefined;quantity.value=undefined
+ management.value=undefined;restoreTarget.value=undefined;quantity.value=undefined;quantityFeedback.value=undefined
  if(!active.value)return
  const from=previous?router.resolve(previous):undefined
  const sameInventory=!!from&&/^\/items(?:\/\d+(?:\/edit)?)?$/.test(from.path)
@@ -90,6 +97,7 @@ function cleanRoute(keys:string[]){
  void router.replace({path:route.path,query:next})
 }
 function clearFilters(){
+ resultsMotion.value++
  category.value='';location.value='';scope.value='all';legacy.value={state:'',empty:''}
  cleanRoute(['category','location','scope','state','empty'])
 }
@@ -111,6 +119,7 @@ async function applyFilters(){
  category.value=draft.category;location.value=draft.location;scope.value=draft.scope
  chooser.value=undefined
  if(!changed.length)return
+ resultsMotion.value++
  cleanRoute(changed)
  await nextTick();window.scrollTo(0,0)
 }
@@ -183,7 +192,32 @@ function cancelManagement(){
  management.value=undefined;error.value=''
  void nextTick(()=>manageButton.value?.focus({preventScroll:true}))
 }
-function dismissDetail(){if(management.value)cancelManagement();else closeItem()}
+function openQuantity(mode:'consume'|'restock'){
+ const panel=sheetContent.value?.closest('dialog')
+ detailScroll=panel?.scrollTop||0
+ quantityFeedback.value=undefined;quantity.value=mode
+ void nextTick(()=>{
+  if(panel?.open)panel.scrollTop=0
+  sheetContent.value?.focus({preventScroll:true})
+ })
+}
+function closeQuantity(){
+ const mode=quantity.value
+ quantity.value=undefined
+ void nextTick(()=>{
+  const trigger=sheetContent.value?.querySelector<HTMLElement>('[data-quantity-action="'+mode+'"]:not(:disabled)')
+  const panel=sheetContent.value?.closest('dialog')
+  if(panel?.open)panel.scrollTop=detailScroll
+  const target=trigger||sheetContent.value
+  target?.focus({preventScroll:true})
+  trigger?.scrollIntoView({block:'nearest'})
+ })
+}
+function savedQuantity(result:{id:string;message:string}){
+ quantityFeedback.value=result
+ closeQuantity()
+}
+function dismissDetail(){if(quantity.value)closeQuantity();else if(management.value)cancelManagement();else closeItem()}
 function finishMovement(action:'archive'|'restore',id:number){
  uiMessage.value=action==='archive'?'物品已移除':'物品已恢复'
  if(details.value===id)closeItem()
@@ -192,7 +226,7 @@ async function moveItem(row:Item,action:'archive'|'restore'){
  if(changingItem.value)return
  if(action==='restore')restoreTarget.value=row
  error.value='';busy.value=true
- try{await runUiAction(action,[row.id]);finishMovement(action,row.id)}
+ try{await runUiAction(action,[row.id],{},undefined,false);finishMovement(action,row.id)}
  catch(e){error.value=messageOf(e);if(!uiPending.value)restoreTarget.value=undefined}
  finally{busy.value=false}
 }
@@ -250,12 +284,12 @@ function modified(row:Item){
     <RouterLink class="android-icon" to="/settings" aria-label="设置"><Settings2 :size="21"/></RouterLink>
    </div>
   </header>
-  <div v-if="showSearch" class="android-search">
+  <div v-if="showSearch" class="android-search motion-reveal">
    <Search :size="18" aria-hidden="true"/><input ref="searchBox" v-model="query" type="search" placeholder="搜索名称、位置或分类" aria-label="搜索物品" @input="cleanRoute(['q'])"/>
    <button class="android-icon" type="button" aria-label="关闭搜索" @click="query='';showSearch=false;cleanRoute(['q'])"><X :size="18"/></button>
   </div>
   <div class="android-inventory-meta">
-   <span>{{mode==='purchase'?'购买时间线':'信息流'}} · {{sortOptions.find(option=>option.value===sorting[mode])?.label}} · {{matched.length}} 件</span>
+   <span v-state-motion.local.subtle="resultsMotion">{{mode==='purchase'?'购买时间线':'信息流'}} · {{sortOptions.find(option=>option.value===sorting[mode])?.label}} · {{matched.length}} 件</span>
    <button v-if="category" class="android-pill" type="button" @click="category='';cleanRoute(['category'])">{{category}} <X :size="13" aria-hidden="true"/></button>
    <button v-if="location" class="android-pill" type="button" @click="location='';cleanRoute(['location'])">{{location}} <X :size="13" aria-hidden="true"/></button>
    <button v-if="scope!=='all'" class="android-pill" type="button" @click="scope='all';cleanRoute(['scope'])">{{scopeLabels[scope]}} <X :size="13" aria-hidden="true"/></button>
@@ -296,10 +330,10 @@ function modified(row:Item){
     <button v-for="option in viewOptions" :key="option.value" type="button" :aria-pressed="viewDraft.mode===option.value" @click="viewDraft.mode=option.value"><component :is="option.icon" :size="17" aria-hidden="true"/>{{option.label}}</button>
    </div>
    <p class="android-view-sorting-title">排序</p>
-   <div class="android-choice-list" role="group" aria-label="排序">
+   <div v-state-motion.local="viewDraft.mode" class="android-choice-list" role="group" aria-label="排序">
     <button v-for="option in choices" :key="option.value" type="button" :aria-pressed="viewDraft.sorting[viewDraft.mode]===option.value" @click="viewDraft.sorting[viewDraft.mode]=option.value">
      <span class="android-sort-option"><component :is="option.icon" :size="17" aria-hidden="true"/>{{option.label}}</span>
-     <Check v-if="viewDraft.sorting[viewDraft.mode]===option.value" :size="16" aria-hidden="true"/>
+     <Check class="motion-check" v-if="viewDraft.sorting[viewDraft.mode]===option.value" :size="16" aria-hidden="true"/>
     </button>
    </div>
    <footer><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyView">确定</button></footer>
@@ -307,14 +341,16 @@ function modified(row:Item){
   <Transition name="panel"><Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" title="筛选物品" :show-pending="false" @close="chooser=undefined">
    <div class="android-filter-tabs" aria-label="筛选类型"><button v-for="(label,key) in filters" :key="key" type="button" class="android-pill" :aria-pressed="filterKind===key" @click="filterKind=key;filterQuery=''">{{label}}</button></div>
    <label v-if="filterKind!=='scope'" class="android-search"><Search :size="17" aria-hidden="true"/><input v-model="filterQuery" type="search" :aria-label="'查找'+filters[filterKind]" :placeholder="'查找'+filters[filterKind]"/></label>
-   <div class="android-filter-options" role="group" :aria-label="filters[filterKind]">
-    <button v-for="option in options" :key="option.value" class="android-option" type="button" :aria-pressed="selectedOption===option.value" @click="choose(option.value)"><span>{{option.label}}</span><Check v-if="selectedOption===option.value" :size="18" aria-hidden="true"/></button>
+   <div v-state-motion.local="filterKind" class="android-filter-options" role="group" :aria-label="filters[filterKind]">
+    <button v-for="option in options" :key="option.value" class="android-option" type="button" :aria-pressed="selectedOption===option.value" @click="choose(option.value)"><span>{{option.label}}</span><Check class="motion-check" v-if="selectedOption===option.value" :size="18" aria-hidden="true"/></button>
     <p v-if="!options.length" class="android-note">没有匹配的选项。</p>
    </div>
    <footer><button class="android-text-button android-filter-reset" type="button" @click="resetFilterDraft">清除</button><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyFilters">确定</button></footer>
   </Modal></Transition>
-  <Transition name="panel"><Modal v-if="active&&details&&!quantity" :title="management?(management.action==='archive'?'移除物品':'永久删除物品'):summaryItem?.name||'这件物品已不存在'" :busy="busy||uiBusy" @close="dismissDetail">
-   <template v-if="management">
+  <Transition name="panel"><Modal v-if="active&&details" :title="quantity?(quantity==='restock'?'补充库存':'记录用量'):management?(management.action==='archive'?'移除物品':'永久删除物品'):summaryItem?.name||'这件物品已不存在'" :busy="busy||uiBusy" :close-label="quantity||management?'返回物品详情':undefined" @close="dismissDetail">
+   <div ref="sheetContent" class="android-detail-content" tabindex="-1" v-state-motion.local="quantity||management?.action||'details'">
+   <QuantitySheet v-if="item&&quantity" embedded :item="item" :mode="quantity" @close="closeQuantity" @saved="savedQuantity" @purchase="openNewBatch"/>
+   <template v-else-if="management">
     <div class="android-item-confirm"><strong>{{management.item.name}}</strong><p>{{management.action==='archive'?'这件物品会移到「已移除」，以后可以恢复。':'物品及其操作记录将被永久删除，无法恢复。'}}</p></div>
     <p v-if="error&&!uiPending" class="field-error" role="alert">{{error}}</p>
     <footer><button ref="cancelButton" class="button secondary" type="button" :disabled="busy||uiBusy" @click="cancelManagement">取消</button><button class="button" :class="management.action==='delete'?'danger':'primary'" type="button" :disabled="changingItem" @click="confirmManagement">{{busy?'处理中…':management.action==='archive'?'确认移除':'永久删除'}}</button></footer>
@@ -322,10 +358,15 @@ function modified(row:Item){
    <template v-else-if="summaryItem">
     <div class="android-item-summary">
      <ItemPhoto v-if="summaryItem.photo_hash" class="android-summary-photo" :id="summaryItem.id" :hash="summaryItem.photo_hash" :name="summaryItem.name"/>
-     <div><p class="android-summary-amount">{{summaryItem.quantity}} <small>{{summaryItem.unit}}</small></p>
+     <div><p class="android-summary-amount"><span v-state-motion.local.subtle="summaryItem.quantity">{{summaryItem.quantity}}</span> <small>{{summaryItem.unit}}</small></p>
       <p v-if="summaryItem.location" class="android-summary-location"><MapPin :size="15" aria-hidden="true"/>{{summaryItem.location}}</p>
       <p v-if="summaryItem.archived_at" class="android-note">已移除</p>
      </div>
+    </div>
+    <div v-if="quantityReceipt&&quantityFeedback" class="android-quantity-result motion-reveal">
+     <span role="status">{{quantityReceipt.status==='undone'?'已撤销，库存已恢复':quantityFeedback.message}}</span>
+     <button v-if="quantityReceipt.can_undo" type="button" class="android-text-button" :disabled="uiBusy" @click="undoUiAction">撤销</button>
+     <p v-if="uiError" class="field-error" role="alert">{{uiError}}</p>
     </div>
     <dl class="android-item-facts">
      <div v-if="summaryItem.category"><dt>分类</dt><dd>{{summaryItem.category}}</dd></div>
@@ -336,14 +377,14 @@ function modified(row:Item){
     <p v-if="error" class="field-error" role="alert">{{error}}</p>
     <footer class="android-summary-actions">
      <RouterLink class="android-pill" :to="{path:'/items/'+summaryItem.id+'/edit',query:route.query}">编辑</RouterLink>
-     <button v-if="!summaryItem.archived_at" class="android-pill" type="button" :disabled="summaryItem.quantity<=0||uiBusy||!!uiPending" @click="quantity='consume'">用掉</button>
-     <button v-if="!summaryItem.archived_at" class="android-pill primary-action" type="button" :disabled="uiBusy||!!uiPending" @click="quantity='restock'">补货</button>
+     <button v-if="!summaryItem.archived_at" class="android-pill" type="button" :disabled="summaryItem.quantity<=0||uiBusy||!!uiPending" data-quantity-action="consume" @click="openQuantity('consume')">用掉</button>
+     <button v-if="!summaryItem.archived_at" class="android-pill primary-action" type="button" :disabled="uiBusy||!!uiPending" data-quantity-action="restock" @click="openQuantity('restock')">补货</button>
      <button v-else class="android-pill primary-action" type="button" :disabled="changingItem" @click="moveItem(summaryItem,'restore')">恢复</button>
     </footer>
     <button ref="manageButton" class="android-text-button android-item-remove" type="button" :disabled="changingItem" @click="startManagement(summaryItem,summaryItem.archived_at?'delete':'archive')">{{summaryItem.archived_at?'永久删除':'移除物品'}}</button>
    </template>
+   </div>
   </Modal></Transition>
-  <QuantitySheet v-if="active&&item&&quantity" :item="item" :mode="quantity" @close="quantity=undefined" @purchase="openNewBatch"/>
   <RouterView/>
  </div>
 </template>

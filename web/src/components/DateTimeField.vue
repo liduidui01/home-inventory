@@ -44,8 +44,8 @@ function choose(next:string){model.value=next;open.value=false}
   <button v-bind="$attrs" type="button" class="android-field-trigger" aria-haspopup="dialog" :aria-expanded="open" :aria-label="display?`${label}，${display}`:label" :disabled="disabled" @click="show">
    <span>{{display||'选择'+label}}</span><component :is="type==='date'?CalendarDays:Clock3" :size="18" aria-hidden="true"/>
   </button>
-  <Teleport v-if="open" to="body">
-   <Modal :title="label" :show-pending="false" @close="open=false">
+  <Teleport to="body">
+   <Transition name="panel"><Modal v-if="open" :title="label" :show-pending="false" @close="open=false">
     <template v-if="type==='date'&&!manual">
      <div class="android-picker-month">
       <button class="android-icon" type="button" aria-label="上个月" :disabled="month==='0001-01'" @click="month=monthMove(month,-1)"><ChevronLeft :size="20" aria-hidden="true"/></button>
@@ -78,7 +78,7 @@ function choose(next:string){model.value=next;open.value=false}
      <button v-else-if="type==='date'" type="button" class="button secondary" @click="choose(localDateText())">今天</button>
      <button type="button" class="button primary" :disabled="!value" @click="choose(value)">确定</button>
     </footer>
-   </Modal>
+   </Modal></Transition>
   </Teleport>
  </template>
  <input v-else v-bind="$attrs" v-model="model" :type="type" :required="required" :disabled="disabled"/>

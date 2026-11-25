@@ -6,7 +6,10 @@ import android.os.Bundle;
 import android.os.Build;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.animation.ValueAnimator;
+import android.database.ContentObserver;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.WindowManager;
 import android.view.View;
 import android.webkit.WebView;
@@ -18,6 +21,11 @@ import androidx.core.view.WindowInsetsCompat;
 public class MainActivity extends BridgeActivity {
     private boolean backRequestPending;
     private boolean dark;
+    private final ContentObserver motionSettings = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override public void onChange(boolean selfChange) {
+            publishSystemTheme();
+        }
+    };
 
     private void applySystemTheme() {
         dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -36,7 +44,10 @@ public class MainActivity extends BridgeActivity {
 
     private void publishSystemTheme() {
         if (getBridge() == null || getBridge().getWebView() == null) return;
-        boolean reducedMotion = !ValueAnimator.areAnimatorsEnabled();
+        // Read the setting that triggered the observer. ValueAnimator's cache
+        // can still hold the previous scale when this callback is delivered.
+        boolean reducedMotion = Settings.Global.getFloat(getContentResolver(),
+            Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
         getBridge().getWebView().evaluateJavascript(
             "(function(d,r){if(window.householdSystemDark===d&&window.householdReduceMotion===r)return;window.householdSystemDark=d;window.householdReduceMotion=r;window.dispatchEvent(new Event('household-theme'))})(" + dark + "," + reducedMotion + ")", null);
     }
@@ -44,6 +55,17 @@ public class MainActivity extends BridgeActivity {
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         applySystemTheme();
+    }
+
+    @Override public void onStart() {
+        super.onStart();
+        getContentResolver().registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motionSettings);
+    }
+
+    @Override public void onStop() {
+        getContentResolver().unregisterContentObserver(motionSettings);
+        super.onStop();
     }
 
     @Override public void onResume() {

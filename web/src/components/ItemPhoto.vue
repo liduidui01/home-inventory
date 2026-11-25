@@ -26,19 +26,21 @@ async function read() {
 }
 watch(() => [props.id, props.hash], read)
 onMounted(() => {
+  if (typeof IntersectionObserver !== 'undefined' && element.value) {
+    observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) activate() }, { rootMargin: '200px' })
+    observer.observe(element.value)
+    return
+  }
   checkVisibility()
   if (visible) return
   window.addEventListener('scroll', checkVisibility, { capture: true, passive: true })
   window.addEventListener('resize', checkVisibility, { passive: true })
-  if (typeof IntersectionObserver === 'undefined') return
-  observer = new IntersectionObserver(entries => { if (entries.some(entry => entry.isIntersecting)) activate() }, { rootMargin: '200px' })
-  if (element.value) observer.observe(element.value)
 })
 onBeforeUnmount(() => { generation++; observer?.disconnect(); window.removeEventListener('scroll', checkVisibility, true); window.removeEventListener('resize', checkVisibility) })
 </script>
 <template>
   <div ref="element" class="item-photo">
-    <img v-if="source&&thumbnail" :src="source" alt="" width="80" height="80" loading="lazy" style="display:block;width:100%;height:100%;object-fit:contain"/><button v-else-if="source" type="button" class="item-photo-open" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
+    <img v-if="source&&thumbnail" :src="source" alt="" width="80" height="80" loading="lazy" style="display:block;width:100%;height:100%;object-fit:contain"/><button v-else-if="source" type="button" class="item-photo-open motion-reveal" :aria-label="`放大${name}的图片`" @click="enlarged = true"><img :src="source" :alt="`${name}的图片`" loading="lazy"/><span class="item-photo-zoom"><ZoomIn :size="16" aria-hidden="true"/></span></button>
     <div v-else-if="error&&thumbnail" class="item-photo-loading" aria-hidden="true"><ImageIcon :size="20" aria-hidden="true"/></div>
     <button v-else-if="error" type="button" class="item-photo-retry" @click="read"><ImageIcon :size="22" aria-hidden="true"/><span>图片未能读取，点击重试</span></button>
     <div v-else class="item-photo-loading" role="status"><ImageIcon :size="24" aria-hidden="true"/><span class="sr-only">正在读取图片</span></div>

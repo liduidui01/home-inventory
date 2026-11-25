@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, useId } from 'vue'
-import { X } from 'lucide-vue-next'
+import { ArrowLeft, X } from 'lucide-vue-next'
 import PendingActionControls from './PendingActionControls.vue'
 import { isAndroid } from '../platform'
 import { closeAndroidSheet, openAndroidSheet } from '../lib/android-interaction'
-const props = withDefaults(defineProps<{title:string;busy?:boolean;showPending?:boolean;panelId?:string;back?:()=>void}>(),{showPending:true})
+const props = withDefaults(defineProps<{title:string;busy?:boolean;showPending?:boolean;panelId?:string;back?:()=>void;closeLabel?:string}>(),{showPending:true})
 const emit = defineEmits<{close:[]}>()
 const dialog = ref<HTMLDialogElement>()
 const titleId = useId()
@@ -27,16 +27,11 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   const element=dialog.value
-  if(element?.getAnimations?.().some(animation=>animation.playState==='running')){
-    const {opacity,transform}=getComputedStyle(element)
-    element.style.setProperty('--panel-leave-opacity',opacity)
-    element.style.setProperty('--panel-leave-transform',transform)
-  }
   if(isAndroid&&element)closeAndroidSheet(element)
   else element?.close()
   if (returnFocus?.isConnected) returnFocus.focus({preventScroll:true})
-  element?.setAttribute('aria-hidden','true')
   element?.setAttribute('inert','')
+  element?.setAttribute('aria-hidden','true')
 })
 </script>
-<template><dialog :id="panelId" ref="dialog" class="dialog native-dialog" :class="{'android-sheet':isAndroid}" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="cancel" @click="backdropClick"><header><slot name="header-start"/><h2 :id="titleId">{{title}}</h2><button class="icon-button" type="button" :disabled="busy" aria-label="关闭" @click="close"><X aria-hidden="true"/></button></header><PendingActionControls v-if="showPending"/><slot/></dialog></template>
+<template><dialog :id="panelId" ref="dialog" class="dialog native-dialog" :class="{'android-sheet':isAndroid}" :aria-labelledby="titleId" :aria-busy="busy || undefined" @cancel.prevent="cancel" @click="backdropClick"><header><slot name="header-start"/><h2 :id="titleId">{{title}}</h2><button class="icon-button" type="button" :disabled="busy" :aria-label="closeLabel||'关闭'" @click="close"><ArrowLeft v-if="closeLabel" aria-hidden="true"/><X v-else aria-hidden="true"/></button></header><PendingActionControls v-if="showPending"/><slot/></dialog></template>

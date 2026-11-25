@@ -76,6 +76,7 @@ BRIDGE = '''
    return wrap({error:'合成回执暂时不可用'},503)
   }
   if(options.path.startsWith('/timeline?')){
+   if(mock.failTimeline)return wrap({error:'合成时间线暂不可用'},503)
    const range=new URLSearchParams(options.path.split('?')[1]),entries=[
     {key:'old:1',kind:'consume',id:1,name:'合成纸巾',date:'2026-10-31',time:'18:20',detail:'用掉 1 包'},
     {key:'old:2',kind:'archive',id:1,name:'合成纸巾',date:'2026-10-31',time:'19:20',detail:'归档物品'}
@@ -281,9 +282,12 @@ try{
  const other=await wait(()=>doc().querySelector('[name=ai-message]'),'第二个会话输入框')
  check(!other.value.includes('属于第一个会话'),'新打开的会话未串草稿')
  const transcript=doc().querySelector('.ai-transcript')
+ win().dispatchEvent(new (win().Event)('resize'))
+ transcript.dispatchEvent(new (win().WheelEvent)('wheel',{deltaY:-80}))
  transcript.scrollTop=40
  transcript.dispatchEvent(new (win().Event)('scroll'))
  await wait(()=>button('回到最新消息'),'阅读历史时出现回到最新')
+ await pause(45)
  check(transcript.scrollTop===40,'回看历史时保留滚动位置')
  input(other,'第二个会话的草稿')
  hostBack()
@@ -486,6 +490,14 @@ try{
  await wait(()=>doc().querySelector('input[aria-label="搜索物品"]')?.value==='合成茶叶','测试来自助手的固定搜索参数')
  input(doc().querySelector('input[aria-label="搜索物品"]'),'纸巾')
  await wait(()=>doc().querySelector('.android-stock-row')?.textContent.includes('纸巾'),'用户调整搜索')
+ await pick('筛选物品')
+ const leaving=await wait(sheet,'打开后立即退出筛选')
+ hostBack()
+ await wait(()=>!sheet(),'快速退出')
+ await pick('筛选物品')
+ await wait(()=>sheet()&&sheet()!==leaving,'快速重新打开筛选')
+ check(doc().querySelectorAll('dialog[open]').length===1&&(!leaving.isConnected||leaving.inert),'开合中重新打开只有一个可交互的面板')
+ await pick('取消');await wait(()=>!sheet(),'快速开合后取消筛选')
  await pick('新增物品')
  let quickForm=await wait(()=>doc().querySelector('dialog[open] .android-quick-form'),'物品底部表单')
  check(quickForm.querySelectorAll('input').length===1&&quickForm.innerText.includes('默认 1 件'),'快捷物品只显示名称，默认 1 件')
@@ -494,9 +506,17 @@ try{
  hostBack()
  await wait(()=>!sheet(),'返回时保存未提交的快捷草稿')
  check(!doc().documentElement.classList.contains('android-sheet-open'),'关闭面板立即释放底层滚动')
+ doc().querySelector('.android-tools [aria-label="设置"]').click()
+ const activeMotion=await wait(()=>{
+  const animations=doc().querySelector('.android-main').getAnimations()
+  return animations.some(animation=>animation.playState==='running')&&animations
+ },'设置页面正在反馈')
  win().householdSystemDark=true
  win().householdReduceMotion=true
  win().dispatchEvent(new (win().Event)('household-theme'))
+ check(activeMotion.every(animation=>animation.playState!=='running'),'系统减少动态效果取消已开始的页面动效')
+ hostBack()
+ await wait(()=>doc().querySelector('.android-inventory'),'减少动态效果时仍可立即导航')
  await pick('新增物品')
  quickForm=await wait(()=>sheet()?.querySelector('.android-quick-form'),'再次打开快捷草稿')
  quickName=await wait(()=>quickForm.querySelector('[name=name]')?.value==='合成手动新增物品'&&quickForm.querySelector('[name=name]'),'恢复上次草稿')
@@ -529,6 +549,21 @@ try{
  input(stockSearch,'牛奶')
  const openMilk=async()=>{const row=await wait(()=>[...doc().querySelectorAll('.android-stock-row')].find(control=>control.textContent.includes('合成牛奶')),'合成牛奶');row.click();return wait(()=>sheet()?.querySelector('.android-item-summary')&&sheet(),'物品详情')}
  const milkDetail=await openMilk()
+ const stock=Number(milkDetail.querySelector('.android-summary-amount > span').textContent)
+ await pick('补货')
+ await wait(()=>sheet()?.querySelector('.quantity-sheet'),'打开数量页')
+ check(sheet()===milkDetail&&doc().querySelectorAll('dialog[open]').length===1,'补货在同一面板内打开')
+ hostBack()
+ await wait(()=>doc().activeElement?.matches('[data-quantity-action=restock]'),'取消数量返回补货按钮焦点')
+ await pick('补货')
+ await pick('确认补货')
+ const added=await wait(()=>sheet()?.querySelector('.android-quantity-result'),'补货回执在面板内可用')
+ check(sheet()===milkDetail&&added.innerText.includes('剩余 '+(stock+1)),'真实补货回执与新余量同时可见')
+ const undoStock=added.querySelector('button')
+ visibleControl(undoStock,'面板内撤销').click()
+ await wait(()=>sheet()?.querySelector('.android-quantity-result')?.innerText.includes('已撤销')&&
+  Number(sheet().querySelector('.android-summary-amount > span').textContent)===stock,'同一面板中撤销后恢复真实库存')
+ checks.push('补货、撤销及焦点在同一物品面板中连续')
  await pick('移除物品')
  const archiveCopy=await wait(()=>sheet()?.querySelector('.android-item-confirm'),'移除说明')
  check(sheet()===milkDetail&&archiveCopy.textContent.includes('合成牛奶')&&archiveCopy.textContent.includes('可以恢复'),'同一面板核对目标及可恢复说明')
@@ -621,6 +656,14 @@ try{
  await wait(()=>taskRow('合成快捷周期待办')?.querySelector('.completed'),'收到真实完成回执与历史')
  await wait(()=>doc().querySelector('.operation-toast')?.innerText.includes('已完成本次'),'周期完成后列表已刷新')
  check(!doc().querySelector('dialog[open]'),'勾选周期待办不打开长按菜单')
+ mock.failTimeline=true
+ await pick('撤销')
+ await wait(()=>taskRow('合成快捷周期待办')?.querySelector('button.android-check'),'时间线读取失败时实际撤销仍恢复勾选')
+ check(!taskRow('合成快捷周期待办').querySelector('.completed'),'撤销的旧完成记录不会覆盖待办状态')
+ mock.failTimeline=false
+ taskRow('合成快捷周期待办').querySelector('button.android-check').click()
+ await wait(()=>taskRow('合成快捷周期待办')?.querySelector('.completed'),'重新完成周期待办')
+ await wait(()=>doc().querySelector('.operation-toast')?.innerText.includes('已完成本次'),'重新完成产生真实回执')
  const completedMenu=taskRow('合成快捷周期待办').querySelector('.android-task-more')
  visibleControl(completedMenu,'已完成待办的更多按钮').click()
  await wait(()=>doc().querySelector('dialog[open] .android-task-actions'),'已完成待办也可打开操作菜单')

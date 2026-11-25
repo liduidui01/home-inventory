@@ -97,6 +97,7 @@ const text=ref(''),composer=ref<HTMLTextAreaElement>(),pageElement=ref<HTMLEleme
 const attachmentOpen=ref(false),modeOpen=ref(false),expandedInput=ref(false),suggestionsOpen=ref(false),fileInput=ref<HTMLInputElement>(),imageInput=ref<HTMLInputElement>()
 const files=ref<ComposerFile[]>([]),reading=ref(false),composerError=ref('')
 const transcript=ref<HTMLElement>(),following=ref(true)
+let chatFrame=0,resizeComposer=false,followTranscript=false,userScrolled=false
 function rememberComposer(id:string){
  if(text.value||files.value.length)sessionDrafts.set(id,{text:text.value,files:[...files.value]})
  else sessionDrafts.delete(id)
@@ -302,16 +303,32 @@ function scrollLatest(){
 }
 function afterViewportChange(){
  if(!androidChat.value)return
- const follow=following.value
- requestAnimationFrame(()=>{sizeComposer();if(follow)scrollLatest()})
+ resizeComposer=true
+ scheduleChatFrame(true)
 }
+function scheduleChatFrame(follow=false){
+ followTranscript=followTranscript||follow
+ if(chatFrame)return
+ chatFrame=requestAnimationFrame(()=>{
+  chatFrame=0
+  const resize=resizeComposer,follow=followTranscript
+  resizeComposer=followTranscript=false
+  if(!androidChat.value)return
+  if(resize)sizeComposer()
+  if(follow&&following.value&&!userScrolled)scrollLatest()
+  userScrolled=false
+  void markAnswerVisible()
+ })
+}
+function holdTranscript(){userScrolled=true}
+function scrollUp(event:WheelEvent){if(event.deltaY<0)holdTranscript()}
 function readTranscript(){
  const node=transcript.value
  if(node){
   following.value=node.scrollHeight-node.scrollTop-node.clientHeight<=28
   if(current.value)sessionScroll.set(current.value.id,{top:node.scrollTop,following:following.value})
  }
- void markAnswerVisible()
+ if(androidChat.value)scheduleChatFrame();else void markAnswerVisible()
 }
 function chooseSuggestion(value:string){
  suggestionsOpen.value=false
@@ -353,6 +370,7 @@ onBeforeRouteUpdate((to,from)=>props.androidWorkspace&&from.path==='/assistant/c
 onBeforeUnmount(()=>{
  if(current.value)rememberComposer(current.value.id)
  testing.value?.abort();fileBatch++
+ if(chatFrame)cancelAnimationFrame(chatFrame)
  window.removeEventListener('household-focus-assistant',requestComposerFocus)
  window.removeEventListener('household-dismiss-overlay',dismissHistory)
  window.removeEventListener('resize',afterViewportChange)
@@ -360,17 +378,17 @@ onBeforeUnmount(()=>{
  ai.dispose()
 })
 watch(()=>props.mode,(mode,previous)=>{if(!props.androidWorkspace&&mode!==previous&&mode!==taskMode.value)void fresh(mode)})
-watch([text,composer],sizeComposer,{flush:'post'})
+watch([text,composer],afterViewportChange,{flush:'post'})
 watch([transcript,()=>current.value?.id],([node,id])=>{
  if(!node||!id)return
  const saved=sessionScroll.get(id)
  if(saved&&!saved.following){following.value=false;node.scrollTop=saved.top}
  else scrollLatest()
 },{flush:'post'})
-watch([()=>messages.value.length,()=>visibleReviews.value.length,phase,answerText,androidChat],async()=>{
- await nextTick()
+watch([()=>messages.value.length,()=>visibleReviews.value.length,phase,answerText,androidChat],()=>{
+ if(androidChat.value){scheduleChatFrame(true);return}
  if(following.value)scrollLatest()
-})
+},{flush:'post'})
 async function markAnswerVisible(){
  await nextTick()
  if(!answerMessageId.value||!answerText.value)return
@@ -379,7 +397,7 @@ async function markAnswerVisible(){
  const rect=element.getBoundingClientRect(),frame=transcript.getBoundingClientRect()
  if(rect.width>0&&rect.height>0&&rect.bottom>Math.max(0,frame.top)&&rect.top<Math.min(window.innerHeight,frame.bottom))ai.answer.markVisible()
 }
-watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'})
+watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame();else void markAnswerVisible()},{flush:'post'})
 </script>
 
 <template>
@@ -410,7 +428,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
      </div>
     </header>
 
-    <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div ref="transcript" class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="readTranscript">
+    <p v-if="isOrganize" class="organizer-flow-hint">房间与柜层 → 物品 → 按需整理事项和清单 → 核对保存<span>可以跳过，也可以按已答内容提前生成。</span></p><div ref="transcript" class="ai-transcript" role="log" aria-label="家庭助手对话" aria-live="polite" aria-relevant="additions" @scroll.passive="readTranscript" @wheel.passive="scrollUp" @touchmove.passive="holdTranscript">
      <div v-if="!connectionReady||!messages.length" class="ai-empty" :class="{'ai-reconnect':messages.length,'has-welcome-art':!messages.length}">
       <div class="ai-welcome-copy">
       <template v-if="!connectionReady">
@@ -496,7 +514,7 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
   <p v-if="notice" class="ai-notice" role="status">{{notice}}</p>
   <button v-if="!error&&retryInput&&text.trim()===retryInput&&canSubmit" type="button" class="button secondary ai-retry-turn" @click="send">重试此条消息</button>
   <div v-if="pending&&!busy" class="ai-pending" role="status"><p>{{pending.operation?'有一批操作尚待核对。先确认数据库结果，再继续操作或清空聊天。取消会先核对，已执行的操作需另外撤销。':'有一批登记尚待核对。先确认它的结果，再继续登记或清空聊天。'}}</p><button class="button secondary" @click="ai.retryPending()"><RefreshCw :size="16" aria-hidden="true"/>{{pending.operation?'重新核对操作结果':'重新核对登记结果'}}</button></div>
-    <p v-if="phaseText&&!loading" class="ai-status" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
+    <p v-if="phaseText&&!loading" class="ai-status motion-reveal" role="status"><RefreshCw :size="17" class="spin" aria-hidden="true"/>{{phaseText}}</p>
          <AiHouseholdTools v-if="householdPending" :preview="householdPending.preview" :busy="busy" :uncertain="householdPending.confirmed" @confirm="ai.confirmHousehold" @cancel="ai.cancelHouseholdDraft" @check="ai.retryHousehold"/>
     </div>
     <button v-if="!following" type="button" class="android-jump-latest button secondary compact" @click="scrollLatest">回到最新消息</button>
@@ -512,15 +530,17 @@ watch([answerText,answerMessageId],()=>{void markAnswerVisible()},{flush:'post'}
        :placeholder="isSetup?'补充房间、位置或物品…':'想查什么，或记一笔？'" :readonly="busy||(!canSend&&!canAttach)" aria-describedby="ai-message-hint" @keydown="shortcut"/>
       <button v-if="androidChat&&text.length>55" type="button" class="android-icon android-expand-input" aria-label="全屏编辑消息" @click="expandedInput=true"><Maximize2 :size="16" aria-hidden="true"/></button>
       <p v-if="reading||listening" class="ai-composer-note" role="status">{{reading?'正在读取附件…':'正在听写…'}}</p>
-      <p v-if="composerError" class="ai-composer-note field-error" role="alert">{{composerError}}</p>
+      <p v-if="composerError" class="ai-composer-note field-error motion-reveal" role="alert">{{composerError}}</p>
       <div class="ai-composer-actions">
        <button v-if="!isSetup" type="button" class="icon-button ai-composer-icon" aria-label="添加图片或文件" title="添加图片或文件" :disabled="!canAttach||reading" @click="attachmentOpen=true"><Plus :size="22" aria-hidden="true"/></button>
        <button v-if="!isSetup" type="button" class="ai-write-mode" :class="{'android-inline-write':androidChat}" :aria-label="'写入模式：'+(writeMode==='approve'?'先批准':'直接写入')" title="写入模式" :disabled="busy" @click="modeOpen=true"><component :is="writeMode==='approve'?ShieldCheck:Zap" :size="17" aria-hidden="true"/><span>{{writeMode==='approve'?'先批准':'直接写入'}}</span></button>
        <AiModelPicker v-if="!androidChat" :profile="profile" :profiles="config?.profiles||[]" :can-select="canSelectModel" :busy="busy" :apply="ai.selectModel" :refresh-models="ai.refreshModels"/>
        <AiDictation v-if="hasNativeDictation" :key="current?.id??taskMode" v-model="listening" :disabled="busy" @transcript="acceptSpeech" @failure="composerError=$event"/>
        <p id="ai-message-hint" class="sr-only">Ctrl／⌘ + Enter 发送</p>
-       <button v-if="canStop" type="button" class="button primary ai-send-button" aria-label="停止" @click="ai.stop()"><Square :size="16" aria-hidden="true"/></button>
-       <button v-else class="button primary ai-send-button" :disabled="!canSubmit" type="submit" aria-label="发送" title="发送"><ArrowUp :size="21" aria-hidden="true"/></button>
+       <button class="button primary ai-send-button" :class="{'is-stopping':canStop}" :disabled="!canStop&&!canSubmit"
+        :type="canStop?'button':'submit'" :aria-label="canStop?'停止':'发送'" :title="canStop?'停止':'发送'" @click="canStop&&ai.stop()">
+        <Square v-if="canStop" class="motion-icon" :size="16" aria-hidden="true"/><ArrowUp v-else class="motion-icon" :size="21" aria-hidden="true"/>
+       </button>
       </div>
      </div>
     </form>
