@@ -82,6 +82,7 @@ let drag: { id: number; x: number; y: number; delta: number; horizontal: boolean
 let suppressDrawerClick = 0
 let dragFrame = 0
 const dialog = ref<HTMLDialogElement>()
+let panelTrigger: HTMLElement | null = null
 const categoryForm = ref<Category>()
 const categoryNameInput = ref<HTMLInputElement>()
 const categoryError = ref('')
@@ -202,20 +203,31 @@ function rememberDeparture(element?: HTMLElement) {
   if (element?.isConnected) setSurfaceFrame(element, 'retire', readSurfaceFrame(element))
 }
 
-function setPanel(next?: Panel) {
+function setPanel(next?: Panel, opener?: Event) {
   if (panel.value === next) return
+  if (!panel.value && next) {
+    const trigger = opener?.currentTarget ?? document.activeElement
+    panelTrigger = trigger instanceof HTMLElement ? trigger : null
+  }
   if (next === undefined || panel.value === undefined || panelKind(next) !== overlayKind.value) {
     if (panel.value) rememberDeparture(dialog.value)
     const retiring = next && departingPanels.get(panelKind(next))
     resumePanel = retiring && retiring.isConnected ? readSurfaceFrame(retiring) : undefined
   }
   panel.value = next
+  if (!next) {
+    const trigger = panelTrigger
+    panelTrigger = null
+    void nextTick(() => {
+      if (!panel.value && trigger?.getClientRects().length) trigger.focus({ preventScroll: true })
+    })
+  }
 }
 
-function goPanel(next: Panel) {
+function goPanel(next: Panel, opener?: Event) {
   if (editor.value && editorLocked.value) return
   if (panel.value && panel.value !== next) panelHistory.push(panel.value)
-  setPanel(next)
+  setPanel(next, opener)
 }
 
 function closePanels() {
@@ -242,17 +254,23 @@ function preparePanel(element: Element) {
 
 function presentPanel(element: Element) {
   const surface = element as HTMLDialogElement
-  surface.showModal()
+  // Putting the whole document into the native modal's inert state restyles every timeline row.
+  surface.show()
   focusPanel(surface)
+}
+
+function retirePanelContent(element: Element) {
+  retireSurface(element)
+  for (const title of element.querySelectorAll('[id^="panel-title-"]')) title.removeAttribute('id')
 }
 
 function dismissPanel(element: Element) {
   drag = undefined
   cancelAnimationFrame(dragFrame)
-  retireSurface(element)
   const surface = element as HTMLDialogElement
   if (surface.dataset.surface) departingPanels.set(surface.dataset.surface, surface)
   surface.close()
+  retirePanelContent(element)
 }
 
 function clearDepartingPanel(element: Element) {
@@ -289,10 +307,10 @@ function applyFilter(value: string) {
   filter.value = value
 }
 
-function openCalendar() {
+function openCalendar(opener?: Event) {
   if (dayFilter.value) calendarMonth.value = monthOf(dateOnDay(dayFilter.value))
   else calendarMonth.value ??= monthOf(new Date())
-  goPanel('calendar')
+  goPanel('calendar', opener)
 }
 
 function selectDay(day: string) {
@@ -547,10 +565,10 @@ function undoRemovePhoto() {
   changed()
 }
 
-function openPhoto(ids: string[], index: number) {
+function openPhoto(ids: string[], index: number, opener: Event) {
   if (editor.value && editorBlocked.value) return
   viewer.value = { ids: [...ids], index }
-  goPanel('photo')
+  goPanel('photo', opener)
 }
 
 function selectCategory(id: string | null) {
@@ -655,7 +673,7 @@ async function saveCategory() {
     categories.value = [...next, category]
     if (panelHistory[panelHistory.length - 1] === 'choose') selectCategory(category.id)
     else {
-      panel.value = panelHistory.pop()
+      setPanel(panelHistory.pop())
       announce('分类已保存')
     }
   } catch (error) {
@@ -683,7 +701,7 @@ async function confirmCategoryDeletion() {
     if (filter.value === category.id) filter.value = 'all'
     if (editor.value?.categoryId === category.id) editor.value.categoryId = null
     panelHistory.pop() // Skip the form for the deleted category.
-    panel.value = panelHistory.pop()
+    setPanel(panelHistory.pop())
     announce('分类已删除')
   } catch {
     categoryError.value = '没能删除分类，请重试。'
@@ -782,7 +800,22 @@ function handleKey(event: KeyboardEvent) {
   if (event.key === 'Tab' || event.key.startsWith('Arrow')) {
     document.documentElement.removeAttribute('data-pointer-input')
   }
-  if (event.key === 'Escape' && !panel.value) back(event)
+  if (event.defaultPrevented || event.isComposing) return
+  if (event.key === 'Escape') back(event)
+  if (event.key !== 'Tab' || !panel.value || !dialog.value?.open) return
+  const controls = Array.from(dialog.value.querySelectorAll<HTMLElement>(
+    'button, input, textarea, select, a[href], [tabindex]',
+  )).filter(control => control.tabIndex >= 0 && !control.matches(':disabled') && control.getClientRects().length)
+  const active = document.activeElement
+  if (!controls.includes(active as HTMLElement) || active === controls[event.shiftKey ? 0 : controls.length - 1]) {
+    event.preventDefault()
+    controls[event.shiftKey ? controls.length - 1 : 0]?.focus()
+  }
+}
+
+function containPanelFocus(event: FocusEvent) {
+  const surface = dialog.value
+  if (panel.value && surface?.open && !surface.contains(event.target as Node)) focusPanel(surface)
 }
 
 async function syncHostPreferences() {
@@ -808,6 +841,7 @@ onMounted(() => {
   window.visualViewport?.addEventListener('resize', updateVisibleHeight)
   window.addEventListener('shijian-back', back)
   window.addEventListener('keydown', handleKey)
+  window.addEventListener('focusin', containPanelFocus)
   window.addEventListener('pointerdown', markPointerInput, { capture: true, passive: true })
   window.addEventListener('pagehide', flushWhenHidden)
   document.addEventListener('visibilitychange', flushWhenHidden)
@@ -830,6 +864,7 @@ onBeforeUnmount(() => {
   window.visualViewport?.removeEventListener('resize', updateVisibleHeight)
   window.removeEventListener('shijian-back', back)
   window.removeEventListener('keydown', handleKey)
+  window.removeEventListener('focusin', containPanelFocus)
   window.removeEventListener('pointerdown', markPointerInput, true)
   window.removeEventListener('pagehide', flushWhenHidden)
   document.removeEventListener('visibilitychange', flushWhenHidden)
@@ -837,10 +872,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-show="!editor" class="app-shell">
+  <div v-show="!editor" class="app-shell" :aria-hidden="!!panel || undefined">
     <div v-show="workspace === 'memos'" class="workspace-screen">
     <header class="topbar">
-      <button class="icon-button" aria-label="分类" :aria-expanded="panel === 'categories'" @click="goPanel('categories')">
+      <button class="icon-button" aria-label="分类" :aria-expanded="panel === 'categories'" @click="goPanel('categories', $event)">
         <Menu :size="22" aria-hidden="true" />
       </button>
       <div v-if="searching" class="search-field">
@@ -897,7 +932,7 @@ onBeforeUnmount(() => {
           </section>
           <section class="mine-group" aria-labelledby="mine-organize">
             <h2 id="mine-organize">整理</h2>
-            <button class="mine-row" @click="goPanel('manage')" :disabled="!ready || loadError">
+            <button class="mine-row" @click="goPanel('manage', $event)" :disabled="!ready || loadError">
               <SlidersHorizontal :size="23" aria-hidden="true" /><span>管理分类</span><ChevronRight :size="18" aria-hidden="true" />
             </button>
           </section>
@@ -926,7 +961,7 @@ onBeforeUnmount(() => {
   </div>
 
   <Transition name="page" @before-enter="prepareEditor" @before-leave="dismissEditor" @after-leave="forgetEditor">
-  <div v-if="editor" ref="editorShell" class="editor-shell">
+  <div v-if="editor" ref="editorShell" class="editor-shell" :aria-hidden="!!panel || undefined">
     <header class="topbar editor-bar">
       <button class="icon-button" :aria-label="workspace === 'mine' ? '返回我的' : '返回时间线'" :disabled="editorBlocked" @click="exitEditor">
         <ArrowLeft :size="23" aria-hidden="true" />
@@ -940,7 +975,7 @@ onBeforeUnmount(() => {
     <main class="editor-scroll">
       <div class="editor-inner">
         <div class="editor-tools">
-          <button class="category-chip" :disabled="editorBlocked" @click="goPanel('choose')">
+          <button class="category-chip" :disabled="editorBlocked" @click="goPanel('choose', $event)">
             <span class="category-dot" :style="{ '--entry-color': editorCategory?.color }" aria-hidden="true"></span>
             <span>{{ editorCategory?.name ?? '未分类' }}</span>
             <ChevronDown :size="16" aria-hidden="true" />
@@ -959,7 +994,7 @@ onBeforeUnmount(() => {
         ></textarea>
         <ul v-if="editor.photoIds.length" class="editor-photos" aria-label="已选照片">
           <li v-for="(id, index) in editor.photoIds" :key="id">
-            <button class="photo-tile" :disabled="editorBlocked" :aria-label="'查看第 ' + (index + 1) + ' 张照片'" @click="openPhoto(editor.photoIds, index)">
+            <button class="photo-tile" :disabled="editorBlocked" :aria-label="'查看第 ' + (index + 1) + ' 张照片'" @click="openPhoto(editor.photoIds, index, $event)">
               <PhotoView :id="id" :local="pendingPhotos.get(id)?.thumbnail" label="" />
             </button>
             <button
@@ -975,8 +1010,8 @@ onBeforeUnmount(() => {
         <p v-if="processingPhotos" class="draft-hint" role="status">正在保存照片…</p>
         <p v-if="photoNotice" class="form-error" role="alert">{{ photoNotice }}</p>
         <div v-if="isEditing || editorDirty" class="editor-actions">
-          <button v-if="editorDirty" class="text-button" :disabled="editorBlocked" @click="goPanel('discard')">放弃草稿</button>
-          <button v-if="isEditing" class="text-button destructive" :disabled="editorBlocked" @click="goPanel('memo-delete')">
+          <button v-if="editorDirty" class="text-button" :disabled="editorBlocked" @click="goPanel('discard', $event)">放弃草稿</button>
+          <button v-if="isEditing" class="text-button destructive" :disabled="editorBlocked" @click="goPanel('memo-delete', $event)">
             <Trash2 :size="17" aria-hidden="true" />删除备忘
           </button>
         </div>
@@ -986,14 +1021,14 @@ onBeforeUnmount(() => {
 
   </Transition>
   <Transition name="veil">
-    <div v-if="panel" class="panel-veil" aria-hidden="true"></div>
+    <div v-if="panel" class="panel-veil" aria-hidden="true" @click="backPanel"></div>
   </Transition>
   <Transition name="overlay" @before-enter="preparePanel" @enter="presentPanel" @before-leave="dismissPanel" @after-leave="clearDepartingPanel">
   <dialog
     v-if="panel" :key="overlayKind" :data-surface="overlayKind" ref="dialog" class="panel"
     :class="{ drawer: panel === 'categories', 'viewer-panel': panel === 'photo', 'calendar-panel': panel === 'calendar' }"
-    :aria-label="panel === 'photo' ? '照片预览' : panel === 'categories' ? '备忘分类' : undefined"
-    :aria-labelledby="panel !== 'photo' && panel !== 'categories' ? 'panel-title' : undefined"
+    aria-modal="true" :aria-label="panel === 'photo' ? '照片预览' : panel === 'categories' ? '备忘分类' : undefined"
+    :aria-labelledby="panel !== 'photo' && panel !== 'categories' ? 'panel-title-' + panel : undefined"
     @cancel.prevent="backPanel" @click.self="backPanel" @click.capture="prepareDrawerClick"
     @pointerdown="panel === 'categories' && startDrag($event, 'drawer')"
     @pointermove="panel === 'categories' && moveDrag($event)"
@@ -1002,7 +1037,7 @@ onBeforeUnmount(() => {
     @lostpointercapture="panel === 'categories' && endDrag($event)"
     @keydown.left="panel === 'photo' && stepPhoto(-1)" @keydown.right="panel === 'photo' && stepPhoto(1)"
   >
-    <Transition name="replace" @before-leave="retireSurface">
+    <Transition name="replace" @before-leave="retirePanelContent">
     <div v-if="panel === 'categories'" class="panel-content drawer-content">
       <div class="panel-heading">
         <h2>分类</h2>
@@ -1036,7 +1071,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="panel === 'choose'" class="panel-content">
       <div class="panel-heading">
-        <h2 id="panel-title">选择分类</h2>
+        <h2 id="panel-title-choose">选择分类</h2>
         <button class="icon-button" aria-label="关闭选择分类" data-dialog-focus @click="backPanel"><X :size="22" aria-hidden="true" /></button>
       </div>
       <button class="category-row" :aria-pressed="!editor?.categoryId" @click="selectCategory(null)">
@@ -1055,7 +1090,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="panel === 'manage'" class="panel-content">
       <div class="panel-heading">
-        <h2 id="panel-title">管理分类</h2>
+        <h2 id="panel-title-manage">管理分类</h2>
         <button class="icon-button" :aria-label="panelHistory.length ? '返回分类侧栏' : '关闭分类管理'" data-dialog-focus @click="backPanel"><ArrowLeft :size="22" aria-hidden="true" /></button>
       </div>
       <button v-for="category in sortedCategories" :key="category.id" class="category-row" @click="editCategory(category)">
@@ -1067,7 +1102,7 @@ onBeforeUnmount(() => {
 
     <form v-else-if="panel === 'category-edit' && categoryForm" class="panel-content" @submit.prevent="saveCategory">
       <div class="panel-heading">
-        <h2 id="panel-title">{{ categories.some(category => category.id === categoryForm?.id) ? '编辑分类' : '新建分类' }}</h2>
+        <h2 id="panel-title-category-edit">{{ categories.some(category => category.id === categoryForm?.id) ? '编辑分类' : '新建分类' }}</h2>
         <button type="button" class="icon-button" aria-label="返回" :disabled="panelBusy" @click="backPanel"><X :size="22" aria-hidden="true" /></button>
       </div>
       <label class="field-label" for="category-name">分类名称</label>
@@ -1090,7 +1125,7 @@ onBeforeUnmount(() => {
     </form>
 
     <div v-else-if="panel === 'category-delete' && categoryBeingDeleted" class="panel-content confirmation">
-      <h2 id="panel-title">删除「{{ categoryBeingDeleted.name }}」？</h2>
+      <h2 id="panel-title-category-delete">删除「{{ categoryBeingDeleted.name }}」？</h2>
       <p>这个分类的备忘会移到「未分类」。</p>
       <p v-if="categoryError" class="form-error" role="alert">{{ categoryError }}</p>
       <div class="panel-actions">
@@ -1100,7 +1135,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div v-else-if="panel === 'memo-delete' || panel === 'discard'" class="panel-content confirmation">
-      <h2 id="panel-title">{{ panel === 'memo-delete' ? '删除这条备忘？' : '放弃这次修改？' }}</h2>
+      <h2 :id="'panel-title-' + panel">{{ panel === 'memo-delete' ? '删除这条备忘？' : '放弃这次修改？' }}</h2>
       <p>{{ panel === 'memo-delete' ? '正文和附带的照片将从时笺删除。' : '本次未保存的内容将清除。' }}</p>
       <div class="panel-actions">
         <button class="text-button" data-dialog-focus :disabled="panelBusy" @click="backPanel">取消</button>
@@ -1133,7 +1168,7 @@ onBeforeUnmount(() => {
   </dialog>
   </Transition>
   <Transition name="feedback">
-    <div v-if="notice.text" class="notice" @focusin="pauseNoticeDismiss" @focusout="scheduleNoticeDismiss">
+    <div v-if="notice.text" class="notice" :aria-hidden="!!panel || undefined" @focusin="pauseNoticeDismiss" @focusout="scheduleNoticeDismiss">
       <span role="status">{{ notice.text }}</span>
       <button v-if="notice.view" type="button" @click="notice.view">查看</button>
     </div>

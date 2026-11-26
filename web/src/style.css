@@ -527,6 +527,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 
 .panel {
   position: fixed;
+  z-index: 9;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  margin: auto;
   width: calc(100% - 32px);
   max-width: 420px;
   max-height: calc(var(--visible-height, 100%) - 24px);
@@ -540,15 +546,15 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 }
 .panel-veil {
   position: fixed;
-  z-index: 4;
+  z-index: 7;
   top: 0;
   right: 0;
   bottom: 0;
   left: 0;
-  pointer-events: none;
+  touch-action: none;
   background: var(--scrim);
 }
-.panel::backdrop { background: transparent; }
+.panel-veil.veil-leave-active { pointer-events: none; }
 .panel-content { padding: 15px 17px 17px; }
 .panel-heading, .viewer-bar { display: flex; align-items: center; justify-content: space-between; }
 .panel-heading { margin-bottom: 10px; padding-left: 4px; }
@@ -741,7 +747,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .overlay-enter-active { transition: transform var(--travel) var(--settle), opacity var(--change) var(--settle); }
 .overlay-leave-active {
   display: block;
-  z-index: 5;
+  z-index: 8;
   pointer-events: none;
   transition: transform var(--change) var(--depart), opacity var(--change) var(--depart);
 }

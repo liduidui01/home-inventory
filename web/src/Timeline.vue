@@ -8,7 +8,7 @@ import type { Category, Memo } from './store'
 const props = defineProps<{ memos: Memo[]; categories: Category[]; empty: 'search' | 'category' | 'all' | 'day'; showCategory: boolean; hasDraft: boolean }>()
 const emit = defineEmits<{
   edit: [memo: Memo]
-  photo: [ids: string[], index: number]
+  photo: [ids: string[], index: number, opener: MouseEvent]
   resetSearch: []
   clearDay: []
 }>()
@@ -98,7 +98,7 @@ function categoryFor(memo: Memo) {
           <div v-if="memo.photoIds.length" class="entry-photos" :class="{ 'one-photo': memo.photoIds.length === 1 }">
             <button
               v-for="(id, index) in memo.photoIds.slice(0, 3)" :key="id" class="photo-tile"
-              :aria-label="'查看第 ' + (index + 1) + ' 张照片'" @click="emit('photo', memo.photoIds, index)"
+              :aria-label="'查看第 ' + (index + 1) + ' 张照片'" @click="emit('photo', memo.photoIds, index, $event)"
             >
               <PhotoView :id="id" label="" lazy />
               <span v-if="index === 2 && memo.photoIds.length > 3" class="photo-count" aria-hidden="true">

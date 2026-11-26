@@ -151,7 +151,7 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
 <template>
   <div class="panel-content memo-calendar">
     <div class="panel-heading calendar-heading">
-      <h2 id="panel-title"><CalendarDays :size="20" aria-hidden="true" />日历</h2>
+      <h2 id="panel-title-calendar"><CalendarDays :size="20" aria-hidden="true" />日历</h2>
       <button type="button" class="icon-button" aria-label="关闭日历" data-dialog-focus @click="emit('close')">
         <X :size="22" aria-hidden="true" />
       </button>

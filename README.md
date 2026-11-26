@@ -23,7 +23,7 @@ Android 构建使用 JDK 21、Android SDK 36、build-tools 36.0.0 及已缓存�
 
 ~~~sh
 python3 scripts/build-android.py --lint
-python3 scripts/archive-source.py shijian-v1.1.0
+python3 scripts/archive-source.py shijian-v1.1.1
 ~~~
 
 新工作树可复用同级 home-inventory 的本机工具链与签名输入。也可用 --toolchain 和 --signing-dir 指定对应目录。签名目录中的 release.p12 和 password.txt 只在本机构建时读取。用 --debug 构建调试包进行 WebView 检查。
