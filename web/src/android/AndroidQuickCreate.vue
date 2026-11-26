@@ -13,13 +13,14 @@ import {load,messageOf} from '../store'
 const props=defineProps<{kind:'item'|'reminder';date:string}>()
 const emit=defineEmits<{close:[];saved:[result:{id:number;date:string;receipt:UiReceipt}]}>()
 const reminder=props.kind==='reminder'
-const form=reactive(reminderForm())
+const date=reminder&&validDate(props.date)?props.date:''
+const form=reactive({...reminderForm(),due_date:date})
 const saving=ref(false),closing=ref(false),error=ref('')
 const busy=computed(()=>saving.value||uiBusy.value||closing.value)
 const values=computed(()=>reminder?{...form}:{name:form.name,quantity:1,unit:'件'})
 const initial=JSON.stringify(form)
 const draft=useFormDraft(props.kind,ref(true),()=>({...form}),payload=>Object.assign(form,payload),'quick')
-const opening=draft.begin()
+const opening=draft.begin(undefined,undefined,reminder?payload=>payload.due_date===date:undefined)
 let finished=false
 
 async function finish(receipt:UiReceipt){
@@ -78,9 +79,9 @@ async function save(){
 <style scoped>
 .android-quick-form fieldset {display:grid;gap:12px;min-width:0;padding:0;margin:0;border:0;}
 .android-quick-form :deep(label) {display:grid;gap:5px;min-width:0;font-size:.9rem;font-weight:600;}
-.android-quick-form :deep(:is(input,select,textarea)) {
+.android-quick-form :deep(input),.android-quick-form :deep(textarea) {
  box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:8px 11px;font-size:16px;font-weight:400;
- color:var(--android-ink);background:var(--field);border:1px solid var(--android-rule);border-radius:10px;
+ color:var(--android-ink);
 }
 .android-quick-form footer .button {min-width:96px;min-height:44px;}
 </style>

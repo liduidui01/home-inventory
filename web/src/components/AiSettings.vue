@@ -501,9 +501,6 @@ onBeforeUnmount(()=>{closed=true;testing.value?.abort();window.removeEventListen
  width: 100%;
  min-height: var(--relay-control);
  padding: 8px 12px;
- border: 1px solid var(--line-strong);
- border-radius: var(--control-radius);
- background: var(--surface);
  color: var(--ink);
  font-family: inherit;
  font-size: var(--relay-control-type);

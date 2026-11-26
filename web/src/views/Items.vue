@@ -372,7 +372,7 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
 .inventory-toolbar{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin:12px 0}
 .inventory-sort-field{display:flex;width:146px;max-width:100%;min-width:0;margin:0}
 
-.inventory-sort-field select{width:100%;min-width:0;min-height:44px;border:1px solid var(--line-strong);border-radius:var(--control-radius);background:var(--surface);color:var(--ink);padding:0 12px;font:inherit;line-height:normal}
+.inventory-sort-field select{width:100%;min-width:0;min-height:44px;padding:0 12px;font:inherit;line-height:normal}
 .inventory-display-actions,.inventory-extra-actions{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
 .inventory-extra-actions{margin-left:auto}
 .inventory-toolbar .button{min-height:44px;white-space:normal;overflow-wrap:anywhere}

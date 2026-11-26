@@ -27,7 +27,7 @@ const active=(path:string)=>route.path===path||route.path.startsWith(path+'/')
 const currentTab=computed(()=>tabs.find(tab=>active(tab.path)))
 const tabIndex=computed(()=>tabs.findIndex(tab=>active(tab.path)))
 const assistantCreateReady=ref(false)
-const quickCreate=ref<'item'|'reminder'>()
+const quickCreate=ref<{kind:'item'|'reminder';date:string}>()
 watch(uiPending,(request,previous)=>{
  const receipt=uiReceipt.value
  if(!request&&previous&&!quickCreate.value&&receipt?.request_id===previous.request_id&&receipt.status==='committed')
@@ -36,7 +36,8 @@ watch(uiPending,(request,previous)=>{
 const calendar=ref<{date:string;range:'day'|'week'}>()
 const selectedDate=computed(()=>calendar.value?.date||(validDate(route.query.date)?route.query.date:state.value.today||today()))
 const savedTask=ref<{date:string;requestId:string}>()
-const showSavedTask=computed(()=>route.path==='/reminders'&&savedTask.value?.date&&savedTask.value.date!==selectedDate.value&&uiReceipt.value?.request_id===savedTask.value.requestId)
+const showSavedTask=computed(()=>route.path==='/reminders'&&savedTask.value?.date&&savedTask.value.date!==selectedDate.value&&
+ uiReceipt.value?.status==='committed'&&uiReceipt.value.request_id===savedTask.value.requestId)
 const savedItem=ref<{id:number;requestId:string}>()
 const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiReceipt.value?.request_id===savedItem.value.requestId)
 const createDisabled=computed(()=>!ready.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
@@ -46,11 +47,11 @@ function create(){
  if(createDisabled.value||quickCreate.value)return
  const path=currentTab.value?.path
  if(path==='/assistant'){void router.push({path:'/assistant/chat',query:{fresh:'1'}});return}
- if(path==='/reminders')quickCreate.value='reminder'
- if(path==='/items')quickCreate.value='item'
+ if(path==='/reminders')quickCreate.value={kind:'reminder',date:selectedDate.value}
+ if(path==='/items')quickCreate.value={kind:'item',date:''}
 }
 function created({id,date,receipt}:{id:number;date:string;receipt:UiReceipt}){
- const kind=quickCreate.value
+ const kind=quickCreate.value?.kind
  if(!kind)return
  quickCreate.value=undefined
  if(kind==='item'){
@@ -96,7 +97,7 @@ function back(){backAndroidPage(router,'/reminders')}
     <button v-if="loadError" type="button" class="android-note android-retry" :disabled="refreshing" @click="load">读取失败，点击重试</button>
     <RouterView v-slot="{ Component }">
      <KeepAlive include="AndroidToday,AndroidItems,AiDaily">
-      <component :is="Component" @android-create-ready="assistantCreateReady=$event" @android-create-item="create" @android-task-saved="savedTask=$event" @android-calendar-context="calendar=$event"/>
+      <component :is="Component" @android-create-ready="assistantCreateReady=$event" @android-create-item="create" @task-saved="savedTask=$event" @android-calendar-context="calendar=$event"/>
      </KeepAlive>
     </RouterView>
    </template>
@@ -109,7 +110,7 @@ function back(){backAndroidPage(router,'/reminders')}
    </nav>
    <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create"><Plus :size="26" aria-hidden="true"/></button>
   </div>
-  <Transition name="panel"><AndroidQuickCreate v-if="quickCreate" :kind="quickCreate" :date="selectedDate" @close="quickCreate=undefined" @saved="created"/></Transition>
+  <Transition name="panel"><AndroidQuickCreate v-if="quickCreate" :kind="quickCreate.kind" :date="quickCreate.date" @close="quickCreate=undefined" @saved="created"/></Transition>
   <ConfirmationHost/>
   <ActionFeedback>
    <template #success-action>

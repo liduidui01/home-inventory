@@ -6,7 +6,7 @@ import {localDateText,monthCells,monthMove,validDate} from '../lib/calendar'
 import Modal from './Modal.vue'
 
 defineOptions({inheritAttrs:false})
-const props=withDefaults(defineProps<{label:string;type?:'date'|'time';required?:boolean;disabled?:boolean;startDate?:string;blankTime?:boolean}>(),{type:'date'})
+const props=withDefaults(defineProps<{label:string;type?:'date'|'time';required?:boolean;disabled?:boolean;startDate?:string;blankTime?:boolean;inlineLabel?:boolean}>(),{type:'date'})
 const model=defineModel<string>({required:true})
 const open=ref(false),manual=ref(false),month=ref(''),selected=ref('')
 const year=ref(''),monthNumber=ref(''),day=ref(''),hours=ref(''),minutes=ref('')
@@ -42,7 +42,8 @@ function choose(next:string){model.value=next;open.value=false}
 <template>
  <template v-if="isAndroid">
   <button v-bind="$attrs" type="button" class="android-field-trigger" aria-haspopup="dialog" :aria-expanded="open" :aria-label="display?`${label}，${display}`:label" :disabled="disabled" @click="show">
-   <span>{{display||'选择'+label}}</span><component :is="type==='date'?CalendarDays:Clock3" :size="18" aria-hidden="true"/>
+   <span v-if="inlineLabel" class="date-field-caption"><span>{{label}}</span><span>{{display||'未安排'}}</span></span>
+   <span v-else>{{display||'选择'+label}}</span><component :is="type==='date'?CalendarDays:Clock3" :size="18" aria-hidden="true"/>
   </button>
   <Teleport to="body">
    <Transition name="panel"><Modal v-if="open" :title="label" :show-pending="false" @close="open=false">
@@ -83,3 +84,8 @@ function choose(next:string){model.value=next;open.value=false}
  </template>
  <input v-else v-bind="$attrs" v-model="model" :type="type" :required="required" :disabled="disabled"/>
 </template>
+
+<style scoped>
+.date-field-caption{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:12px}
+.date-field-caption span:last-child{color:var(--muted);font-weight:400}
+</style>

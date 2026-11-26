@@ -204,7 +204,7 @@ namespace HomeInventory.Desktop
             if (op == "pair") return Pair(deviceId, body);
             var credentials = SyncJson.Map("id", deviceId, "secret", SyncJson.Text(request, "secret"));
             var device = SyncJson.Object(php.Call("authenticate", credentials));
-            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4, 5 }, "schema", 5, "app_version", "1.17.0", "max_frame", SyncJson.Limit);
+            if (op == "capabilities") return SyncJson.Map("snapshot_versions", new int[] { 1, 2, 3, 4, 5 }, "schema", 5, "app_version", "1.17.1", "max_frame", SyncJson.Limit);
             if (op == "pull")
             {
                 long version = SyncJson.Number(body, "snapshot_version");

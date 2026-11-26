@@ -168,7 +168,7 @@ async function refresh(){
 .ai-model-toggle:hover,.ai-model-toggle[aria-expanded=true]{background:var(--surface-muted)}
 .ai-model-panel{position:absolute;z-index:12;bottom:calc(100% + 8px);left:0;display:grid;gap:10px;width:min(340px,calc(100vw - 60px));max-height:min(360px,var(--ai-model-panel-height));overflow-y:auto;padding:16px;border:1px solid var(--line);border-radius:18px;background:var(--surface);box-shadow:0 10px 30px var(--panel-shadow)}
 .ai-model-panel label{display:grid;gap:4px;min-width:0;font-size:13px;font-weight:600}
-.ai-model-panel select{width:100%;min-width:0;min-height:44px;padding:8px 10px;border:1px solid var(--line-strong);border-radius:9px;color:var(--ink);background:var(--surface);font-size:14px}
+.ai-model-panel select{width:100%;min-width:0;min-height:44px;padding:8px 10px;font-size:14px}
 .ai-model-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px}
 .ai-model-row .ai-model-refresh{width:44px;height:44px;color:var(--green-dark)}
 .ai-model-panel p{margin:0;font-size:13px;color:var(--muted)}
@@ -180,7 +180,6 @@ async function refresh(){
 .android-model-service{margin-bottom:8px;background:var(--android-surface)}
 .android-model-service small{margin:0 0 2px}
 .android-model-search{margin:0 0 8px}
-.android-model-search input{border:0!important;background:transparent!important}
 .android-model-note{margin:8px 12px;font-size:.875rem}
 .android-app .android-model-sheet .android-model-footer{display:grid;grid-template-columns:minmax(0,1fr);padding-top:4px;gap:0}
 .android-model-footer>div{display:flex;flex-wrap:wrap;justify-content:space-between}

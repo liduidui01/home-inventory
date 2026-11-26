@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Archive,ArrowDown,ArrowDownUp,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
+import {Archive,ArrowDown,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
 import {api,load,loadError,messageOf,reloadAfterExternalChange,state} from '../store'
 import {validDate} from '../lib/calendar'
 import {matchesItem,matchesText} from '../lib/search'
@@ -282,10 +282,10 @@ function modified(row:Item){
   <header class="android-topbar">
    <h1>物品</h1>
    <div class="android-tools">
-    <button ref="searchToggle" class="android-icon" type="button" :aria-label="showSearch?'收起搜索':'搜索物品'" :aria-expanded="showSearch" @click="toggleSearch"><Search :size="21"/></button>
-    <button class="android-icon" type="button" aria-label="切换物品视图" @click="editView"><ArrowDownUp :size="20"/></button>
-    <button class="android-icon" type="button" aria-label="筛选物品" @click="openFilter()"><SlidersHorizontal :size="20"/></button>
-    <RouterLink class="android-icon" to="/settings" aria-label="设置"><Settings2 :size="21"/></RouterLink>
+    <RouterLink class="android-icon" to="/settings" aria-label="设置"><Settings2 :size="21" aria-hidden="true"/></RouterLink>
+    <button ref="searchToggle" class="android-icon" type="button" :aria-label="showSearch?'收起搜索':'搜索物品'" :aria-expanded="showSearch" @click="toggleSearch"><Search :size="21" aria-hidden="true"/></button>
+    <button class="android-icon" type="button" aria-label="筛选物品" aria-haspopup="dialog" :aria-expanded="chooser==='filters'" @click="openFilter()"><SlidersHorizontal :size="20" aria-hidden="true"/></button>
+    <button class="android-icon" type="button" aria-label="切换物品视图" title="视图模式" aria-haspopup="dialog" :aria-expanded="chooser==='view'" @click="editView"><component :is="mode==='purchase'?GitCommitVertical:LayoutList" :size="21" aria-hidden="true"/></button>
    </div>
   </header>
   <div v-if="showSearch" class="android-search motion-reveal">

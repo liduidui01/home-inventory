@@ -32,9 +32,22 @@ export function useFormDraft<T>(kind:'item'|'reminder'|'list',opened:Ref<boolean
  const restored=ref(false),error=ref(''),conflict=ref(false),conflictMessage=ref(''),context=ref<UiContext|null>(null)
  let key='',target:number|null=null,base='',initial:T,pendingDraft:Draft|undefined,timer:ReturnType<typeof setTimeout>|undefined,token=0,saved=false
  const clone=(v:T)=>JSON.parse(JSON.stringify(v)) as T
- async function begin(id?:number,record?:unknown){
+ async function begin(id?:number,record?:unknown,acceptsDraft?:(payload:T)=>boolean){
   const n=++token;clearTimeout(timer);saved=false;key='';target=id??null;base=entitySignature(record);initial=clone(get());restored.value=false;conflict.value=false;error.value='';context.value=null;pendingDraft=undefined
-  try{const c=await getUiContext();if(n!==token||!opened.value)return;context.value=c;key=c.generation+':'+kind+':'+(id??'new')+(variant?':'+variant:'');const entry=await request<Draft|undefined>('readonly',s=>s.get(key));if(n!==token||!opened.value)return;if(entry){pendingDraft=entry;if(entry.base===base&&JSON.stringify(get())===JSON.stringify(initial)){set(clone(entry.payload as T));restored.value=true}else{conflict.value=true;conflictMessage.value=entry.base!==base?'原记录已有更新。':'找到本机草稿，当前输入已保留。'}}}
+  try{
+   const c=await getUiContext()
+   if(n!==token||!opened.value)return
+   context.value=c;key=c.generation+':'+kind+':'+(id??'new')+(variant?':'+variant:'')
+   const entry=await request<Draft|undefined>('readonly',s=>s.get(key))
+   if(n!==token||!opened.value||!entry)return
+   pendingDraft=entry
+   const payload=clone(entry.payload as T)
+   if(entry.base!==base)conflictMessage.value='原记录已有更新。'
+   else if(JSON.stringify(get())!==JSON.stringify(initial))conflictMessage.value='找到本机草稿，当前输入已保留。'
+   else if(acceptsDraft&&!acceptsDraft(payload))conflictMessage.value='上次草稿的日期不同。'
+   else{set(payload);restored.value=true;return}
+   conflict.value=true
+  }
   catch{error.value='本机草稿暂时不可用，关闭前会询问是否放弃修改。'}
  }
  async function flush(){clearTimeout(timer);if(!key||saved)return false;const payload=clone(get());try{if(JSON.stringify(payload)===JSON.stringify(initial)&&!restored.value)return true;await request('readwrite',s=>s.put({key,generation:context.value!.generation,kind,target,title:String((payload as Record<string,unknown>).name||(payload as Record<string,unknown>).form&&(payload as {form:{name:string}}).form.name||({item:'物品',reminder:'事项',list:'清单'}[kind])),payload,base,updated:Date.now()}));error.value='';return true}catch{error.value='草稿未能保存到本机，离开前请保存或保留此页面。';return false}}

@@ -95,6 +95,25 @@ JAVASCRIPT = r'''
     const restored=(await getState()).items;
     check(restored.length===1&&restored[0].name==='桌面合成旅行杯','desktop JSON file picker restores the previously saved complete backup');
     check(true,'embedded JavaScript remains usable after native file selections and downloads');
+
+    document.querySelector('.main-nav a[href="/reminders"]').click();
+    await wait(()=>button('日历'),'Desktop calendar entry is missing');
+    button('日历').click();
+    await wait(()=>document.querySelector('.calendar-day[aria-pressed="false"]'),'Calendar dates did not render');
+    const day=document.querySelector('.calendar-day[aria-pressed="false"]');
+    const chosen=day.getAttribute('aria-label').slice(0,10);
+    day.click();
+    document.querySelector('.page-add').click();
+    await wait(()=>document.querySelector('dialog[open] [name="due_date"]'),'Calendar add form did not open');
+    check(document.querySelector('dialog[open] [name="due_date"]').value===chosen,'creating a reminder uses the day selected in the real calendar');
+    const name=document.querySelector('dialog[open] [name="name"]');
+    name.focus();
+    const focusStyle=getComputedStyle(name);
+    check(focusStyle.outlineStyle==='none'&&focusStyle.borderTopWidth==='0px'&&focusStyle.boxShadow.includes('inset'),'embedded renderer uses a subtle underline on input focus');
+    field('name','桌面合成日历待办');
+    document.querySelector('dialog[open] form').requestSubmit();
+    await wait(()=>document.querySelector('.calendar-detail li')?.textContent.includes('桌面合成日历待办'),'The new reminder did not appear on its selected calendar date');
+    check((await getState()).reminders.some(row=>row.name==='桌面合成日历待办'&&row.due_date===chosen&&row.reminder_time===''),'calendar quick creation persists the date without adding a time');
   } catch(error) { result.error=String(error.stack||error); }
   finally { result.done=true; }
 })();

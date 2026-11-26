@@ -108,7 +108,7 @@ watch(()=>route.fullPath,()=>{
 })
 watch([active,selected,scope],([visible,date,range])=>{
  if(visible)emit('android-calendar-context',{date,range})
-},{immediate:true})
+},{immediate:true,flush:'sync'})
 
 async function loadRecords(){
  const token=++recordRequest

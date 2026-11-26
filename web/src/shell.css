@@ -20,7 +20,7 @@
 }
 .android-no-flex-gap .view-tabs>.button,.android-no-flex-gap .calendar-navigation>.button,.android-no-flex-gap .list-pagination button{margin:3px}
 
-.section-tabs{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface)}
+.section-tabs{display:flex;width:fit-content;max-width:100%;flex-wrap:wrap;gap:4px}
 .section-tabs button{min-height:44px;padding:5px 11px;border:0;border-radius:8px;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}
 .section-tabs button:hover:not(:disabled){background:var(--surface-muted);color:var(--ink)}
 .section-tabs button[aria-pressed=true]{background:var(--green-soft);color:var(--green-dark);font-weight:600}

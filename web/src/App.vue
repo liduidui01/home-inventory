@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,watch} from 'vue'
+import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {useRoute,useRouter,type LocationQueryRaw} from 'vue-router'
 import {Home,Boxes,CalendarCheck2,ListChecks,MessageSquareText,Settings,Plus,ArrowLeft,RefreshCw,AlertCircle} from 'lucide-vue-next'
 import {startInsights} from './ai/insights'
@@ -8,6 +8,8 @@ import {isAndroid} from './platform'
 import {installAndroidInteraction} from './lib/android-interaction'
 import ConfirmationHost from './components/ConfirmationHost.vue'
 import {vStateMotion} from './lib/state-motion'
+import {localDateText} from './lib/calendar'
+import {uiReceipt} from './lib/ui-actions'
 import ActionFeedback from './components/ActionFeedback.vue'
 import appIcon from './assets/home-inventory-icon.png'
 const route=useRoute(),router=useRouter()
@@ -16,12 +18,19 @@ const nav=[{to:'/assistant',label:'AI 助手',icon:MessageSquareText},{to:'/home
 const mobileNav=isAndroid?[nav[1]!,nav[2]!,{...nav[0]!,label:'助手'},nav[3]!,nav[4]!]:nav
 const isPrimary=computed(()=>nav.some(n=>n.to===route.path))
 const addLabel=computed(()=>route.path==='/reminders'?'新增待办':route.path==='/lists'?'新建清单':'新增物品')
+const calendarDate=ref(''),savedTask=ref<{date:string;requestId:string}>()
+const showSavedTask=computed(()=>route.path==='/reminders'&&route.query.view==='calendar'&&savedTask.value?.date&&
+ (savedTask.value.date!==(route.query.date||localDateText())||route.query.mode==='purchase')&&
+ uiReceipt.value?.status==='committed'&&uiReceipt.value.request_id===savedTask.value.requestId)
 function skipToMain(){document.getElementById('main-content')?.focus()}
 
 function add(){
  const path=route.path.startsWith('/reminders')?'/reminders':route.path.startsWith('/lists')?'/lists':'/items'
  const query:LocationQueryRaw={...(route.path===path?route.query:{}),add:'1'}
- if(path==='/reminders'){delete query.focus;delete query.edit}
+ if(path==='/reminders'){
+  delete query.focus;delete query.edit
+  if(query.view==='calendar'&&calendarDate.value)query.date=calendarDate.value
+ }
  void router.push({path,query})
 }
 function back(){
@@ -87,7 +96,7 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     <div v-if="loadError" class="action-message action-error refresh-error" role="alert">
      <span>刷新失败，仍显示上次读取的数据。{{loadError}}</span><button class="button secondary" :disabled="refreshing" @click="load">重试</button>
     </div>
-    <RouterView/>
+    <RouterView @task-saved="savedTask=$event" @calendar-selected="calendarDate=$event"/>
    </template>
   </main>
   <nav class="mobile-bottom-nav" aria-label="主导航">
@@ -95,6 +104,10 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     <component :is="n.icon" :size="23" aria-hidden="true"/><span>{{n.label}}</span>
    </RouterLink>
   </nav>
-  <ConfirmationHost/><ActionFeedback/>
+  <ConfirmationHost/><ActionFeedback>
+   <template #success-action>
+    <RouterLink v-if="showSavedTask&&savedTask" class="button secondary" :to="{path:'/reminders',query:{...route.query,date:savedTask.date,mode:'due',calendar_page:undefined}}">查看待办</RouterLink>
+   </template>
+  </ActionFeedback>
  </div>
 </template>

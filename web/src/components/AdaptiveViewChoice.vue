@@ -21,8 +21,8 @@ function change(event:Event){
 </template>
 <style scoped>
 .inventory-view-choice{position:relative;display:block;min-width:0;width:170px;max-width:100%}
-.inventory-view-choice select{display:block;appearance:none;-webkit-appearance:none;width:100%;min-width:0;min-height:var(--control-height);padding:10px 40px;border:1px solid var(--line-strong);border-radius:var(--control-radius);background:var(--surface);color:var(--ink);font:inherit;font-size:var(--control-font-size);font-weight:600;line-height:22px;cursor:pointer}
-.inventory-view-choice select:hover:not(:disabled){border-color:var(--green);background:var(--surface-muted)}
+.inventory-view-choice select{display:block;appearance:none;-webkit-appearance:none;width:100%;min-width:0;min-height:var(--control-height);padding:10px 40px;font:inherit;font-size:var(--control-font-size);font-weight:600;line-height:22px;cursor:pointer}
+.inventory-view-choice select:hover:not(:disabled){background:var(--surface-muted)}
 .inventory-view-choice select:disabled{opacity:.48;cursor:not-allowed}
 .view-choice-icon,.view-choice-arrow{position:absolute;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--ink)}
 .view-choice-icon{left:13px}.view-choice-arrow{right:13px}

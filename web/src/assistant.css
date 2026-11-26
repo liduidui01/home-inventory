@@ -28,7 +28,6 @@
 .ai-assistant-page .ai-composer{flex-shrink:0;border-top:1px solid var(--line);padding:12px 20px 16px;background:var(--surface);z-index:2}
 .ai-assistant-page .ai-composer>label{color:var(--muted);font-weight:400;font-size:12px;margin:0 0 8px}
 .ai-assistant-page .ai-composer textarea{height:72px;min-height:64px;max-height:132px;resize:none;border-radius:10px;padding:10px 12px;background:var(--surface-muted);font-size:15px;line-height:1.7}
-.ai-assistant-page .ai-composer textarea:focus{background:var(--surface);border-color:var(--green)}
 .ai-assistant-page .ai-composer-actions{align-items:center;margin-top:8px;gap:10px}.ai-assistant-page .ai-composer-actions>p{font-size:12px;line-height:1.7}.ai-assistant-page .ai-composer-actions>p>span{font-size:12px}
 .ai-assistant-page .ai-composer-actions>.button{border-radius:8px;min-height:44px;min-width:84px}
 .ai-assistant-page .ai-receipt{border-radius:10px;background:var(--surface-muted);padding:16px 18px}.ai-assistant-page .ai-receipt-heading small{font-size:12px}
@@ -84,16 +83,14 @@
 .ai-welcome-art,.ai-availability-image{display:block;width:100%;height:auto;min-width:0;aspect-ratio:1.65;object-fit:contain;padding:8px;border-radius:var(--illustration-radius);background:var(--illustration-surface)}
 .ai-assistant-page .ai-availability-image{max-width:200px;margin-left:auto;align-self:center}
 .ai-assistant-page .ai-query-shortcuts{margin:14px 0 0;gap:7px}
-.ai-assistant-page .ai-query-shortcuts button{display:inline-flex;align-items:center;gap:7px;width:auto;min-height:44px;padding:7px 10px;margin:0;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface);font-size:13px;color:var(--ink);text-align:left}
+.ai-assistant-page .ai-query-shortcuts button{display:inline-flex;align-items:center;gap:7px;width:auto;min-height:44px;padding:7px 10px;margin:0;border:0;border-radius:var(--control-radius);background:var(--field);font-size:13px;color:var(--ink);text-align:left}
 .ai-assistant-page .ai-query-shortcuts button:hover:not(:disabled){background:var(--green-soft);color:var(--green-dark)}
 .ai-assistant-page .ai-query-shortcuts svg{flex-shrink:0;color:var(--green-dark);stroke-width:1.75}
 .ai-assistant-page .ai-availability{border:1px solid var(--line);border-radius:var(--radius);background:var(--surface)}
 .ai-assistant-page .ai-availability h2{font-size:18px;margin:0}
 .ai-assistant-page .ai-composer{padding:0 16px 14px;border:0}
-.ai-assistant-page .ai-composer-frame{max-width:800px;margin:0 auto;padding:8px 10px 6px;border:1px solid var(--line-strong);border-radius:22px;background:var(--surface);box-shadow:var(--shadow-soft)}
-.ai-assistant-page .ai-composer-frame:focus-within{border-color:var(--focus);box-shadow:0 0 0 2px var(--green-soft)}
-.ai-assistant-page .ai-composer-frame textarea{min-height:48px;height:56px;padding:7px 8px;margin:0;background:var(--surface);border:0;vertical-align:middle}
-.ai-assistant-page .ai-composer-frame textarea:focus-visible{outline-offset:-2px}
+.ai-assistant-page .ai-composer-frame{max-width:800px;margin:0 auto;padding:8px 10px 6px;border-radius:22px;background:var(--field)}
+.ai-assistant-page .ai-composer-frame textarea{min-height:48px;height:56px;padding:7px 8px;margin:0;background:transparent;border:0;vertical-align:middle}
 .ai-assistant-page .ai-composer-actions{margin-top:4px;gap:6px}
 .ai-assistant-page .ai-composer-actions .ai-send-hint{margin:0 8px 0 0}
 .ai-assistant-page .ai-composer-actions .ai-model-toggle{padding-left:8px}

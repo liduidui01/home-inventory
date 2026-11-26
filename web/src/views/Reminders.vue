@@ -5,6 +5,7 @@ import {compareReminders,moveReminder,reminderForm} from "../lib/reminders"
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
 import {rememberReminderView,takeReminderView} from '../lib/reminder-view'
+import {localDateText,validDate} from '../lib/calendar'
 import RestockControl from '../components/RestockControl.vue'
 import ItemCalendar from '../components/ItemCalendar.vue'
 import {confirmAction} from '../lib/confirm'
@@ -20,11 +21,13 @@ import {useFormDraft,saveUiForm} from '../lib/drafts'
 import {matchesText} from '../lib/search'
 import {runUiAction,uiMessage,uiBusy,uiPending,uiReceipt,matchesUiForm} from '../lib/ui-actions'
 const props=defineProps<{androidEditor?:boolean}>()
-const emit=defineEmits<{'android-task-saved':[result:{date:string;requestId:string}]}>()
+const emit=defineEmits<{'task-saved':[result:{date:string;requestId:string}];'calendar-selected':[date:string]}>()
 const route=useRoute(),router=useRouter(),restored=takeReminderView(route.fullPath)
 const query=ref(restored?.query??''),completed=ref(restored?.completed??false),show=ref(false),editing=ref<Reminder>(),busy=ref(false),error=ref(''),formError=ref('')
 const message=useSuccessMessage()
 const calendarView=computed(()=>route.query.view==='calendar')
+const calendarDate=ref(''),preferredDate=ref<string>()
+function selectCalendarDate(date:string){calendarDate.value=date;emit('calendar-selected',date)}
 function changeView(calendar:boolean,keepFocus=false){
  const next={...route.query}
  if(calendar)next.view='calendar';else delete next.view
@@ -88,11 +91,20 @@ const draft=useFormDraft('reminder',show,()=>({...form}),payload=>Object.assign(
 watch(uiPending,async(value,previous)=>{
  const receipt=uiReceipt.value
  if(value||previous?.action!=='save_reminder'||!show.value||busy.value||!matchesUiForm(previous,'reminder',editing.value?.id,{...form})||receipt?.request_id!==previous.request_id||receipt.status!=='committed')return
- if(props.androidEditor)emit('android-task-saved',{date:form.due_date,requestId:receipt.request_id})
+ if(props.androidEditor||calendarView.value)emit('task-saved',{date:form.due_date,requestId:receipt.request_id})
  show.value=false;await draft.discard();void clearFormRoute()
 })
 let initial='',formSession=0,closingForm=false
-function open(r?:Reminder){formSession++;editing.value=r;formError.value='';Object.assign(form,reminderForm(r));initial=JSON.stringify(form);show.value=true;void draft.begin(r?.id,r)}
+function open(r?:Reminder){
+ formSession++;editing.value=r;formError.value=''
+ const routeDate=validDate(route.query.date)?route.query.date:undefined
+ const selected=calendarView.value?(calendarDate.value||routeDate||localDateText()):undefined
+ preferredDate.value=selected??routeDate
+ Object.assign(form,reminderForm(r))
+ if(!r&&selected)form.due_date=selected
+ initial=JSON.stringify(form);show.value=true
+ void draft.begin(r?.id,r,!r&&selected?payload=>payload.due_date===selected:undefined)
+}
 async function close(){if(busy.value||closingForm)return;const session=formSession;closingForm=true;try{if(JSON.stringify(form)!==initial&&!await draft.flush()&&!await confirmAction({title:'草稿未能保存',message:'离开会丢失本次输入。',confirmText:'放弃修改',danger:true}))return;if(session!==formSession)return;show.value=false;await clearFormRoute()}finally{closingForm=false}}
 async function clearFormRoute(){if(props.androidEditor){const {edit:_edit,...query}=route.query;await router.replace({path:'/reminders',query});return}if(route.query.add||route.query.edit){const q={...route.query};delete q.add;delete q.edit;await router.replace({path:route.path,query:q})}}
 let formRoute=''
@@ -125,7 +137,7 @@ async function save(){
  let saved=false
  try{
   const receipt=await saveUiForm('reminder',editing.value?.id,{...form},editing.value,draft.context.value?.generation)
-  if(props.androidEditor)emit('android-task-saved',{date:form.due_date,requestId:receipt.request_id})
+  if(props.androidEditor||calendarView.value)emit('task-saved',{date:form.due_date,requestId:receipt.request_id})
   await draft.discard();show.value=false;uiMessage.value=editing.value?'待办已保存':'待办已新增';saved=true
  }catch(e){formError.value=messageOf(e)}finally{busy.value=false}
  if(saved)await clearFormRoute()
@@ -168,7 +180,7 @@ async function remove(task:Reminder){
    <MessageSquareText :size="17" aria-hidden="true"/>让助手安排
   </RouterLink>
  </div>
- <ItemCalendar v-if="calendarView" @edit-reminder="editCalendarReminder"/>
+ <ItemCalendar v-if="calendarView" @select-date="selectCalendarDate" @edit-reminder="editCalendarReminder"/>
  <template v-else>
   <div class="reminder-filters">
    <label class="search-field"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索待办</span>
@@ -223,7 +235,7 @@ async function remove(task:Reminder){
   <p v-if="draft.error.value" class="field-error">{{draft.error.value}}</p>
   <fieldset class="plain-fieldset task-form-fields" :disabled="taskBusy">
    <label class="standalone-field"><span>名称</span><input v-model.trim="form.name" name="name" required placeholder="例如：更换净水器滤芯"/></label>
-   <ReminderScheduleFields :form="form" :preferred-date="typeof route.query.date==='string'?route.query.date:undefined"/>
+   <ReminderScheduleFields :form="form" :preferred-date="preferredDate"/>
   </fieldset>
   <p v-if="formError" class="field-error" role="alert">{{formError}}</p>
   <footer><button class="button secondary" type="button" :disabled="busy" @click="close">取消</button><button class="button primary" :disabled="taskBusy||!form.name">{{busy?'正在保存…':'保存'}}</button></footer>
