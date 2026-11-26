@@ -1,26 +1,58 @@
 #!/usr/bin/env python3
-"""Use existing Windows Chrome from WSL with a disposable profile and database."""
-import importlib.util
+"""Exercise the packaged frontend in an isolated Chrome profile."""
+
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
-import subprocess
-import sys
-import tempfile
-from browser_runtime import chrome_run
-sys.dont_write_bytecode=True
-ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('api_checks',ROOT/'test/api.py');api=importlib.util.module_from_spec(spec);spec.loader.exec_module(api)
-chrome=Path('/mnt/c/Program Files/Google/Chrome/Application/chrome.exe')
-if not chrome.is_file():raise SystemExit('Optional browser test requires an existing Windows Chrome installation.')
-with tempfile.TemporaryDirectory(prefix='household-browser-') as temp:
-    temp=Path(temp);router=temp/'router.php'
-    router.write_text('<?php\nif(parse_url($_SERVER["REQUEST_URI"],PHP_URL_PATH)==="/__ui_test"){header("Content-Type: text/html; charset=UTF-8");readfile('+json.dumps(str(ROOT/'test/browser.html'))+');return;}\nreturn require '+json.dumps(str(ROOT/'router.php'))+';\n')
-    win=lambda path:subprocess.check_output(['wslpath','-w',str(path)],text=True).strip()
-    with api.server(router) as (url,_):
-        result=chrome_run(['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--disable-background-networking','--disable-sync','--no-proxy-server','--log-level=3','--virtual-time-budget=40000','--window-size=1440,1300','--screenshot='+win(Path('/tmp/household-browser.png')),'--dump-dom',url+'/__ui_test'],timeout=60)
-        dom=result.stdout.decode('utf-8',errors='replace');Path('/tmp/household-browser.html').write_text(dom)
-        start=dom.find('<pre id="result"');report=dom[start:dom.find('</pre>',start)];print(report)
-        if 'data-status="passed"' not in report:
-            print('Browser exit:',result.returncode)
-            print(result.stderr.decode('utf-8',errors='replace')[-1500:])
-            raise SystemExit('Browser regression failed; see /tmp/household-browser.html')
+from queue import Queue
+from threading import Thread
+
+from browser_runtime import chrome
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / '.release/android-web'
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != '/checks':
+            super().do_GET()
+            return
+        page = (ROOT / 'test/browser.html').read_bytes()
+        self.send_response(200)
+        self.send_header('Content-Type', 'text/html; charset=utf-8')
+        self.send_header('Content-Length', str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
+
+    def do_POST(self):
+        if self.path != '/checks/result':
+            self.send_error(404)
+            return
+        length = int(self.headers['Content-Length'])
+        self.server.results.put(json.loads(self.rfile.read(length)))
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+def main():
+    if not (WEB / 'index.html').is_file():
+        raise SystemExit('Run npm --prefix web run build first.')
+    with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=WEB)) as server:
+        server.results = Queue()
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with chrome(f'http://127.0.0.1:{server.server_port}/checks'):
+                result = server.results.get(timeout=40)
+            print(result['report'])
+            assert result['status'] == 'passed'
+        finally:
+            server.shutdown()
+
+
+if __name__ == '__main__':
+    main()

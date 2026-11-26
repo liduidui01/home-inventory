@@ -1,165 +1,50 @@
 apply plugin: 'com.android.application'
-apply plugin: 'org.jetbrains.kotlin.android'
 
-def signingFile = System.getenv('HOUSEHOLD_KEYSTORE_FILE')
-def signingPassword = System.getenv('HOUSEHOLD_KEYSTORE_PASSWORD')
-def signingAlias = System.getenv('HOUSEHOLD_KEY_ALIAS') ?: 'household'
-def hasReleaseKey = signingFile && signingPassword
+def signingFile = System.getenv('SHIJIAN_KEYSTORE_FILE')
+def signingPassword = System.getenv('SHIJIAN_KEYSTORE_PASSWORD')
 
 android {
-    namespace = "app.homeinventory"
-    compileSdk = rootProject.ext.compileSdkVersion
+    namespace 'app.shijian.memo'
+    compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "app.homeinventory"
-        ndk { abiFilters 'arm64-v8a' }
-        minSdkVersion rootProject.ext.minSdkVersion
-        targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 31
-        versionName "1.17.0"
-        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        aaptOptions {
-             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
-             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
-            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
-        }
+        applicationId 'app.shijian.memo'
+        minSdk rootProject.ext.minSdkVersion
+        targetSdk rootProject.ext.targetSdkVersion
+        versionCode 1
+        versionName '1.0.0'
     }
-    buildTypes {
-        release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-        }
-    }
-    if (hasReleaseKey) {
+    if (signingFile && signingPassword) {
         signingConfigs {
-            householdRelease {
+            localRelease {
                 storeFile file(signingFile)
                 storePassword signingPassword
-                keyAlias signingAlias
+                keyAlias System.getenv('SHIJIAN_KEY_ALIAS') ?: 'household'
                 keyPassword signingPassword
                 storeType 'PKCS12'
             }
         }
-        buildTypes.release.signingConfig signingConfigs.householdRelease
+        buildTypes.release.signingConfig signingConfigs.localRelease
     }
-    androidResources { noCompress += 'zip' }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-    kotlinOptions { jvmTarget = '21' }
-    testOptions { unitTests.includeAndroidResources = true }
-    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/householdAssets'))
-    sourceSets.test.resources.srcDir(rootProject.file('../../test/fixtures/v180'))
-    sourceSets.test.resources.srcDir(rootProject.file('../../test/fixtures'))
-}
-
-repositories {
-    flatDir{
-        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
-    }
 }
 
 dependencies {
-    implementation fileTree(include: ['*.jar'], dir: 'libs')
-    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
-    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
-    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation 'androidx.activity:activity:' + rootProject.ext.androidxActivityVersion
+    implementation 'androidx.appcompat:appcompat:' + rootProject.ext.androidxAppCompatVersion
+    implementation 'androidx.coordinatorlayout:coordinatorlayout:' + rootProject.ext.androidxCoordinatorLayoutVersion
+    implementation 'androidx.core:core-splashscreen:' + rootProject.ext.coreSplashScreenVersion
     implementation project(':capacitor-android')
-    implementation 'androidx.webkit:webkit:1.14.0'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
-    implementation 'net.java.dev.jna:jna:5.18.1@aar'
-    testImplementation "junit:junit:$junitVersion"
-    testImplementation 'org.robolectric:robolectric:4.16.1'
-    testImplementation 'androidx.test:core:1.7.0'
-    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
-    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
 }
 
-tasks.register('copyHouseholdSchema', Copy) {
-    from rootProject.file('../../server/schema.sql')
-    from rootProject.file('../../server/ai-query-rules.json')
-    from rootProject.file('../../server/order-import-rules.json')
-    into layout.buildDirectory.dir('generated/householdAssets')
-}
-tasks.named('preBuild').configure { dependsOn 'copyHouseholdSchema' }
-
-def speechModel = rootProject.file('../../.release/vosk-model-small-cn-0.22.zip')
-def speechAssets = layout.buildDirectory.dir('generated/speechAssets')
-android.sourceSets.main.assets.srcDir(speechAssets)
-tasks.register('copySpeechModel', Copy) {
-    from speechModel
-    into speechAssets
-}
-tasks.named('preBuild').configure { dependsOn 'copySpeechModel' }
-
-def privateAiDefaults = providers.environmentVariable('HOUSEHOLD_PRIVATE_AI_DEFAULTS')
-def privateAiResources = layout.buildDirectory.dir('generated/privateAiResources')
-android.sourceSets.release.res.srcDir(privateAiResources)
-tasks.register('copyPrivateAiDefaults') {
-    inputs.files(privateAiDefaults.map { [file(it)] }.orElse([]))
-    outputs.dir(privateAiResources)
-    doLast {
-        def destination = privateAiResources.get().asFile
-        delete(destination)
-        if (privateAiDefaults.isPresent()) {
-            copy {
-                from(file(privateAiDefaults.get()))
-                into(new File(destination, 'raw'))
-                rename { 'home_inventory_private_ai_defaults.json' }
-            }
-        }
-    }
-}
-tasks.named('preBuild').configure { dependsOn 'copyPrivateAiDefaults' }
-
-// Disposable public test identity, unrelated to the APK signing key or user device keys.
-def syntheticTlsKey = layout.buildDirectory.file('generated/testTls/synthetic-only.p12')
-tasks.register('generateSyntheticTlsKey') {
-    outputs.file syntheticTlsKey
-    outputs.upToDateWhen { false }
-    doLast {
-        def target = syntheticTlsKey.get().asFile
-        target.parentFile.mkdirs()
-        target.delete()
-        exec {
-            commandLine new File(System.getProperty('java.home'), 'bin/keytool'), '-genkeypair', '-alias', 'synthetic-only',
-                '-keyalg', 'RSA', '-keysize', '2048', '-validity', '2', '-dname', 'CN=household-synthetic-test',
-                '-storetype', 'PKCS12', '-keystore', target, '-storepass', 'synthetic-only', '-keypass', 'synthetic-only', '-noprompt'
-        }
-    }
-}
-tasks.withType(Test).configureEach {
-    dependsOn 'generateSyntheticTlsKey'
-    // Robolectric's host Conscrypt provider reflects InetAddress on JDK 21.
-    // This applies only to the unit-test JVM, never the app or system JDK.
-    jvmArgs '--add-opens=java.base/java.net=ALL-UNNAMED'
-    systemProperty 'household.test.tls', syntheticTlsKey.get().asFile.absolutePath
-    systemProperty 'maven.repo.local', rootProject.file('../../.release/android-tools/robolectric').absolutePath
-    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
-    def proxyHost = System.getProperty('https.proxyHost') ?: System.getProperty('http.proxyHost')
-    def proxyPort = System.getProperty('https.proxyPort') ?: System.getProperty('http.proxyPort')
-    if (proxyHost && proxyPort) {
-        systemProperty 'robolectric.dependency.proxy.host', proxyHost
-        systemProperty 'robolectric.dependency.proxy.port', proxyPort
-    }
-}
-
 gradle.taskGraph.whenReady { graph ->
-    if (graph.allTasks.any { it.path == ':app:assembleRelease' || it.path == ':app:bundleRelease' }) {
-        if (!hasReleaseKey) throw new GradleException('发布包必须提供项目专用签名密钥。')
-        if (!speechModel.isFile()) throw new GradleException('找不到离线中文听写模型，请使用 scripts/build-android.py。')
+    if (graph.allTasks.any { it.path in [':app:assembleRelease', ':app:bundleRelease'] } &&
+            !(signingFile && signingPassword)) {
+        throw new GradleException('发布 APK 需要本机签名输入。请运行 scripts/build-android.py。')
     }
 }
 
 apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
-}

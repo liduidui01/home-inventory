@@ -1,28 +1,21 @@
 {
-  "name": "household-inventory-web",
+  "name": "shijian-memo",
   "private": true,
-  "version": "1.17.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",
-    "typecheck": "vue-tsc -b",
-    "build:android": "vue-tsc -b && vite build --mode android"
+    "typecheck": "vue-tsc -b"
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",
-    "@capacitor/barcode-scanner": "3.1.3",
     "@capacitor/core": "8.6.0",
     "lucide-vue-next": "^0.468.0",
-    "markdown-it": "15.0.3",
-    "pdfjs-dist": "6.3.289",
-    "qrcode": "1.5.4",
-    "vue": "^3.5.13",
-    "vue-router": "^4.5.0"
+    "vue": "^3.5.13"
   },
   "devDependencies": {
     "@capacitor/cli": "8.6.0",
-    "@types/qrcode": "1.5.5",
     "@vitejs/plugin-vue": "^5.2.1",
     "typescript": "~5.7.2",
     "vite": "^6.0.5",

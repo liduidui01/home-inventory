@@ -20,11 +20,11 @@ def git(*args,input=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('tag');parser.add_argument('--check',action='store_true',help='Validate without writing an archive');args=parser.parse_args()
-    if not re.fullmatch(r'v\d+\.\d+\.\d+',args.tag):parser.error('Use the annotated application version tag, for example v1.10.0')
+    if not re.fullmatch(r'shijian-v\d+\.\d+\.\d+',args.tag):parser.error('Use the annotated application tag, for example shijian-v1.0.0')
     if git('cat-file','-t',args.tag).strip()!=b'tag':raise ValueError('Release tag must be annotated')
     commit=git('rev-parse',args.tag+'^{}').decode().strip()
     version=json.loads(git('show',args.tag+':web/package.json'))['version']
-    if args.tag!='v'+version:raise ValueError('Tag does not match application version')
+    if args.tag!='shijian-v'+version:raise ValueError('Tag does not match application version')
     raw=git('ls-tree','-rz','--full-tree',commit)
     rows=[]
     for entry in raw.split(b'\0'):
@@ -35,7 +35,7 @@ def main():
         rows.append((name,int(mode,8),oid))
     blobs=io.BytesIO(git('cat-file','--batch',input=b'\n'.join(oid for _,_,oid in rows)+b'\n'))
     stamp=dt.datetime.fromtimestamp(int(git('show','-s','--format=%ct',commit)),dt.timezone.utc).timetuple()[:6]
-    output=ROOT/'dist'/args.tag/('家中物品-源码-'+args.tag+'.zip')
+    output=ROOT/'dist'/('v'+version)/('时笺-源码-v'+version+'.zip')
     if not args.check:output.parent.mkdir(parents=True,exist_ok=True)
     if output.exists() and not args.check:
         with zipfile.ZipFile(output) as previous:

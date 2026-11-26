@@ -1,14 +1,10 @@
-/data/*
-!/data/.gitkeep
+/.private/
+/.release/
+/dist/
 /web/node_modules/
 /web/*.tsbuildinfo
 /web/vite.config.js
 /web/vite.config.d.ts
-/test/__pycache__/
-/.release/
-/.private/
-/dist/
 __pycache__/
 
 /web/android/app/src/main/assets/third-party-notices.txt
-/web/android/.kotlin/

@@ -1,5 +1,0 @@
-.native-dialog{max-height:calc(100vh - 40px)}
-@supports(height:100dvh){.native-dialog{max-height:calc(100dvh - 40px)}}
-.android-no-flex-gap .button>svg:first-child{margin-right:6px}
-.android-no-flex-gap .tag-row>span{margin:2px}
-.android-no-flex-gap .sync-controls>.button{margin:4px}

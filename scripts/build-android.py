@@ -1,89 +1,125 @@
 #!/usr/bin/env python3
-"""Build and verify a signed household APK using a project-local toolchain/key."""
+"""Build and verify the standalone Android package using an existing local SDK."""
+
 import argparse
-import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
-import struct
 import subprocess
-import sys
 import zipfile
 
-from speech_assets import MODEL, prepare_speech_model
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / 'web'
+ANDROID = WEB / 'android'
+FAMILY = ROOT.parent / 'home-inventory'
+APP_ID = 'app.shijian.memo'
+LICENSES = {
+    'Vue': 'vue/LICENSE',
+    'Lucide': 'lucide-vue-next/LICENSE',
+    'Capacitor': '@capacitor/core/LICENSE',
+}
 
-ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('android_setup',ROOT/'scripts/setup-android.py')
-setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
 
-def verify_native_libs(apk):
-    with zipfile.ZipFile(apk) as archive:
-        libraries = {name for name in archive.namelist() if name.startswith('lib/') and name.endswith('.so')}
-        required = {'lib/arm64-v8a/libvosk.so', 'lib/arm64-v8a/libjnidispatch.so'}
-        if not required.issubset(libraries) or any(not name.startswith('lib/arm64-v8a/') for name in libraries):
-            raise RuntimeError('APK 缺少 ARM64 听写库，或打入了其他架构')
-        if archive.getinfo('assets/'+MODEL).file_size < 40_000_000:
-            raise RuntimeError('APK 中的离线模型不完整')
-        for name in sorted(libraries):
-            data = archive.read(name)
-            if data[:6] != b'\x7fELF\x02\x01':
-                raise RuntimeError('非 64 位小端 ELF: '+name)
-            offset = struct.unpack_from('<Q', data, 32)[0]
-            entry_size, count = struct.unpack_from('<HH', data, 54)
-            for index in range(count):
-                start = offset + index * entry_size
-                if struct.unpack_from('<I', data, start)[0] == 1 and struct.unpack_from('<Q', data, start+48)[0] < 16384:
-                    raise RuntimeError('原生库的 LOAD 段未支持 16 KB 页: '+name)
-            print('16 KB ELF: '+name)
+def default_input(relative):
+    here = ROOT / relative
+    return here if here.is_dir() else FAMILY / relative
+
+
+def run(*args, cwd=ROOT, env=None, capture=False):
+    return subprocess.run(args, cwd=cwd, env=env, check=True,
+                          capture_output=capture, text=True).stdout
+
+
+def build_environment(toolchain):
+    sdk = toolchain / 'sdk'
+    java = toolchain / 'jdk'
+    if not (sdk / 'build-tools/36.0.0/apksigner').is_file() or not (java / 'bin/java').is_file():
+        raise FileNotFoundError('需要本机 SDK 36、build-tools 36.0.0 和 JDK 21。')
+    return dict(os.environ, ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk),
+                JAVA_HOME=str(java), GRADLE_USER_HOME=str(toolchain / 'gradle'),
+                ANDROID_USER_HOME=str(ROOT / '.release/android-user'),
+                PATH=os.pathsep.join((str(java / 'bin'), str(sdk / 'platform-tools'), os.environ['PATH'])))
+
+
+def add_notices():
+    notices = ['时笺 · 第三方组件许可']
+    for name, module_license in LICENSES.items():
+        notices.append(name + '\n' + (WEB / 'node_modules' / module_license).read_text())
+    notices.append('AndroidX · Apache License 2.0\n' + (ROOT / 'licenses/Apache-2.0.txt').read_text())
+    (ANDROID / 'app/src/main/assets/third-party-notices.txt').write_text('\n\n'.join(notices))
+
+
+def verify(apk, tools, version, java_home):
+    run(str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk),
+        env=dict(os.environ, PATH=str(Path(java_home) / 'bin') + os.pathsep + os.environ['PATH']))
+    run(str(tools / 'zipalign'), '-c', '-P', '16', '4', str(apk))
+    info = run(str(tools / 'aapt'), 'dump', 'badging', str(apk), capture=True)
+    expected = "package: name='" + APP_ID + "' versionCode='1' versionName='" + version + "'"
+    if not info.startswith(expected) or "sdkVersion:'26'" not in info:
+        raise RuntimeError('APK 的应用标识、版本或最低系统版本不一致。')
+    for permission in re.findall(r"^uses-permission[^:]*: name='([^']+)'", info, re.MULTILINE):
+        if permission != APP_ID + '.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION':
+            raise RuntimeError('APK 包含意外权限：' + permission)
+    web_assets = ROOT / '.release/android-web'
+    expected_assets = {path.relative_to(web_assets).as_posix(): path
+                       for path in web_assets.rglob('*') if path.is_file()}
+    with zipfile.ZipFile(apk) as package:
+        prefix = 'assets/public/'
+        assets = {name[len(prefix):] for name in package.namelist() if name.startswith(prefix) and not name.endswith('/')}
+        empty_cordova_stubs = {
+            name for name in ('cordova.js', 'cordova_plugins.js')
+            if name in assets and package.getinfo(prefix + name).file_size == 0
+        }
+        if assets - empty_cordova_stubs != expected_assets.keys():
+            raise RuntimeError('APK 的网页资源和本次编译产物不一致。')
+        for name, path in expected_assets.items():
+            if package.read(prefix + name) != path.read_bytes():
+                raise RuntimeError('APK 网页资源内容不一致：' + name)
+        plugins = json.loads(package.read('assets/capacitor.plugins.json'))
+        if plugins or any(name.startswith(('lib/', 'res/raw/')) for name in package.namelist()):
+            raise RuntimeError('APK 包含意外的插件、原生库或原始资源。')
+        if 'assets/third-party-notices.txt' not in package.namelist():
+            raise RuntimeError('APK 缺少第三方许可。')
+    print(f'包标识与 {len(expected_assets)} 个网页资源已核对。')
+
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--private-ai-defaults', type=Path, default=ROOT/'.private/ai-defaults-v1.12.4.json',
-                        help='Override the local release input for the two preinstalled connections')
-    parser.add_argument('--online', action='store_true', help='Allow Gradle to fetch pinned dependencies for this local build')
-    options=parser.parse_args()
-    private_defaults=options.private_ai_defaults.resolve()
-    if not private_defaults.is_file():parser.error('找不到正式安装包的私有连接输入文件')
-    prepare_speech_model()
-    signing=ROOT/'.private/android-signing'
-    key=signing/'release.p12';password=signing/'password.txt'
-    if not key.is_file() or not password.is_file() or not key.stat().st_size or not password.read_text().strip():
-        raise RuntimeError('Original Android signing key/password is missing; refusing to create a replacement release identity')
-    subprocess.run([sys.executable,str(ROOT/'scripts/build-ai-guide.py')],check=True)
-    if not (setup.TOOLS/'sdk/build-tools/36.0.0/apksigner').is_file():setup.main()
-    env=setup.environment()
-    env['HOUSEHOLD_PRIVATE_AI_DEFAULTS']=str(private_defaults)
-    env.update(HOUSEHOLD_KEYSTORE_FILE=str(key),HOUSEHOLD_KEYSTORE_PASSWORD=password.read_text().strip(),HOUSEHOLD_KEY_ALIAS='household')
-    subprocess.run(['npm','run','build:android'],cwd=ROOT/'web',env=env,check=True)
-    subprocess.run(['npx','--no-install','cap','sync','android'],cwd=ROOT/'web',env=env,check=True)
-    notices=['家中物品 — third-party software notices\n']
-    modules=ROOT/'web/node_modules'
-    for name in ['vue','vue-router','lucide-vue-next','qrcode','@capacitor/core','@capacitor/android','@capacitor/barcode-scanner','html5-qrcode',
-                 'markdown-it','entities','linkify-it','mdurl','punycode.js','uc.micro']:
-        nested=modules/'markdown-it/node_modules'/name
-        folder=nested if nested.is_dir() else modules/name
-        licenseFile=next((folder/n for n in ['LICENSE','LICENSE.txt','LICENSE.md','license','LICENSE-MIT','LICENSE-MIT.txt'] if (folder/n).is_file()),None)
-        if not licenseFile:raise RuntimeError('Missing dependency license: '+name)
-        notices.append('\n=== '+name+' ===\n'+licenseFile.read_text())
-    notices.append('\nAndroidX, Kotlin, ZXing, OkHttp 4.12.0, Okio 3.6.0 — Apache License 2.0\n'+(ROOT/'licenses/Apache-2.0.txt').read_text())
-    notices.append('\nVosk Android 0.3.75 and the Vosk small Mandarin model 0.22 — Alpha Cephei, Apache License 2.0\n'
-                   'Java Native Access 5.18.1 — Apache License 2.0 (dual licensed under Apache-2.0 or LGPL-2.1-or-later)\n'
-                   + (ROOT/'licenses/Apache-2.0.txt').read_text())
-    notices.append('\nOSBarcodeLib-Android / ionbarcode-android\n'+(ROOT/'licenses/OSBarcodeLib-Android-LICENSE.txt').read_text())
-    noticePath=ROOT/'web/android/app/src/main/assets/third-party-notices.txt'
-    noticePath.write_text('\n'.join(notices))
-    subprocess.run(['./gradlew',*([] if options.online else ['--offline']),'--no-daemon','--no-build-cache','assembleRelease'],cwd=ROOT/'web/android',env=env,check=True)
-    apk=ROOT/'web/android/app/build/outputs/apk/release/app-release.apk'
-    subprocess.run([str(setup.TOOLS/'sdk/build-tools/36.0.0/apksigner'),'verify','--verbose','--print-certs',str(apk)],env=env,check=True)
-    verify_native_libs(apk)
-    subprocess.run([str(setup.TOOLS/'sdk/build-tools/36.0.0/zipalign'),'-c','-P','16','4',str(apk)],env=env,check=True)
-    version=json.loads((ROOT/'web/package.json').read_text())['version']
-    name=f'家中物品-安装包-Android-arm64-v8a-v{version}.apk'
-    output=ROOT/'dist'/f'v{version}'/name;output.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(apk,output)
-    digest=hashlib.file_digest(output.open('rb'),'sha256').hexdigest()
-    output.with_suffix('.apk.sha256').write_text(digest+'  '+output.name+'\n')
-    print('Signed APK: '+str(output)+'\nSHA-256: '+digest)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--toolchain', type=Path, default=default_input('.release/android-tools'))
+    parser.add_argument('--signing-dir', type=Path, default=default_input('.private/android-signing'))
+    parser.add_argument('--debug', action='store_true', help='Build an APK for isolated WebView debugging')
+    parser.add_argument('--lint', action='store_true', help='Also run the Android lint task')
+    args = parser.parse_args()
+    toolchain = args.toolchain.resolve()
+    env = build_environment(toolchain)
+    variant = 'Debug' if args.debug else 'Release'
+    if not args.debug:
+        key = args.signing_dir.resolve() / 'release.p12'
+        password = (args.signing_dir / 'password.txt').read_text().strip()
+        if not key.is_file() or not password:
+            raise FileNotFoundError('找不到本机正式签名输入。')
+        env.update(SHIJIAN_KEYSTORE_FILE=str(key), SHIJIAN_KEYSTORE_PASSWORD=password)
 
-if __name__=='__main__':main()
+    run('npm', 'run', 'build', cwd=WEB)
+    run('npx', '--no-install', 'cap', 'sync', 'android', cwd=WEB, env=env)
+    add_notices()
+    tasks = [':app:assemble' + variant]
+    if args.lint:
+        tasks.append(':app:lint' + variant)
+    run('./gradlew', '--offline', '--no-daemon', *tasks, cwd=ANDROID, env=env)
+    apk = ANDROID / 'app/build/outputs/apk' / variant.lower() / ('app-' + variant.lower() + '.apk')
+    version = json.loads((WEB / 'package.json').read_text())['version']
+    verify(apk, toolchain / 'sdk/build-tools/36.0.0', version, env['JAVA_HOME'])
+    if args.debug:
+        print(apk)
+        return
+    output = ROOT / 'dist' / ('v' + version) / ('时笺-Android-v' + version + '.apk')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(apk, output)
+    print(output)
+
+
+if __name__ == '__main__':
+    main()

@@ -28,4 +28,9 @@ function androidVueFlags():Plugin {
   buildEnd(error){if(!error&&!patched)throw new Error('Android Vue job flag compatibility was not applied')},
  }
 }
-export default defineConfig(({mode})=>({plugins:[vue(),...(mode==='android'?[androidVueFlags()]:[]),{name:'android-entry',transformIndexHtml:{order:'pre',handler(html){return mode==='android'?html.replace('/src/main.ts','/src/main.android.ts'):html}}}],base:mode==='android'?'./':'/app/',build:{outDir:mode==='android'?'../.release/android-web':'../public/app',emptyOutDir:true,target:mode==='android'?'chrome69':'chrome87'},server:{port:5173,proxy:{'/api':'http://127.0.0.1:8080'}}}))
+export default defineConfig({
+  plugins: [vue(), androidVueFlags()],
+  base: './',
+  build: { outDir: '../.release/android-web', emptyOutDir: true, target: 'chrome69' },
+  server: { port: 5173 },
+})

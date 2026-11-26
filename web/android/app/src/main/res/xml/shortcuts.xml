@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="compose"
+        android:enabled="true"
+        android:icon="@mipmap/ic_shijian"
+        android:shortcutShortLabel="@string/shortcut_compose"
+        android:shortcutLongLabel="@string/shortcut_compose">
+        <intent android:action="app.shijian.memo.COMPOSE"
+            android:targetPackage="app.shijian.memo"
+            android:targetClass="app.shijian.memo.MainActivity" />
+    </shortcut>
+</shortcuts>

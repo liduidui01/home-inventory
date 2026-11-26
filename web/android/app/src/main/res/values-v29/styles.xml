@@ -1,5 +1,5 @@
 <resources>
-    <style name="AppTheme.NoActionBar" parent="HouseholdNoActionBarBase">
+    <style name="AppTheme.NoActionBar" parent="AppTheme.Base">
         <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

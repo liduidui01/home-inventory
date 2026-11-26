@@ -1,7 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#0066cc</color>
-    <color name="colorPrimaryDark">#004eaa</color>
-    <color name="colorAccent">#0066cc</color>
-    <color name="householdIconBackground">#e8f1f9</color>
+    <color name="window_background">#F7F8F5</color>
+    <color name="icon_background">#245D53</color>
 </resources>
