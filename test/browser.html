@@ -7,10 +7,11 @@
 const frame = document.querySelector('iframe')
 const report = document.querySelector('#result')
 const app = () => frame.contentDocument
-const one = selector => app().querySelector(selector)
-const all = selector => [...app().querySelectorAll(selector)]
+const active = element => !element.closest('[inert]')
+const all = selector => [...app().querySelectorAll(selector)].filter(active)
+const one = selector => all(selector)[0]
 const button = (label, root = app()) => [...root.querySelectorAll('button')]
-  .find(item => item.getClientRects().length && (item.getAttribute('aria-label') || item.textContent.trim()) === label)
+  .find(item => active(item) && item.getClientRects().length && (item.getAttribute('aria-label') || item.textContent.trim()) === label)
 const click = (label, root) => {
   const item = button(label, root)
   if (!item || item.disabled) throw new Error('Unavailable action: ' + label)
@@ -84,7 +85,9 @@ function photos(count = 4, withError = true) {
 async function run() {
   await reload()
   await wait(() => button('新建'), 'initial timeline')
-  check(!!button('记下第一条'), 'first launch presents a blank timeline')
+  check(all('.workspace-nav button').map(button => button.textContent.trim()).join('、') === '备忘、我的',
+    'the dock contains two destinations and a separate compose action')
+  check(one('.empty').textContent.includes('记下第一条') && !one('.empty button'), 'the empty timeline points to one compose action')
   click('分类')
   await wait(() => button('管理分类'))
   click('管理分类')
@@ -132,6 +135,19 @@ async function run() {
   click('下一张')
   await wait(() => one('.viewer-bar').textContent.includes('4 / 4'))
   check(!!one('dialog[open] .photo-full'), 'stored originals open in an ordered gallery')
+  const winGallery = frame.contentWindow
+  const stage = one('.viewer-stage')
+  const pointer = (type, x) => stage.dispatchEvent(new winGallery.PointerEvent(type, {
+    bubbles: true, pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0, clientX: x, clientY: 80,
+  }))
+  stage.setPointerCapture = () => {}
+  pointer('pointerdown', 50)
+  pointer('pointermove', 133)
+  await new Promise(resolve => winGallery.requestAnimationFrame(resolve))
+  check(parseFloat(stage.style.getPropertyValue('--drag-x')) > 30, 'photo preview follows a horizontal drag')
+  pointer('pointerup', 135)
+  await wait(() => one('.viewer-bar').textContent.includes('3 / 4'))
+  check(!stage.style.getPropertyValue('--drag-x'), 'preview settles to the previous photo on release')
   click('关闭照片')
   await wait(() => !one('dialog[open]'))
   click('搜索')
@@ -144,7 +160,19 @@ async function run() {
   click('关闭搜索')
   one('.entry-text').click()
   await wait(() => one('textarea'))
+  check(app().activeElement?.matches('.editor-bar h1'), 'reading an existing memo does not focus the typing field')
+  one('textarea').focus()
+  check(app().activeElement.matches('textarea') && !one('textarea').readOnly, 'tapping the existing text field can edit directly')
   click('移除第 1 张照片')
+  button('保存').click()
+  button('查看第 1 张照片').click()
+  await wait(() => button('撤销移除'))
+  check(!!one('textarea') && !one('dialog[open]'), 'save and preview wait for a pending photo removal')
+  click('撤销移除')
+  await wait(() => all('.editor-photos li').length === 4)
+  check((await readStore('photos')).length === 4, 'photo removal can be reversed at its original position')
+  click('移除第 1 张照片')
+  await wait(() => all('.editor-photos li').length === 3)
   fill('textarea', '修改后的文本')
   click('保存')
   await wait(() => !one('textarea'))
@@ -165,8 +193,10 @@ async function run() {
     'category rename and color changes persist')
   click('会议')
   await wait(() => button('删除分类'))
+  fill('#category-name', '未提交的名字')
   click('删除分类')
   await wait(() => one('.confirmation'))
+  check(one('.confirmation h2').textContent.includes('会议'), 'a delete confirmation identifies the saved category')
   click('删除分类', one('.confirmation'))
   await wait(() => !one('.confirmation'))
   check((await readStore('memos'))[0].categoryId === null, 'deleting a category keeps its memo in 未分类')
@@ -210,7 +240,9 @@ async function run() {
   const win = frame.contentWindow
   textarea.dispatchEvent(new win.CompositionEvent('compositionstart', { bubbles: true }))
   fill('textarea', 'shijian')
-  check(button('保存').disabled, 'uncommitted IME text is not saved')
+  await wait(() => !button('保存').disabled)
+  await new Promise(resolve => setTimeout(resolve, 215))
+  check(!(await readStore('drafts')).length, 'provisional IME input is available to direct Save without creating an empty autosave')
   textarea.value = '时笺输入测试'
   textarea.dispatchEvent(new win.CompositionEvent('compositionend', { bubbles: true, data: textarea.value }))
   await wait(() => !button('保存').disabled)
@@ -218,6 +250,366 @@ async function run() {
   await wait(() => all('.entry').length === 2)
   check(all('.entry-body')[0].textContent === '时笺输入测试' && all('.day-label').length === 1,
     'composition commits Chinese text and the newest memo appears first under the same day')
+  await failureChecks()
+  await motionChecks()
+  await calendarChecks()
+}
+
+async function failureChecks() {
+  const win = frame.contentWindow
+  const put = win.IDBObjectStore.prototype.put
+  win.IDBObjectStore.prototype.put = function (data) {
+    if (this.name === 'drafts') throw new win.DOMException('synthetic quota', 'QuotaExceededError')
+    return put.call(this, data)
+  }
+  try {
+    click('新建')
+    await wait(() => one('textarea'))
+    fill('textarea', '写入失败时留在编辑器')
+    click('返回时间线')
+    await wait(() => one('.form-error')?.textContent.includes('草稿暂未保存'))
+    check(one('textarea').value === '写入失败时留在编辑器', 'a failed draft write keeps the user and the text in the editor')
+    click('放弃草稿')
+    await wait(() => one('.confirmation'))
+    click('放弃草稿', one('.confirmation'))
+    await wait(() => !one('textarea'))
+  } finally {
+    win.IDBObjectStore.prototype.put = put
+  }
+  click('新建')
+  await wait(() => one('textarea'))
+  click('返回时间线')
+  await wait(() => !one('textarea'))
+  check(!button('继续草稿'), 'a clean editor can close after a different draft failed')
+}
+
+async function seedLongTimeline() {
+  const db = await new Promise((resolve, reject) => {
+    const opening = frame.contentWindow.indexedDB.open('shijian-memo', 1)
+    opening.onsuccess = () => resolve(opening.result)
+    opening.onerror = () => reject(opening.error)
+  })
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['memos', 'photos'], 'readwrite')
+      tx.oncomplete = resolve
+      tx.onabort = () => reject(tx.error)
+      const original = Uint8Array.from(atob(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ipuoAAAAASUVORK5CYII='
+      ), value => value.charCodeAt(0))
+      for (let i = 0; i < 1000; i++) {
+        const id = 'load-' + i
+        const photoIds = i % 8 ? [] : [id]
+        if (photoIds.length) {
+          const image = new Blob([original], { type: 'image/png' })
+          tx.objectStore('photos').put({ id, original: image, thumbnail: image })
+        }
+        tx.objectStore('memos').put({
+          id, body: '模拟长时间线中的第 ' + i + ' 条备忘。\n细节和下一步。', photoIds,
+          categoryId: null, createdAt: Date.now() - (i + 1) * 7200000,
+        })
+      }
+    })
+  } finally {
+    db.close()
+  }
+}
+
+const nextFrame = () => new Promise(resolve => frame.contentWindow.requestAnimationFrame(resolve))
+async function sampleFrames(count, action) {
+  const intervals = []
+  let previous = await nextFrame()
+  for (let tick = 0; tick < count; tick++) {
+    action?.(tick)
+    const current = await nextFrame()
+    intervals.push(current - previous)
+    previous = current
+  }
+  return intervals
+}
+
+function percentile(samples, part) {
+  return [...samples].sort((a, b) => a - b)[Math.round((samples.length - 1) * part)]
+}
+
+async function motionChecks() {
+  await seedLongTimeline()
+  frame.style.width = '390px'
+  frame.style.height = '700px'
+  await reload()
+  await wait(() => all('.entry').length >= 1000)
+  const scroller = one('.timeline-scroll')
+  scroller.scrollTop = 3000
+  const start = scroller.scrollTop
+  click('搜索')
+  await wait(() => one('input[type="search"]'))
+  fill('input[type="search"]', '没有对应记录')
+  await wait(() => button('清除搜索'))
+  click('清除搜索')
+  await wait(() => scroller.scrollTop === start && one('input[type="search"]'))
+  click('关闭搜索')
+  await wait(() => !one('input[type="search"]'))
+  check(scroller.scrollTop === start, 'clearing or closing search returns to the prior reading position')
+  click('分类')
+  await wait(() => one('.drawer[open]'))
+  one('.drawer .category-row').click()
+  await wait(() => !one('dialog[open]'))
+  check(scroller.scrollTop === start, 'reselecting an active category keeps timeline position')
+  const firstVisible = all('.entry-text').find(row => {
+    const bounds = row.getBoundingClientRect()
+    return bounds.top > 120 && bounds.bottom < 620
+  })
+  firstVisible.focus({ preventScroll: true })
+  firstVisible.click()
+  await wait(() => one('textarea'))
+  click('返回时间线')
+  await wait(() => !one('textarea'))
+  await wait(() => scroller.scrollTop === start && app().activeElement === firstVisible, 'focus and scroll on return')
+  check(scroller.scrollTop === start && app().activeElement === firstVisible, 'returning to a memo preserves both scroll and focus')
+
+  click('分类')
+  await wait(() => one('.drawer[open]'))
+  let drawer = one('.drawer[open]')
+  const midFrame = await wait(() => {
+    const transform = frame.contentWindow.getComputedStyle(drawer).transform
+    const x = transform === 'none' ? 0 : new frame.contentWindow.DOMMatrix(transform).m41
+    return x < -4 && x > -drawer.clientWidth + 4 ? x : null
+  }, 'drawer midway through entry')
+  click('关闭分类')
+  await wait(() => !one('dialog[open]'))
+  const frozen = new frame.contentWindow.DOMMatrix(drawer.style.getPropertyValue('--retire-transform')).m41
+  check(Math.abs(frozen - midFrame) < 35 && frozen < -2, 'a rapid close retreats from the in-flight drawer position')
+  click('分类')
+  await wait(() => one('.drawer[open]'))
+  drawer = one('.drawer[open]')
+  check(!!drawer.style.getPropertyValue('--resume-transform'), 'reopening resumes the interrupted drawer from its current position')
+  const drawerRow = one('.drawer .category-row')
+  const dragDrawer = (type, x) => drawerRow.dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+    bubbles: true, pointerId: 2, pointerType: 'touch', isPrimary: true, button: 0, clientX: x, clientY: 85,
+  }))
+  drawer.setPointerCapture = () => {}
+  dragDrawer('pointerdown', 155)
+  dragDrawer('pointermove', 50)
+  await nextFrame()
+  check(parseFloat(drawer.style.getPropertyValue('--drag-x')) < -75, 'the drawer follows a direct swipe')
+  dragDrawer('pointerup', 50)
+  await wait(() => !one('dialog[open]'))
+
+  const interval = percentile(await sampleFrames(24), .5)
+  const scroll = await sampleFrames(105, () => { scroller.scrollTop += 68 })
+  const open = button('分类')
+  const navigation = await sampleFrames(75, tick => {
+    if (tick % 13 === 0 && !one('dialog[open]')) open.click()
+    if (tick % 13 === 5) button('关闭分类')?.click()
+  })
+  const summarize = samples => {
+    const dropped = samples.filter(value => value > 1.5 * interval).length
+    return 'p95 ' + percentile(samples, .95).toFixed(1) + ' ms, ' + dropped + '/' + samples.length + ' missed intervals'
+  }
+  report.textContent += 'Cadence ' + interval.toFixed(1) + ' ms | 1,002 notes, 126 with photos | scroll ' +
+    summarize(scroll) + ' | rapid drawer reversals ' + summarize(navigation) + '\n'
+  check(percentile(scroll, .95) <= interval * 1.6 && percentile(navigation, .95) <= interval * 1.6,
+    'long timeline and repeated state changes stay near the display cadence at p95')
+  if (one('dialog[open]')) click('关闭分类')
+  await wait(() => !one('dialog[open]'))
+  app().documentElement.setAttribute('data-host-theme', 'dark')
+  app().documentElement.setAttribute('data-reduce-motion', '')
+  app().documentElement.style.fontSize = '21px'
+  frame.style.width = '720px'
+  frame.style.height = '345px'
+  click('新建')
+  await wait(() => one('textarea'))
+  const reduced = frame.contentWindow.getComputedStyle(one('.editor-shell'))
+  const fits = button('保存').getBoundingClientRect().right <= 720
+  check(reduced.transitionDuration === '0s' && fits, 'wide landscape reduced motion keeps save visible without transitions')
+  click('返回时间线')
+  await wait(() => !one('textarea'))
+  check(!one('.editor-shell'), 'reduced motion releases outgoing surfaces immediately')
+  frame.style.width = '1024px'
+  frame.style.height = '680px'
+  await nextFrame()
+  const inner = one('.timeline-inner').getBoundingClientRect()
+  const scrollport = one('.timeline-scroll')
+  const expectedLeft = scrollport.getBoundingClientRect().left + (scrollport.clientWidth - inner.width) / 2
+  check(inner.width <= 720 && Math.abs(inner.left - expectedLeft) < 2,
+    'wide windows keep the timeline centered at a readable measure')
+}
+
+function localDateKey(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((number, index) => index ? String(number).padStart(2, '0') : String(number)).join('-')
+}
+
+async function openCalendar() {
+  if (!button('打开日历')) click('我的')
+  await wait(() => button('打开日历'))
+  click('打开日历')
+  await wait(() => one('.calendar-panel[open]'))
+}
+
+async function calendarChecks() {
+  app().documentElement.removeAttribute('data-reduce-motion')
+  app().documentElement.removeAttribute('data-host-theme')
+  app().documentElement.style.removeProperty('font-size')
+  frame.style.width = '390px'
+  frame.style.height = '700px'
+  await nextFrame()
+  const scroller = one('.timeline-scroll')
+  scroller.scrollTop = 2200
+  const start = scroller.scrollTop
+  const today = new Date()
+  const todayKey = localDateKey(today)
+  click('我的')
+  await wait(() => button('打开日历'))
+  click('新建')
+  await wait(() => button('返回我的') && app().activeElement?.matches('textarea'))
+  click('返回我的')
+  await wait(() => button('打开日历') && !one('textarea'))
+  check(one('.workspace-destination[aria-current="page"]').textContent.trim() === '我的',
+    'creating from Mine returns to the same destination')
+  click('备忘')
+  await wait(() => scroller.scrollTop === start)
+  const tomorrowKey = localDateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 12))
+  await openCalendar()
+  const board = one('.calendar-window')
+  const month = one('.calendar-month').textContent
+  check(month === today.getFullYear() + '年' + (today.getMonth() + 1) + '月', 'opening the calendar for the first time starts at the current month')
+  const height = board.offsetHeight
+  check(all('.calendar-day').length === 42 && all('.calendar-day[tabindex="0"]').length === 1,
+    'the calendar presents six stable weeks and a roving keyboard stop')
+  click('下个月')
+  await wait(() => one('.calendar-month').textContent !== month)
+  check(all('.calendar-day').length === 42 && board.offsetHeight === height,
+    'paging the calendar keeps its six-week geometry')
+  const page = one('.calendar-month').textContent
+  board.setPointerCapture = () => {}
+  const send = (type, x) => board.dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+    bubbles: true, pointerId: 3, pointerType: 'touch', isPrimary: true, button: 0, clientX: x, clientY: 85,
+  }))
+  send('pointerdown', 40)
+  send('pointermove', 145)
+  await nextFrame()
+  check(parseFloat(board.style.getPropertyValue('--calendar-drag')) > 30, 'calendar motion follows a horizontal swipe')
+  send('pointerup', 145)
+  await wait(() => one('.calendar-month').textContent !== page)
+  check(one('.calendar-month').textContent === month, 'releasing the swipe returns to the previous month')
+  click('关闭日历')
+  await wait(() => !one('dialog[open]'))
+  check(one('.workspace-destination[aria-current="page"]').textContent.trim() === '我的',
+    'closing the calendar returns to the Mine destination that opened it')
+  click('备忘')
+  await wait(() => scroller.scrollTop === start)
+  check(scroller.scrollTop === start && !one('.date-scope'), 'switching back after closing the calendar preserves the reading position without applying a date')
+
+  await openCalendar()
+  click('回到今天')
+  const todayCell = await wait(() => one('[data-day="' + todayKey + '"][aria-current="date"]'))
+  await wait(() => app().activeElement === todayCell)
+  const win = frame.contentWindow
+  todayCell.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+  const tomorrow = await wait(() => one('[data-day="' + tomorrowKey + '"][tabindex="0"]'))
+  check(app().activeElement === tomorrow, 'Today and arrow keys move focus to the corresponding local dates')
+  tomorrow.click()
+  await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
+  check(one('.empty h2').textContent.includes('这天没有'), 'an empty date is a clear, reversible reading state')
+  click('清除日期')
+  await wait(() => !one('.date-scope') && scroller.scrollTop === start)
+  check(scroller.scrollTop === start, 'clearing the date restores the timeline position')
+
+  const pickTomorrow = async () => {
+    await openCalendar()
+    click('回到今天')
+    await wait(() => one('[data-day="' + tomorrowKey + '"]'))
+    one('[data-day="' + tomorrowKey + '"]').click()
+    await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
+  }
+  click('搜索')
+  await wait(() => one('input[type="search"]'))
+  fill('input[type="search"]', '模拟长时间线')
+  await wait(() => all('.entry').length === 1000)
+  await pickTomorrow()
+  click('关闭搜索')
+  await wait(() => !one('input[type="search"]'))
+  click('清除日期')
+  await wait(() => !one('.date-scope') && scroller.scrollTop === start)
+  await pickTomorrow()
+  click('搜索')
+  await wait(() => one('input[type="search"]'))
+  fill('input[type="search"]', '模拟长时间线')
+  click('清除日期')
+  await wait(() => !one('.date-scope') && all('.entry').length === 1000)
+  click('关闭搜索')
+  await wait(() => !one('input[type="search"]') && scroller.scrollTop === start)
+  check(scroller.scrollTop === start, 'clearing date and search in either order retains the unfiltered reading position')
+
+  await openCalendar()
+  click('回到今天')
+  await wait(() => one('[data-day="' + todayKey + '"]'))
+  one('[data-day="' + tomorrowKey + '"]').click()
+  await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
+  click('新建')
+  await wait(() => one('textarea'))
+  fill('textarea', '历史日期浏览期间创建')
+  await wait(() => button('保存') && !button('保存').disabled)
+  click('保存')
+  await wait(() => !one('textarea') && button('查看'))
+  check(!all('.entry').length, 'saving in a historical view leaves its date filter in place')
+  click('查看')
+  await wait(() => !one('.date-scope') && all('.entry').length > 1)
+  const created = (await readStore('memos')).find(memo => memo.body === '历史日期浏览期间创建')
+  check(localDateKey(new Date(created.createdAt)) === todayKey, 'the saved memo uses the current date and can be revealed from feedback')
+
+  click('分类')
+  await wait(() => one('.drawer[open]'))
+  all('.drawer .category-row').find(row => row.textContent.includes('路线')).click()
+  await wait(() => !one('dialog[open]'))
+  click('新建')
+  await wait(() => one('textarea'))
+  fill('textarea', '路线日历测试')
+  await wait(() => button('保存') && !button('保存').disabled)
+  click('保存')
+  await wait(() => one('.entry-body')?.textContent === '路线日历测试')
+  click('搜索')
+  await wait(() => one('input[type="search"]'))
+  fill('input[type="search"]', '路线日历')
+  await openCalendar()
+  click('回到今天')
+  const scoped = await wait(() => one('[data-day="' + todayKey + '"]'))
+  check(scoped.getAttribute('aria-label').includes('1 条备忘') && one('.calendar-scope').textContent.includes('路线'),
+    'calendar counts respect both category and search while browsing dates')
+  scoped.click()
+  await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
+  check(one('.workspace-destination[aria-current="page"]').textContent.trim() === '备忘' &&
+    one('input[type="search"]').value === '路线日历' && all('.entry').length === 1,
+    'date selection intersects category and search instead of replacing them')
+  click('关闭搜索')
+  click('清除日期')
+
+  await openCalendar()
+  frame.style.width = '320px'
+  frame.style.height = '350px'
+  app().documentElement.style.fontSize = '20px'
+  app().documentElement.setAttribute('data-reduce-motion', '')
+  await nextFrame()
+  const dialog = one('.calendar-panel')
+  check(dialog.getBoundingClientRect().width < 320 && dialog.scrollHeight > dialog.clientHeight &&
+    frame.contentWindow.getComputedStyle(one('.calendar-grid')).transitionDuration === '0s',
+    'the calendar remains scrollable in narrow landscape with large text and reduced motion')
+  const navigationKey = (key) => app().activeElement.dispatchEvent(new win.KeyboardEvent('keydown', {
+    key, bubbles: true, cancelable: true,
+  }))
+  const dateButton = one('.calendar-day[tabindex="0"]')
+  dateButton.focus()
+  for (let move = 0; move < 4; move++) {
+    navigationKey('ArrowDown')
+    await nextFrame()
+  }
+  const focusedBounds = app().activeElement.getBoundingClientRect()
+  const dialogBounds = dialog.getBoundingClientRect()
+  check(app().activeElement.matches('.calendar-day') && focusedBounds.top >= dialogBounds.top - 1 &&
+    focusedBounds.bottom <= dialogBounds.bottom + 1, 'the keyboard focused date remains visible in a short dialog')
+  click('关闭日历')
+  await wait(() => !one('dialog[open]'))
 }
 
 try {
@@ -225,7 +617,7 @@ try {
   report.dataset.status = 'passed'
 } catch (error) {
   report.textContent += (error.stack || String(error)) + '\n'
-  report.textContent += '\nApp: ' + (app()?.body?.innerText || '(empty)')
+  report.textContent += '\nApp: ' + (app()?.body?.innerText || '(empty)').slice(0, 1200)
   report.dataset.status = 'failed'
 }
 await fetch('/checks/result', {

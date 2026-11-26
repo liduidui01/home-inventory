@@ -3,5 +3,5 @@
     <path android:pathData="M41,35 L41,72 M52,40 L69,40 M52,53 L65,53 M52,66 L71,66"
         android:strokeColor="#EAF3EC" android:strokeWidth="3.6" android:strokeLineCap="round" />
     <path android:pathData="M41,49 a4,4 0,1 1,0 8 a4,4 0,1 1,0 -8"
-        android:fillColor="#EAF3EC" android:strokeColor="#245D53" android:strokeWidth="1.4" />
+        android:fillColor="#EAF3EC" android:strokeColor="#205D70" android:strokeWidth="1.4" />
 </vector>

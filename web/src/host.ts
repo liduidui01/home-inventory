@@ -2,6 +2,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 
 interface MemoHost {
   consumeShortcut(): Promise<{ compose: boolean }>
+  systemPreferences(): Promise<{ dark: boolean; reduceMotion: boolean }>
   showKeyboard(): Promise<void>
 }
 

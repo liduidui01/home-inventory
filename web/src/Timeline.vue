@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Camera, NotebookPen, SearchX } from 'lucide-vue-next'
+import { localDay } from './calendar'
 import PhotoView from './PhotoView.vue'
 import type { Category, Memo } from './store'
 
-const props = defineProps<{ memos: Memo[]; categories: Category[]; empty: 'search' | 'category' | 'all' }>()
+const props = defineProps<{ memos: Memo[]; categories: Category[]; empty: 'search' | 'category' | 'all' | 'day'; showCategory: boolean; hasDraft: boolean }>()
 const emit = defineEmits<{
   edit: [memo: Memo]
   photo: [ids: string[], index: number]
-  compose: []
   resetSearch: []
+  clearDay: []
 }>()
 
 interface Day {
@@ -22,11 +23,12 @@ interface Day {
 interface Month {
   key: string
   label: string
+  count: number
   days: Day[]
 }
 
 const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' })
-const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 const categoriesById = computed(() => new Map(props.categories.map(category => [category.id, category])))
 
 const months = computed(() => {
@@ -35,13 +37,14 @@ const months = computed(() => {
     const date = new Date(memo.createdAt)
     const year = date.getFullYear()
     const month = date.getMonth() + 1
-    const key = [year, month].join('-')
+    const dayKey = localDay(date)
+    const key = dayKey.slice(0, 7)
     let monthGroup = groups[groups.length - 1]
     if (!monthGroup || monthGroup.key !== key) {
-      monthGroup = { key, label: year + '年' + month + '月', days: [] }
+      monthGroup = { key, label: year + '年' + month + '月', count: 0, days: [] }
       groups.push(monthGroup)
     }
-    const dayKey = [key, date.getDate()].join('-')
+    monthGroup.count++
     let day = monthGroup.days[monthGroup.days.length - 1]
     if (!day || day.key !== dayKey) {
       day = { key: dayKey, number: date.getDate(), weekday: weekday.format(date), memos: [] }
@@ -63,14 +66,15 @@ function categoryFor(memo: Memo) {
       <SearchX v-if="empty === 'search'" :size="27" aria-hidden="true" />
       <NotebookPen v-else :size="27" aria-hidden="true" />
     </span>
-    <h2>{{ empty === 'search' ? '没有找到备忘' : '这里还没有备忘' }}</h2>
+    <h2>{{ empty === 'search' ? '没有找到备忘' : empty === 'category' ? '此分类还没有备忘' : empty === 'day' ? '这天没有符合条件的备忘' : '还没有备忘' }}</h2>
     <button v-if="empty === 'search'" class="text-button" @click="emit('resetSearch')">清除搜索</button>
-    <button v-else class="text-button" @click="emit('compose')">
-      {{ empty === 'category' ? '在此分类记一笔' : '记下第一条' }}
-    </button>
+    <button v-else-if="empty === 'day'" class="text-button" @click="emit('clearDay')">回到时间线</button>
+    <p v-else>{{ hasDraft ? '可以从右下角继续草稿。' : '点右下角，记下第一条。' }}</p>
   </div>
   <section v-for="month in months" :key="month.key" class="month" :aria-labelledby="'month-' + month.key">
-    <h2 :id="'month-' + month.key" class="month-title">{{ month.label }}</h2>
+    <h2 :id="'month-' + month.key" class="month-title">
+      {{ month.label }}<span class="month-count">{{ month.count }} 条</span>
+    </h2>
     <div v-for="day in month.days" :key="day.key" class="day">
       <div class="day-label">
         <strong>{{ day.number }}</strong>
@@ -78,13 +82,13 @@ function categoryFor(memo: Memo) {
       </div>
       <ul class="day-entries">
         <li
-          v-for="memo in day.memos" :key="memo.id" class="entry"
+          v-for="memo in day.memos" :key="memo.id" class="entry" :data-memo="memo.id"
           :style="{ '--entry-color': categoryFor(memo)?.color }"
         >
           <button class="entry-text" @click="emit('edit', memo)">
             <span class="entry-meta">
               <time :datetime="new Date(memo.createdAt).toISOString()">{{ time.format(memo.createdAt) }}</time>
-              <span class="entry-category">{{ categoryFor(memo)?.name ?? '未分类' }}</span>
+              <span v-if="showCategory" class="entry-category">{{ categoryFor(memo)?.name ?? '未分类' }}</span>
             </span>
             <span v-if="memo.body.trim()" class="entry-body">{{ memo.body.trim() }}</span>
             <span v-else class="entry-body entry-photo-only">

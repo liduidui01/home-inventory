@@ -26,7 +26,7 @@ $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 $dir=New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('Shijian-ChromeTest-'+[Guid]::NewGuid().ToString('N')))
 $chrome=Start-Process -FilePath 'C:\Program Files\Google\Chrome\Application\chrome.exe' -PassThru -ArgumentList @(
- '--headless=new','--disable-gpu','--no-first-run','--no-proxy-server','--disable-background-networking',
+ '--headless=new','--disable-gpu','--no-first-run','--no-proxy-server','--disable-background-networking','--window-size=1280,900',
  ('--user-data-dir="' + $dir.FullName + '"'),'__URL__'
 )
 ConvertTo-Json -Compress -InputObject @($dir.FullName,$chrome.Id)

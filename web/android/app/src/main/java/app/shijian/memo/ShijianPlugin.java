@@ -13,6 +13,13 @@ public final class ShijianPlugin extends Plugin {
         activity.runOnUiThread(() -> call.resolve(new JSObject().put("compose", activity.consumeShortcut())));
     }
 
+    @PluginMethod public void systemPreferences(PluginCall call) {
+        MainActivity activity = (MainActivity) getActivity();
+        activity.runOnUiThread(() -> call.resolve(new JSObject()
+            .put("dark", activity.isDarkTheme())
+            .put("reduceMotion", activity.reduceMotion())));
+    }
+
     @PluginMethod public void showKeyboard(PluginCall call) {
         MainActivity activity = (MainActivity) getActivity();
         activity.runOnUiThread(() -> {

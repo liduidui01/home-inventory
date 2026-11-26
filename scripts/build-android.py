@@ -56,7 +56,11 @@ def verify(apk, tools, version, java_home):
         env=dict(os.environ, PATH=str(Path(java_home) / 'bin') + os.pathsep + os.environ['PATH']))
     run(str(tools / 'zipalign'), '-c', '-P', '16', '4', str(apk))
     info = run(str(tools / 'aapt'), 'dump', 'badging', str(apk), capture=True)
-    expected = "package: name='" + APP_ID + "' versionCode='1' versionName='" + version + "'"
+    gradle_config = (ANDROID / 'app/build.gradle').read_text()
+    version_code = re.search(r'\bversionCode (\d+)', gradle_config)
+    if not version_code:
+        raise RuntimeError('Android 构建配置缺少版本号。')
+    expected = "package: name='" + APP_ID + "' versionCode='" + version_code[1] + "' versionName='" + version + "'"
     if not info.startswith(expected) or "sdkVersion:'26'" not in info:
         raise RuntimeError('APK 的应用标识、版本或最低系统版本不一致。')
     for permission in re.findall(r"^uses-permission[^:]*: name='([^']+)'", info, re.MULTILINE):

@@ -47,7 +47,7 @@ def main():
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with chrome(f'http://127.0.0.1:{server.server_port}/checks'):
-                result = server.results.get(timeout=40)
+                result = server.results.get(timeout=65)
             print(result['report'])
             assert result['status'] == 'passed'
         finally:

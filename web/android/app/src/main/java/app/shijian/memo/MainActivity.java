@@ -3,8 +3,12 @@ package app.shijian.memo;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
 import android.view.View;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -25,6 +29,11 @@ public final class MainActivity extends BridgeActivity {
     private boolean shortcutPending;
     private boolean backPending;
     private ValueCallback<Uri[]> photoCallback;
+    private final ContentObserver motionObserver = new ContentObserver(new Handler(Looper.getMainLooper())) {
+        @Override public void onChange(boolean selfChange) {
+            publishPreferences();
+        }
+    };
 
     @Override public void onCreate(Bundle savedState) {
         registerPlugin(ShijianPlugin.class);
@@ -81,15 +90,29 @@ public final class MainActivity extends BridgeActivity {
         });
     }
 
+    @Override public void onStart() {
+        super.onStart();
+        getContentResolver().registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE), false, motionObserver);
+        getContentResolver().registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.TRANSITION_ANIMATION_SCALE), false, motionObserver);
+        publishPreferences();
+    }
+
+    @Override public void onStop() {
+        getContentResolver().unregisterContentObserver(motionObserver);
+        super.onStop();
+    }
+
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
         applySystemBars();
+        publishPreferences();
     }
 
     private void applySystemBars() {
         if (getBridge() == null) return;
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-            == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = isDarkTheme();
         int color = getColor(R.color.window_background);
         View decor = getWindow().getDecorView();
         getWindow().setStatusBarColor(color);
@@ -97,6 +120,21 @@ public final class MainActivity extends BridgeActivity {
         WindowCompat.getInsetsController(getWindow(), decor).setAppearanceLightStatusBars(!dark);
         WindowCompat.getInsetsController(getWindow(), decor).setAppearanceLightNavigationBars(!dark);
         getBridge().getWebView().setBackgroundColor(color);
+    }
+
+    boolean isDarkTheme() {
+        return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    boolean reduceMotion() {
+        return Settings.Global.getFloat(getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+            || Settings.Global.getFloat(getContentResolver(), Settings.Global.TRANSITION_ANIMATION_SCALE, 1f) == 0f;
+    }
+
+    private void publishPreferences() {
+        if (getBridge() == null) return;
+        getBridge().triggerWindowJSEvent("shijian-preferences");
     }
 
     void showKeyboard() {

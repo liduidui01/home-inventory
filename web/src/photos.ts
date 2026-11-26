@@ -27,7 +27,7 @@ function makeThumbnail(original: Blob): Promise<Blob> {
       const context = canvas.getContext('2d')
       if (!context) return failed()
       try {
-        context.fillStyle = '#f7f8f5'
+        context.fillStyle = '#f2f7f8'
         context.fillRect(0, 0, canvas.width, canvas.height)
         context.drawImage(image, 0, 0, canvas.width, canvas.height)
         canvas.toBlob(blob => blob ? resolve(blob) : failed(), 'image/jpeg', 0.82)
