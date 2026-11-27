@@ -878,9 +878,12 @@ onBeforeUnmount(() => {
       <button class="icon-button" aria-label="分类" :aria-expanded="panel === 'categories'" @click="goPanel('categories', $event)">
         <Menu :size="22" aria-hidden="true" />
       </button>
-      <div v-if="searching" class="search-field">
+      <div v-if="searching" class="memo-field search-field">
         <Search :size="17" aria-hidden="true" />
         <input ref="searchInput" v-model="query" type="search" :aria-label="filter === 'all' ? '搜索备忘正文' : '搜索「' + listLabel + '」的备忘正文'" :placeholder="filter === 'all' ? '搜索备忘' : '在' + listLabel + '中搜索'" enterkeyhint="search">
+        <button v-if="query" type="button" class="icon-button search-clear" aria-label="清除搜索词" @pointerdown.prevent @click="resetQuery">
+          <X :size="16" aria-hidden="true" />
+        </button>
       </div>
       <div v-else class="brand">
         <h1>时笺</h1>
@@ -986,12 +989,14 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p v-if="restored" class="draft-hint">已恢复草稿</p>
-        <textarea
-          ref="textarea" v-model="editor.body" rows="6" aria-label="备忘正文" placeholder="写点什么…"
-          :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
-          @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
-          @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"
-        ></textarea>
+        <div class="editor-writing" :data-body="composingText || editor.body">
+          <textarea
+            ref="textarea" v-model="editor.body" rows="3" aria-label="备忘正文" placeholder="写点什么…"
+            :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
+            @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
+            @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"
+          ></textarea>
+        </div>
         <ul v-if="editor.photoIds.length" class="editor-photos" aria-label="已选照片">
           <li v-for="(id, index) in editor.photoIds" :key="id">
             <button class="photo-tile" :disabled="editorBlocked" :aria-label="'查看第 ' + (index + 1) + ' 张照片'" @click="openPhoto(editor.photoIds, index, $event)">
@@ -1100,15 +1105,19 @@ onBeforeUnmount(() => {
       <button class="text-button panel-add" @click="editCategory()"><CirclePlus :size="20" aria-hidden="true" />新建分类</button>
     </div>
 
-    <form v-else-if="panel === 'category-edit' && categoryForm" class="panel-content" @submit.prevent="saveCategory">
+    <form v-else-if="panel === 'category-edit' && categoryForm" class="panel-content category-form" @submit.prevent="saveCategory">
       <div class="panel-heading">
         <h2 id="panel-title-category-edit">{{ categories.some(category => category.id === categoryForm?.id) ? '编辑分类' : '新建分类' }}</h2>
         <button type="button" class="icon-button" aria-label="返回" :disabled="panelBusy" @click="backPanel"><X :size="22" aria-hidden="true" /></button>
       </div>
-      <label class="field-label" for="category-name">分类名称</label>
-      <input id="category-name" ref="categoryNameInput" v-model="categoryForm.name" class="name-input" maxlength="32"
-        :aria-invalid="!!categoryError" :aria-describedby="categoryError ? 'category-error' : undefined"
-        enterkeyhint="done" :readonly="panelBusy" @input="categoryError = ''">
+      <div class="category-name-field">
+        <label class="field-label" for="category-name">分类名称</label>
+        <input id="category-name" ref="categoryNameInput" v-model="categoryForm.name" class="memo-field name-input"
+          placeholder="例如：旅行" maxlength="32" :aria-invalid="!!categoryError"
+          :aria-describedby="categoryError ? 'category-error' : undefined"
+          enterkeyhint="done" :readonly="panelBusy" @input="categoryError = ''">
+        <p v-if="categoryError" id="category-error" class="form-error" role="alert">{{ categoryError }}</p>
+      </div>
       <fieldset class="palette">
         <legend>颜色</legend>
         <label v-for="choice in palette" :key="choice.color" class="swatch" :style="{ '--swatch': choice.color }">
@@ -1116,7 +1125,6 @@ onBeforeUnmount(() => {
           <span><Check v-if="categoryForm.color === choice.color" :size="17" aria-hidden="true" /></span>
         </label>
       </fieldset>
-      <p v-if="categoryError" id="category-error" class="form-error" role="alert">{{ categoryError }}</p>
       <div class="panel-actions">
         <button v-if="categories.some(category => category.id === categoryForm?.id)" type="button" class="text-button destructive"
           :disabled="panelBusy" @click="categoryError = ''; goPanel('category-delete')">删除分类</button>

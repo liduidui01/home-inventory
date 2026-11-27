@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Camera, NotebookPen, SearchX } from 'lucide-vue-next'
+import emptyNote from './assets/empty-note.webp'
 import { localDay } from './calendar'
 import PhotoView from './PhotoView.vue'
 import type { Category, Memo } from './store'
@@ -62,7 +63,8 @@ function categoryFor(memo: Memo) {
 
 <template>
   <div v-if="!months.length" class="empty">
-    <span class="empty-icon">
+    <img v-if="empty === 'all' && !hasDraft" class="empty-note" :src="emptyNote" alt="" width="96" height="80">
+    <span v-else class="empty-icon">
       <SearchX v-if="empty === 'search'" :size="27" aria-hidden="true" />
       <NotebookPen v-else :size="27" aria-hidden="true" />
     </span>

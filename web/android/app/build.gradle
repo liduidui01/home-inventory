@@ -10,8 +10,8 @@ android {
         applicationId 'app.shijian.memo'
         minSdk rootProject.ext.minSdkVersion
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName '1.1.1'
+        versionCode 4
+        versionName '1.1.2'
     }
     if (signingFile && signingPassword) {
         signingConfigs {

@@ -88,6 +88,8 @@ async function run() {
   check(all('.workspace-nav button').map(button => button.textContent.trim()).join('、') === '备忘、我的',
     'the dock contains two destinations and a separate compose action')
   check(one('.empty').textContent.includes('记下第一条') && !one('.empty button'), 'the empty timeline points to one compose action')
+  const illustration = await wait(() => one('.empty-note')?.naturalWidth && one('.empty-note'), 'the empty timeline illustration')
+  check(illustration.alt === '' && illustration.getBoundingClientRect().width === 96, 'the first-use illustration stays small and decorative')
   const categoryTrigger = button('分类')
   button('搜索').focus()
   categoryTrigger.click()
@@ -123,10 +125,18 @@ async function run() {
   const formDialog = one('dialog[open]')
   check(app().getElementById(formDialog.getAttribute('aria-labelledby'))?.textContent.trim() === '新建分类',
     'the category form announces its own title while the previous panel leaves')
+  const nameInput = one('#category-name')
+  nameInput.focus()
+  const nameStyle = frame.contentWindow.getComputedStyle(nameInput)
+  check(nameStyle.borderTopWidth === '0px' && nameStyle.outlineStyle === 'none' && nameStyle.boxShadow.includes('inset'),
+    'category name has a borderless surface and a thin keyboard focus mark')
   fill('#category-name', '　开会　')
   click('保存分类')
   await wait(() => one('#category-error')?.textContent.includes('同名'))
   check((await readStore('categories')).length === 2, 'duplicate classification names leave the list intact')
+  check(nameInput.getAttribute('aria-invalid') === 'true' &&
+    app().getElementById(nameInput.getAttribute('aria-describedby')) === one('#category-error'),
+    'category name validation stays next to the field and is announced')
   click('返回')
   await wait(() => button('返回分类侧栏'))
   click('返回分类侧栏')
@@ -137,6 +147,20 @@ async function run() {
   await wait(() => app().activeElement?.matches('textarea'))
   check(one('.category-chip').textContent.trim() === '开会', 'one-click editor focuses the body and inherits the category')
   check(button('保存').disabled, 'empty note cannot be saved')
+  const writing = one('textarea')
+  const emptyHeight = writing.clientHeight
+  const severalLines = Array.from({ length: 7 }, (_, index) => '随手记 ' + (index + 1)).join('\n')
+  fill('textarea', severalLines)
+  await wait(() => writing.clientHeight > emptyHeight + 40, 'the editor grows as writing wraps')
+  const fallback = app().createElement('style')
+  fallback.textContent = '.editor-writing::after{content:attr(data-body) " "}.editor-writing textarea{field-sizing:fixed}'
+  app().head.append(fallback)
+  fill('textarea', severalLines.repeat(3))
+  await wait(() => writing.scrollHeight > writing.clientHeight + 60, 'legacy sizing caps long entries')
+  check(writing.clientHeight > emptyHeight + 40 &&
+    writing.clientHeight <= frame.clientHeight * .57 && frame.contentWindow.getComputedStyle(writing).outlineStyle === 'none',
+    'legacy WebView sizing mirrors body text and keeps long writing scrollable without a focus box')
+  fallback.remove()
   fill('textarea', '冷启动草稿\n确认路线')
   click('返回时间线')
   await wait(() => button('继续草稿'))
@@ -181,6 +205,13 @@ async function run() {
   await wait(() => one('input[type="search"]'))
   fill('input[type="search"]', '无关内容')
   await wait(() => !!button('清除搜索'))
+  const search = one('input[type="search"]')
+  search.dispatchEvent(new frame.contentWindow.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+  check(button('清除搜索词').closest('.search-field') &&
+    frame.contentWindow.getComputedStyle(search.closest('.search-field')).boxShadow === 'none' && !one('.empty-note'),
+    'search integrates a clear icon without a touch focus frame or an empty-library illustration')
+  click('清除搜索词')
+  await wait(() => search.value === '' && app().activeElement === search, 'clearing a search term keeps focus')
   fill('input[type="search"]', '确认路线')
   await wait(() => !!one('.entry'))
   check(all('.entry').length === 1, 'local text search filters by memo body')
