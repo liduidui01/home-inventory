@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Archive,ArrowDown,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
+import {ArrowDown,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
 import {api,load,loadError,messageOf,reloadAfterExternalChange,state} from '../store'
 import {validDate} from '../lib/calendar'
 import {matchesItem,matchesText} from '../lib/search'
@@ -10,6 +10,7 @@ import ItemPhoto from '../components/ItemPhoto.vue'
 import Modal from '../components/Modal.vue'
 import {vStateMotion} from '../lib/state-motion'
 import QuantitySheet from '../components/QuantitySheet.vue'
+import inventoryArt from '../assets/storage-bin-line-art.webp'
 import type {Item} from '../types'
 import {monthTitle,newPurchasePrompt,shortDate,weekday} from './timeline'
 
@@ -325,7 +326,8 @@ function modified(row:Item){
   </div>
   <button v-if="limit<matched.length" class="android-pill android-more" type="button" @click="limit+=30">加载更多物品</button>
   <div v-if="!matched.length" class="android-empty">
-   <Archive :size="26" aria-hidden="true"/><p>{{query||hasFilters?'没有符合条件的物品':'这里还没有物品'}}</p>
+   <img v-if="!state.items.length&&!query&&!hasFilters" class="android-empty-art illustrated-empty-art-image" :src="inventoryArt" alt="" width="96" height="72"/>
+   <p>{{query||hasFilters?'没有符合条件的物品':'这里还没有物品'}}</p>
    <button v-if="query" class="android-pill" type="button" @click="clearSearch">清除搜索</button>
    <button v-if="hasFilters" class="android-pill" type="button" @click="clearFilters">清除筛选</button>
    <button v-if="!query&&!hasFilters" class="android-pill" type="button" :disabled="uiBusy||!!uiPending" @click="emit('android-create-item')">新增物品</button>

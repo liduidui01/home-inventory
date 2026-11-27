@@ -66,7 +66,9 @@ async function save(){
    <p v-if="draft.conflict.value" class="draft-notice">{{draft.conflictMessage.value}} <button type="button" :disabled="busy||!!uiPending" @click="draft.restoreConflict">恢复上次草稿</button></p>
    <p v-if="draft.error.value" class="field-error" role="status">{{draft.error.value}}</p>
    <fieldset :disabled="busy||!!uiPending">
-    <label>名称<input v-model.trim="form.name" name="name" required :placeholder="reminder?'例如：更换净水器滤芯':'例如：厨房纸巾'"/></label>
+    <label class="android-quick-name">名称
+     <input v-model.trim="form.name" name="name" required :placeholder="reminder?'例如：更换净水器滤芯':'例如：厨房纸巾'"/>
+    </label>
     <ReminderScheduleFields v-if="reminder" :form="form" :preferred-date="date"/>
     <p v-else class="muted small">默认 1 件</p>
    </fieldset>
@@ -77,11 +79,12 @@ async function save(){
 </template>
 
 <style scoped>
-.android-quick-form fieldset {display:grid;gap:12px;min-width:0;padding:0;margin:0;border:0;}
+.android-quick-form fieldset {display:grid;gap:16px;min-width:0;padding:0;margin:0;border:0;}
 .android-quick-form :deep(label) {display:grid;gap:5px;min-width:0;font-size:.9rem;font-weight:600;}
 .android-quick-form :deep(input),.android-quick-form :deep(textarea) {
  box-sizing:border-box;width:100%;min-width:0;min-height:44px;padding:8px 11px;font-size:16px;font-weight:400;
  color:var(--android-ink);
 }
+.android-quick-name input {background:transparent;border-radius:0;padding-inline:0;font-size:1.125rem;}
 .android-quick-form footer .button {min-width:96px;min-height:44px;}
 </style>

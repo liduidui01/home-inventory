@@ -87,5 +87,6 @@ function choose(next:string){model.value=next;open.value=false}
 
 <style scoped>
 .date-field-caption{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;column-gap:12px}
-.date-field-caption span:last-child{color:var(--muted);font-weight:400}
+.date-field-caption span:first-child{color:var(--android-muted);font-size:.875rem}
+.date-field-caption span:last-child{font-weight:650;font-variant-numeric:tabular-nums}
 </style>

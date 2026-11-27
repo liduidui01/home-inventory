@@ -140,7 +140,7 @@ async function restore(event:Event){
 }
 </script>
 <template>
-<div class="settings-shell">
+<div class="settings-shell" :class="{'android-settings':androidWorkspace}">
  <nav class="settings-group-nav" :class="{'android-settings-groups':androidWorkspace}" aria-label="设置分组">
   <button v-for="group in visibleGroups" :key="group.id" type="button" :data-section="group.id"
    :aria-current="section===group.id?'page':undefined" :disabled="navigationBusy"
@@ -243,5 +243,14 @@ async function restore(event:Event){
 </style>
 
 <style scoped>
-@media(max-width:850px){.settings-group-nav.android-settings-groups{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.android-settings.settings-shell{gap:18px}
+.android-settings .settings-group-nav.android-settings-groups{
+ grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0;border:0;background:transparent;
+}
+.android-settings .settings-group-nav button{justify-content:center;padding-inline:4px;border-radius:22px}
+.android-settings .settings-group-nav button>svg{display:none}
+.android-settings .settings-content{padding:4px 0 0;border:0;border-radius:0;background:transparent;box-shadow:none}
+.android-settings .settings-group-heading{margin-bottom:14px}
+.android-settings .settings-data-action{padding-block:14px;border-top:0}
+.android-settings .settings-version{margin-left:0}
 </style>

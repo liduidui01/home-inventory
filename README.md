@@ -6,7 +6,7 @@
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前应用版本：v1.18.0（Windows 与 Android）** · 开发迭代中 · **MIT License**
+**当前应用版本：Android v1.18.1、Windows v1.18.0** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 
@@ -85,7 +85,7 @@ flowchart TD
 
 ### 使用安装包
 
-本机已构建产物按版本放在 `dist/v版本号/`。当前可用 Windows v1.18.0 x64 MSI 与 Android v1.18.0 ARM64 APK：
+本机已构建产物按版本放在 `dist/v版本号/`。当前交付 Windows v1.18.0 x64 MSI 与 Android v1.18.1 ARM64 APK。
 
 - Windows：Windows 10／11 64位，.NET Framework 4.8。退出旧程序后运行 MSI 升级。
 - Android：Android 8.0及以上，arm64设备；使用原签名 APK 覆盖升级。

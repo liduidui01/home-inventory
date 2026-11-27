@@ -12,6 +12,7 @@ import {changeCompletion,compareReminders,moveReminder,type CompletionRecord} fr
 import {useTaskReorder} from '../lib/task-reorder'
 import QuantitySheet from '../components/QuantitySheet.vue'
 import ReminderCompletionEditor from '../components/ReminderCompletionEditor.vue'
+import reminderArt from '../assets/reminder-clock-line-art.webp'
 import {addDays,markedDates,monthTitle,needsAttention,newPurchasePrompt,onSchedule,readTimeline,shortDate,weekDays,weekday} from './timeline'
 import type {HistoryEntry} from './timeline'
 import type {Item,Reminder} from '../types'
@@ -27,6 +28,7 @@ const yearInput=ref(Number(month.value.slice(0,4)))
 const week=computed(()=>weekDays(selected.value))
 const weekEnd=computed(()=>week.value[week.value.length-1]!)
 const range=computed(()=>scope.value==='week'?week.value:[selected.value])
+let assistPress:{pointer:number;x:number;y:number;started:number}|undefined
 const monthDays=computed(()=>monthCells(month.value))
 const headers=['一','二','三','四','五','六','日']
 const records=ref<HistoryEntry[]>([]),recordDates=ref<string[]>([]),monthDates=ref<string[]>([])
@@ -90,6 +92,37 @@ function moveWeek(by:number){
 function goToday(){pickDate(today.value);calendarOpen.value=false;jumpOpen.value=false}
 function changeMonth(by:number){month.value=monthMove(month.value,by);jumpOpen.value=false}
 function changeScope(){scope.value=scope.value==='day'?'week':'day';publishDate()}
+function startAssist(event:PointerEvent){
+ if(event.isPrimary&&event.button===0)
+  assistPress={pointer:event.pointerId,x:event.clientX,y:event.clientY,started:event.timeStamp}
+}
+function clearAssist(){assistPress=undefined}
+function moveAssist(event:PointerEvent){
+ const press=assistPress
+ if(press?.pointer===event.pointerId&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>=10)clearAssist()
+}
+function releaseAssist(event:PointerEvent){
+ moveAssist(event)
+ const press=assistPress
+ if(press?.pointer!==event.pointerId)return
+ const bounds=(event.currentTarget as HTMLButtonElement).getBoundingClientRect()
+ if(event.timeStamp-press.started>=380||event.clientX<bounds.left||event.clientX>bounds.right||
+    event.clientY<bounds.top||event.clientY>bounds.bottom)clearAssist()
+}
+function interruptTouch(event:PointerEvent){
+ clearAssist()
+ if(event.pointerType==='touch'&&!event.isPrimary)cancel()
+}
+function askAssistant(event:MouseEvent){
+ const pressed=assistPress
+ clearAssist()
+ // Keyboard and assistive technology activate the native button without a pointer.
+ if(event.detail!==0&&(!pressed||event.timeStamp-pressed.started>=380))return
+ const prompt=scope.value==='week'
+  ?'请帮我安排 '+week.value[0]+' 至 '+weekEnd.value+' 的家庭待办。'
+  :'请帮我安排 '+selected.value+' 的家庭待办。'
+ void router.push({path:'/assistant',query:{prompt}})
+}
 function toggleCalendar(){calendarOpen.value=!calendarOpen.value;month.value=selected.value.slice(0,7);jumpOpen.value=false}
 function jumpMonth(value:number){
  const year=Number(yearInput.value)
@@ -201,7 +234,7 @@ function editLink(task:Reminder){return {path:'/reminders/edit',query:{...routeQ
 function openTaskMenu(card:TaskCard){
  if(active.value&&!taskBusy.value&&(card.logId||card.editable))menuCard.value=card
 }
-watch([active,selected,scope],()=>{cancel();menuCard.value=undefined;historyEdit.value=undefined})
+watch([active,selected,scope],()=>{cancel();clearAssist();menuCard.value=undefined;historyEdit.value=undefined})
 function completionFor(card:TaskCard):CompletionRecord|undefined{
  return card.logId?{id:card.logId,name:card.name,note:card.note??card.editable?.note??''}:undefined
 }
@@ -277,9 +310,13 @@ function purchase(amount:number){
 </script>
 
 <template>
- <div class="android-today" @touchmove="preventScroll">
+ <div class="android-today" @pointerdown.capture="interruptTouch" @touchmove="preventScroll">
   <header class="android-topbar">
    <h1>待办</h1>
+   <button class="android-assist-action" type="button" @pointerdown="startAssist" @pointermove="moveAssist"
+    @pointerup="releaseAssist" @pointercancel="clearAssist" @contextmenu.prevent="clearAssist" @click="askAssistant">
+    <MessageCircle :size="17" aria-hidden="true"/>让助手安排
+   </button>
   </header>
   <section class="android-calendar" aria-label="日历">
    <div class="android-calendar-top">
@@ -367,8 +404,10 @@ function purchase(amount:number){
     </div>
    </article>
   </div>
-  <p v-else-if="!historyError" class="android-empty" role="status">{{loading?'正在读取记录…':scope==='week'?'这周还没有安排或记录。':'这天还没有待办或记录。'}}</p>
-  <RouterLink class="android-assist-link" :to="{path:'/assistant',query:{prompt:scope==='week'?'请帮我安排 '+week[0]+' 至 ' +weekEnd+' 的家庭待办。':'请帮我安排 '+selected+' 的家庭待办。'}}"><MessageCircle :size="17" aria-hidden="true"/>让助手安排</RouterLink>
+  <div v-else-if="!historyError" class="android-empty" role="status">
+   <img v-if="!loading&&scope==='day'" class="android-empty-art illustrated-empty-art-image" :src="reminderArt" alt="" width="96" height="72"/>
+   <p>{{loading?'正在读取记录…':scope==='week'?'这周还没有安排或记录。':'这天还没有待办或记录。'}}</p>
+  </div>
   <Transition name="panel"><QuantitySheet v-if="active&&quantity" :item="state.items.find(item=>item.id===quantity?.id)||quantity" mode="restock" @close="quantity=undefined" @purchase="purchase"/></Transition>
   <Transition name="panel"><Modal v-if="active&&menuCard" :title="menuCard.name" @close="menuCard=undefined">
    <div class="android-task-actions">

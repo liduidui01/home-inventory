@@ -4,6 +4,7 @@ import {ChevronRight,Ellipsis,MessageCircle,Settings2} from 'lucide-vue-next'
 import type {DailyConversation} from '../ai/history'
 import {addDays} from './timeline'
 import {localDateText,validDate} from '../lib/calendar'
+import conversationArt from '../assets/conversation-labels.webp'
 const props=defineProps<{
  conversations:DailyConversation[]
  loading:boolean
@@ -70,8 +71,8 @@ function time(value?:string){
     <button v-if="canDelete(conversation)" class="android-icon android-conversation-delete" type="button" :disabled="locked" :aria-label="'更多操作：'+(conversation.title||'新对话')" @click="$emit('manage',conversation)"><Ellipsis :size="18" aria-hidden="true"/></button>
    </div>
   </section>
-  <div v-if="!loading&&!groups.length" class="android-empty">
-   <MessageCircle :size="26" aria-hidden="true"/>
+  <div v-if="!loading&&!groups.length&&!error" class="android-empty">
+   <img v-if="available" class="android-empty-art" :src="conversationArt" alt="" width="96" height="72"/>
    <p>{{available?'还没有对话':'打开设置检查 AI 连接'}}</p>
   </div>
  </section>

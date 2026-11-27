@@ -148,14 +148,19 @@ async function viewport(width,height,keyboard){
 const pick=async label=>(await wait(()=>{const control=button(label);return control&&!control.disabled&&control},label)).click()
 const clickLink=label=>[...doc().querySelectorAll('a')].find(e=>e.textContent.trim()===label).click()
 const input=(element,value)=>{element.value=value;element.dispatchEvent(new (win().Event)('input',{bubbles:true}))}
+const dispatchTouch=(element,type,y,x=50,pointerId=7,isPrimary=true)=>element.dispatchEvent(new (win().PointerEvent)(type,{
+ bubbles:true,cancelable:true,pointerType:'touch',pointerId,isPrimary,button:0,clientX:x,clientY:y
+}))
+const touchClick=element=>element.dispatchEvent(new (win().MouseEvent)('click',{bubbles:true,cancelable:true,detail:1}))
 window.__organizerState={history:{version:2,conversations:[
  {id:'daily_fixture_old',mode:'daily',title:'早些时候的会话',updated_at:'2026-09-10T08:00:00Z',
   messages:Array.from({length:18},(_,index)=>({id:'fixture_old_user_'+index,role:'user',content:'合成旧消息 '+index,created_at:'2026-09-10T08:00:00Z'}))}
 ]}}
 try{
+ const capture=new URL(location.href).searchParams.get('capture')
+ if(capture==='assistant-empty')window.__organizerState.history.conversations=[]
  frame.src='/__v115_app'
  await wait(()=>doc()?.querySelector('.android-day'), '待办首页')
- const capture=new URL(location.href).searchParams.get('capture')
  if(capture){
   document.body.style.margin='0'
   frame.style.border='0'
@@ -169,9 +174,15 @@ try{
   if(capture==='quick-item')await pick('新增物品')
   if(capture==='filters'){await pick('筛选物品');await pick('库存状态');await pick('已移除')}
   if(capture==='quick-reminder')await pick('新增待办')
+  if(capture==='settings'){tab('物品').click();await wait(()=>doc().querySelector('.android-tools a[href="#/settings"]'),'设置入口');doc().querySelector('.android-tools a[href="#/settings"]').click();await wait(()=>doc().querySelector('.android-settings'),'设置页')}
+  if(capture==='assistant-empty'){
+   tab('助手').click()
+   await wait(()=>doc().querySelector('.android-conversation-list .android-empty img')?.naturalWidth,'会话空态图片')
+  }
   if(capture==='chat'||capture==='keyboard'||capture==='answer'||capture==='model'){
-   clickLink('让助手安排')
+   await pick('让助手安排')
    const field=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
+   if(capture==='chat')await wait(()=>doc().querySelector('.ai-welcome-art')?.naturalWidth,'助手欢迎图')
    if(capture==='keyboard'){field.focus();await viewport(393,527,true)}
    if(capture==='model')doc().querySelector('.ai-model-toggle').click()
    if(capture==='answer'){
@@ -211,7 +222,24 @@ try{
  doc().querySelector('[aria-label="2026-10-31 有记录"]').click()
  await wait(()=>doc().querySelectorAll('.android-record-row').length===2,'历史记录')
  check(doc().body.innerText.includes('用掉')&&doc().body.innerText.includes('移除'),'用掉与移除分别展示')
- clickLink('让助手安排')
+ const assist=visibleControl(button('让助手安排'),'助手安排入口')
+ const assistBox=assist.getBoundingClientRect(),assistX=assistBox.left+assistBox.width/2,assistY=assistBox.top+assistBox.height/2
+ const beforeAssist=win().location.hash
+ check(assist.closest('.android-topbar')&&win().getComputedStyle(assist).userSelect==='none','助手入口位于待办顶部且不选中文字')
+ dispatchTouch(assist,'pointerdown',assistY,assistX)
+ await pause(430)
+ dispatchTouch(assist,'pointerup',assistY,assistX);touchClick(assist)
+ check(win().location.hash===beforeAssist,'长按助手入口不会跳转')
+ dispatchTouch(assist,'pointerdown',assistY,assistX)
+ const allowsMenu=assist.dispatchEvent(new (win().MouseEvent)('contextmenu',{bubbles:true,cancelable:true}))
+ dispatchTouch(assist,'pointerup',assistY,assistX);touchClick(assist)
+ check(!allowsMenu&&win().location.hash===beforeAssist,'拦截助手入口的长按菜单及后续点击')
+ dispatchTouch(assist,'pointerdown',assistY,assistX)
+ dispatchTouch(assist,'pointermove',assistY+28,assistX)
+ dispatchTouch(assist,'pointerup',assistY,assistX);touchClick(assist)
+ check(win().location.hash===beforeAssist,'从助手入口起滑不跳转')
+ dispatchTouch(assist,'pointerdown',assistY,assistX)
+ dispatchTouch(assist,'pointerup',assistY,assistX);touchClick(assist)
  const composer=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
  await wait(()=>composer.value.includes('2026-10-31'),'选中日期进入草稿')
  await wait(()=>!button('发送')?.disabled,'合成配置可以发送')
@@ -643,9 +671,6 @@ try{
  const past=await wait(()=>taskRow('合成快捷过去待办'),'过去日期待办已新增')
  const savedPast=(await stateRead()).reminders.find(row=>row.name==='合成快捷过去待办')
  check(savedPast.due_date==='2026-11-21'&&savedPast.reminder_time===''&&savedPast.period_unit==='none','只填名称时选中日真实落库，提醒和重复留空')
- const dispatchTouch=(element,type,y)=>element.dispatchEvent(new (win().PointerEvent)(type,{
-  bubbles:true,cancelable:true,pointerType:'touch',pointerId:7,isPrimary:true,button:0,clientX:50,clientY:y
- }))
  const pastTitle=past.querySelector('.android-row-copy')
  const dayRoute=win().location.hash
  dispatchTouch(pastTitle,'pointerdown',100);dispatchTouch(pastTitle,'pointermove',135)
@@ -750,6 +775,20 @@ try{
  check(!(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order,'拖动中尚未写入数据库')
  dispatchTouch(source,'pointercancel',toY)
  await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','取消拖动恢复原序并释放卡片')
+ const grip=taskRow('待办顺序丁').querySelector('.android-task-grip'),dragAssist=button('让助手安排')
+ const beforeDragAssist=win().location.hash
+ dispatchTouch(grip,'pointerdown',center(grip));await pause(450);await wait(preview,'从把手抬起待办')
+ dispatchTouch(dragAssist,'pointermove',center(dragAssist))
+ dispatchTouch(dragAssist,'pointerup',center(dragAssist));touchClick(dragAssist)
+ await wait(()=>!button('完成待办顺序丁').disabled&&reminderNames()[0]==='待办顺序丁','在列表外松手仍然保存拖动')
+ check(win().location.hash===beforeDragAssist,'从待办拖过助手按钮并松手不会误跳转')
+ await pick('撤销');await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','撤销在列表外松手的排序')
+ dispatchTouch(grip,'pointerdown',center(grip));await pause(450);await wait(preview,'再次从把手抬起')
+ dispatchTouch(grip,'pointermove',toY)
+ dispatchTouch(dragAssist,'pointerdown',center(dragAssist),50,8,false)
+ dispatchTouch(dragAssist,'pointerup',center(dragAssist));touchClick(dragAssist)
+ await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','第二根手指取消拖动并恢复原序')
+ check(win().location.hash===beforeDragAssist&&!(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order,'多指取消后没有写入或助手跳转')
  mock.holdReorder=true
  dispatchTouch(source,'pointerdown',fromY);await pause(450);dispatchTouch(source,'pointermove',toY);dispatchTouch(source,'pointerup',toY)
  await wait(()=>mock.releaseReorder&&reminderNames()[0]==='待办顺序丁','第一条正在保存时保持投影顺序')
@@ -869,7 +908,7 @@ def main():
             if os.environ.get('HOME_INVENTORY_V115_SCREENSHOTS')=='1':
                 folder=ROOT/os.environ.get('HOME_INVENTORY_V115_SCREENSHOT_DIR','.release/v1154-visual')
                 folder.mkdir(parents=True,exist_ok=True)
-                for view in ('today','items','chat','keyboard','answer','model','filters','quick-item','quick-reminder'):
+                for view in ('today','items','chat','keyboard','answer','model','filters','quick-item','quick-reminder','settings','assistant-empty'):
                     target=folder/(view+'.png')
                     path=subprocess.check_output(['wslpath','-w',str(target)],text=True).strip()
                     run=chrome_run(['--headless=new','--disable-gpu','--no-proxy-server',
