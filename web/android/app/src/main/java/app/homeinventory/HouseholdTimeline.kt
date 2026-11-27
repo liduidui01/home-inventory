@@ -52,22 +52,27 @@ internal class HouseholdTimeline(private val store: HouseholdStore, private val 
         }
         val completed = store.query(
             """
-            SELECT l.id AS log_id, r.id, r.name, l.scheduled_date,
+            SELECT l.id AS log_id, r.id, r.name, r.note, l.scheduled_date,
                    datetime(l.completed_at) AS stamp
             FROM reminder_logs l JOIN reminders r ON r.id=l.reminder_id
             WHERE l.scheduled_date BETWEEN ? AND ?
-               OR (l.scheduled_date='' AND datetime(l.completed_at)>=datetime(?) AND datetime(l.completed_at)<datetime(?))
+               OR (datetime(l.completed_at)>=datetime(?) AND datetime(l.completed_at)<datetime(?))
             ORDER BY l.id DESC
             """.trimIndent(), from, to, start, end
         )
         for (row in completed.objects()) {
             val stamp = row.value("stamp")?.toString()?.let(::localStamp)
-            val day = row.getString("scheduled_date").takeIf(String::isNotEmpty) ?: stamp?.toLocalDate()?.toString() ?: continue
-            dates.add(day)
-            if (view == "entries") {
-                events.put(json("key" to "completed:${row.getLong("log_id")}", "kind" to "completed",
-                    "id" to row.getLong("id"), "date" to day, "time" to stamp?.toLocalTime()?.toString()?.take(5).orEmpty(),
-                    "name" to row.getString("name"), "completedDate" to stamp?.toLocalDate()?.toString()))
+            val scheduled = row.getString("scheduled_date")
+            val actual = stamp?.toLocalDate()?.toString()
+            for (day in setOfNotNull(scheduled.takeIf(String::isNotEmpty),actual)) {
+                if (day < from.toString() || day > to.toString()) continue
+                dates.add(day)
+                if (view == "entries") {
+                    events.put(json("key" to "completed:${row.getLong("log_id")}", "kind" to "completed",
+                        "id" to row.getLong("id"), "date" to day, "time" to stamp?.toLocalTime()?.toString()?.take(5).orEmpty(),
+                        "name" to row.getString("name"), "note" to row.getString("note"),
+                        "logId" to row.getLong("log_id"), "completedDate" to actual,"scheduledDate" to scheduled))
+                }
             }
         }
         return json("today" to today.toString(), "dates" to JSONArray(dates.toList()), "entries" to events)

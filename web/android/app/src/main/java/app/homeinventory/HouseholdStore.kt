@@ -328,6 +328,12 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             if(method=="DELETE"){exec("DELETE FROM metadata WHERE id=?",id);return json("deleted" to true)}
         }
         if(path=="/reminders"&&method=="POST")return saveReminder(d,null)
+        if(path=="/reminder-completions"&&method=="GET")return query(
+            "SELECT l.id,l.reminder_id,l.scheduled_date,l.completed_at,r.name,r.note FROM reminder_logs l JOIN reminders r ON r.id=l.reminder_id ORDER BY l.completed_at DESC,l.id DESC"
+        )
+        Regex("^/reminder-completions/([1-9][0-9]*)$").matchEntire(path)?.let { match ->
+            if(method=="PUT"||method=="DELETE")return changeReminderCompletion(match.groupValues[1].toLong(),d,method=="DELETE")
+        }
         Regex("^/reminders/([1-9][0-9]*)(?:/(complete))?$").matchEntire(path)?.let { m ->
             val id=m.groupValues[1].toLong()
             if(method=="PUT"&&m.groupValues[2].isEmpty())return saveReminder(d,id)
@@ -506,6 +512,43 @@ class HouseholdStore(private val context: Context, name: String = "household.db"
             ordered.forEachIndexed{index,rowId->if(old[rowId]!=index)exec("UPDATE reminders SET sort_order=? WHERE id=?",index,rowId)}
         }
         return idResult(id)
+    }
+    private fun changeReminderCompletion(id:Long,d:JSONObject,deleting:Boolean):JSONObject = transaction {
+        val generation=d.value("generation")
+        if(generation !is String||generation.isEmpty()||generation!=local("ai:generation"))
+            throw AiActionException("AI_STALE_GENERATION","家庭数据已替换，请重新核对")
+        val record=one("""
+            SELECT l.reminder_id,l.scheduled_date,r.name,r.note,r.done,r.due_date,
+                   (SELECT COUNT(*) FROM reminder_logs WHERE reminder_id=r.id) AS log_count
+            FROM reminder_logs l JOIN reminders r ON r.id=l.reminder_id WHERE l.id=?
+        """.trimIndent(),id)?:bad("完成记录不存在")
+        require(d.value("expected_name")==record.getString("name")&&d.value("expected_note")==record.getString("note")){
+            "完成记录已变化，请重新打开核对"
+        }
+        val source=record.getLong("reminder_id")
+        val standalone=record.getInt("done")==1&&record.getInt("log_count")==1
+        fun useRemainingDate(){
+            if(record.getInt("done")!=1||record.getString("due_date")!=record.getString("scheduled_date"))return
+            val remaining=one("SELECT scheduled_date FROM reminder_logs WHERE reminder_id=? ORDER BY id DESC LIMIT 1",source)?:return
+            val date=remaining.getString("scheduled_date")
+            exec("UPDATE reminders SET due_date=?,reminder_time=CASE WHEN ?='' THEN '' ELSE reminder_time END WHERE id=?",date,date,source)
+        }
+        if(deleting){
+            if(standalone)exec("DELETE FROM reminders WHERE id=?",source)
+            else{exec("DELETE FROM reminder_logs WHERE id=?",id);useRemainingDate()}
+            return@transaction json("deleted" to true)
+        }
+        val name=text(d,"name","待办名称")
+        val note=optional(d.value("note"),"备注",false)
+        if(name!=record.getString("name")||note!=record.getString("note")){
+            if(standalone)exec("UPDATE reminders SET name=?,note=? WHERE id=?",name,note,source)
+            else{
+                val copied=insert("INSERT INTO reminders(name,due_date,note,series_id,done,reminder_time) VALUES(?,?,?,?,1,?)",name,record.getString("scheduled_date"),note,randomId().take(24),"")
+                exec("UPDATE reminder_logs SET reminder_id=? WHERE id=?",copied,id)
+                useRemainingDate()
+            }
+        }
+        idResult(id)
     }
     private fun completeReminder(id:Long,d:JSONObject):JSONObject {
         val r=one("SELECT * FROM reminders WHERE id=? AND done=0",id)?:bad("事项不存在或已完成");var next:String?=null

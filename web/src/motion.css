@@ -161,3 +161,14 @@
   .motion-reveal,.motion-check,.motion-icon { animation:none; }
   .motion-chevron,.android-tabs::before { transition:none !important; }
 }
+.task-reorder-list { position:relative; }
+.task-reorder-move { transition:transform 210ms cubic-bezier(.2,.8,.24,1); }
+.task-reorder-placeholder { visibility:hidden; }
+.task-reorder-preview {
+ position:fixed;top:0;left:0;z-index:65;box-sizing:border-box;margin:0;pointer-events:none;
+ color:var(--ink);background:var(--surface);border:0;border-radius:14px;
+ box-shadow:0 5px 18px var(--navigation-shadow);will-change:transform;
+}
+.task-reorder-preview.task-reorder-landing { transition:transform 190ms cubic-bezier(.22,.8,.21,1); }
+@media(prefers-reduced-motion:reduce){.task-reorder-move,.task-reorder-preview.task-reorder-landing{transition:none}}
+[data-reduced-motion=true] .task-reorder-move,[data-reduced-motion=true] .task-reorder-landing{transition:none}

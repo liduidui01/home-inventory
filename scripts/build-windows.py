@@ -19,7 +19,7 @@ import zipfile
 from speech_assets import MODEL, prepare_speech_model
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.17.1'
+VERSION = '1.18.0'
 CEFSHARP_VERSION = '151.3.240'
 CEF_VERSION = '151.3.24'
 NAME = '家中物品'

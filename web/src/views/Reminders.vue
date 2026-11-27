@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import DateTimeField from "../components/DateTimeField.vue"
 import ReminderScheduleFields from "../components/ReminderScheduleFields.vue"
-import {compareReminders,moveReminder,reminderForm} from "../lib/reminders"
+import {changeCompletion,compareReminders,moveReminder,reminderForm,type CompletionRecord} from "../lib/reminders"
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {onBeforeRouteLeave,useRoute,useRouter} from 'vue-router'
+import {useTaskReorder} from '../lib/task-reorder'
+import ReminderCompletionEditor from '../components/ReminderCompletionEditor.vue'
 import {rememberReminderView,takeReminderView} from '../lib/reminder-view'
 import {localDateText,validDate} from '../lib/calendar'
 import RestockControl from '../components/RestockControl.vue'
 import ItemCalendar from '../components/ItemCalendar.vue'
 import {confirmAction} from '../lib/confirm'
 import { ArrowDown,ArrowUp,Check,Ellipsis,Pencil,RefreshCw,Trash2,Search,MessageSquareText } from 'lucide-vue-next'
-import { api,state,load,messageOf,daysText,dateText } from '../store'
+import { api,state,load,messageOf,daysText,dateText,businessRevision } from '../store'
 import type { Reminder } from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
@@ -19,7 +21,7 @@ import reminderArt from '../assets/reminder-clock-line-art.webp'
 import { useSuccessMessage } from '../lib/feedback'
 import {useFormDraft,saveUiForm} from '../lib/drafts'
 import {matchesText} from '../lib/search'
-import {runUiAction,uiMessage,uiBusy,uiPending,uiReceipt,matchesUiForm} from '../lib/ui-actions'
+import {runUiAction,uiMessage,uiError,uiBusy,uiPending,uiReceipt,matchesUiForm,getUiContext} from '../lib/ui-actions'
 const props=defineProps<{androidEditor?:boolean}>()
 const emit=defineEmits<{'task-saved':[result:{date:string;requestId:string}];'calendar-selected':[date:string]}>()
 const route=useRoute(),router=useRouter(),restored=takeReminderView(route.fullPath)
@@ -48,8 +50,36 @@ const duePage=ref(restored?.duePage??1),lowPage=ref(restored?.lowPage??1),remind
 const dueRows=computed(()=>due.value.slice((duePage.value-1)*pageSize,duePage.value*pageSize))
 const lowRows=computed(()=>low.value.slice((lowPage.value-1)*pageSize,lowPage.value*pageSize))
 const sortedReminders=computed(()=>[...reminders.value].sort(compareReminders))
-const reminderRows=computed(()=>sortedReminders.value.slice((reminderPage.value-1)*pageSize,reminderPage.value*pageSize))
 const menuTarget=ref<Reminder>()
+const completionMenu=ref<CompletionRecord>(),historyEdit=ref<CompletionRecord>(),history=ref<CompletionRecord[]>([])
+const freshlyCompleted=ref(new Map<string,number>())
+const historyError=ref('')
+let historyQuery=0
+async function loadHistory(){
+ const request=++historyQuery
+ if(props.androidEditor||!completed.value&&!freshlyCompleted.value.size)return
+ historyError.value=''
+ try{
+  const rows=await api<CompletionRecord[]>('/reminder-completions')
+  if(request===historyQuery){
+   for(const row of rows){
+    const key=row.reminder_id+':'+row.scheduled_date
+    if(freshlyCompleted.value.get(key)===0)freshlyCompleted.value.set(key,row.id)
+   }
+   history.value=rows
+  }
+ }catch(failure){if(request===historyQuery)historyError.value=messageOf(failure)}
+}
+watch([completed,businessRevision],loadHistory,{immediate:true})
+const entries=computed(()=>{
+ const rows=sortedReminders.value
+ if(!completed.value)return rows.map(task=>({key:'task:'+task.id,task,record:undefined}))
+ const recorded=new Set(history.value.map(record=>record.reminder_id))
+ return [
+  ...history.value.filter(record=>matches(record.name)).map(record=>({key:'completion:'+record.id,record,task:undefined})),
+  ...rows.filter(task=>!recorded.has(task.id)).map(task=>({key:'task:'+task.id,task,record:undefined})),
+ ]
+})
 const movePeers=computed(()=>{
  const task=menuTarget.value
  if(!task||task.done||searchQuery.value)return []
@@ -57,7 +87,49 @@ const movePeers=computed(()=>{
  const index=rows.findIndex(row=>row.id===task.id)
  return index<0?[]:[rows[index-1],rows[index+1]]
 })
-const taskBusy=computed(()=>busy.value||uiBusy.value||!!uiPending.value)
+const taskBusy=computed(()=>busy.value||uiBusy.value||!!uiPending.value||sortSaving.value)
+const {placeholder,saving:sortSaving,project,start,context,suppressClick,preventScroll,cancel}=useTaskReorder(async move=>{
+ const task=state.value.reminders.find(row=>row.id===move.id)
+ const anchor=state.value.reminders.find(row=>row.id===move.anchor)
+ if(!task||task.done||!anchor||anchor.done||task.due_date!==move.group||anchor.due_date!==move.group)throw new Error('待办安排已变化')
+ await moveReminder(task,anchor,move.position)
+},()=>taskBusy.value)
+function sortGroup(task?:Reminder){return task&&!task.done&&!searchQuery.value?task.due_date:undefined}
+const reminderRows=computed(()=>{
+ const rows=entries.value.slice((reminderPage.value-1)*pageSize,reminderPage.value*pageSize)
+ if(completed.value)return rows
+ const pending=project(rows,row=>row.task?.id??0,row=>sortGroup(row.task))
+ if(!freshlyCompleted.value.size)return pending
+ const recentIds=new Set(freshlyCompleted.value.values())
+ const recent=history.value.filter(record=>{
+  if(!recentIds.has(record.id)||!matches(record.name))return false
+  const task=state.value.reminders.find(row=>row.id===record.reminder_id)
+  return !!task&&(task.done||task.due_date!==record.scheduled_date)
+ })
+ return [...pending,...recent.map(record=>({key:'completion:'+record.id,record,task:undefined}))]
+})
+function pressTarget(row:typeof entries.value[number]){
+ return {key:row.key,id:row.task?.id??0,group:sortGroup(row.task),menu:()=>{
+  if(taskBusy.value)return
+  if(row.task)menuTarget.value=row.task
+  else completionMenu.value=row.record
+ }}
+}
+watch([query,completed,reminderPage,typeFilter,calendarView],cancel)
+async function removeCompletion(record:CompletionRecord){
+ if(taskBusy.value)return
+ completionMenu.value=undefined
+ busy.value=true
+ try{
+  const {generation}=await getUiContext()
+  await nextTick()
+  if(!await confirmAction({title:'删除完成记录',message:`确认删除「${record.name}」的这次完成记录？`,confirmText:'删除完成记录',danger:true}))return
+  await changeCompletion(record,generation)
+  await loadHistory()
+  uiReceipt.value=null;uiError.value='';uiMessage.value='完成记录已删除'
+ }catch(failure){error.value=messageOf(failure)}
+ finally{busy.value=false}
+}
 function taskDetails(task:Reminder){
  return [task.due_date,task.reminder_time&&task.reminder_time+' 提醒',task.period_unit!=='none'&&'每 '+task.period_interval+' '+({day:'天',week:'周',month:'月',year:'年'} as Record<string,string>)[task.period_unit]].filter(Boolean).join(' · ')
 }
@@ -124,7 +196,7 @@ watch([()=>route.fullPath,()=>state.value.reminders],async()=>{
   if(calendarView.value){changeView(false,true);return}
   query.value='';typeFilter.value='reminders';completed.value=Boolean(focused.done)
   await nextTick()
-  const index=sortedReminders.value.findIndex(row=>row.id===focused.id)
+  const index=entries.value.findIndex(row=>(row.task?.id??row.record?.reminder_id)===focused.id)
   if(index<0)return
   reminderPage.value=Math.floor(index/pageSize)+1
   await focusReminder(focused.id)
@@ -146,6 +218,8 @@ async function complete(task:Reminder){
  if(taskBusy.value)return
  try{
   const receipt=await runUiAction('complete',[task.id],{},undefined,false)
+  freshlyCompleted.value.set(task.id+':'+task.due_date,0)
+  void loadHistory()
   const next=receipt.results[0]?.next_date
   uiMessage.value=next?'已完成本次，下次 '+next:'待办已完成'
  }catch{/* The shared operation feedback reports the failure. */}
@@ -195,20 +269,30 @@ async function remove(task:Reminder){
 <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
 <section v-if="!completed&&(typeFilter==='due'||(typeFilter==='all'&&due.length))" class="panel reminder-section"><div class="section-heading"><h2>物品到期<span class="section-count">{{due.length}}</span></h2><RouterLink to="/items">管理物品</RouterLink></div><article v-for="i in dueRows" :key="i.id" class="reminder-row reminder-item-row"><div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · {{dateText(i.due_date)}} · {{i.quantity}} {{i.unit}}</p></div><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink><span class="status-badge" :class="i.days_left!==null&&i.days_left<0?'status-overdue':'status-today'">{{daysText(i.days_left)}}</span></article><p v-if="!due.length" class="muted small">目前没有到提醒时间的物品。</p><PageControls v-model:page="duePage" :total="due.length" :page-size="pageSize" :disabled="busy" label="到期物品"/></section>
 <section v-if="!completed&&(typeFilter==='low'||(typeFilter==='all'&&low.length))" class="panel reminder-section"><div class="section-heading"><h2>需要补充<span class="section-count">{{low.length}}</span></h2><RouterLink to="/items">查看物品</RouterLink></div><article v-for="i in lowRows" :key="i.id" class="reminder-row reminder-item-row"><div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · 剩余 {{i.quantity}} {{i.unit}} · 库存下限 {{i.min_quantity}}</p></div><RestockControl :id="i.id" :name="i.name" :unit="i.unit" @done="message=$event"/><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink></article><p v-if="!low.length" class="muted small">没有低于库存下限的物品，可在登记时设置下限。</p><PageControls v-model:page="lowPage" :total="low.length" :page-size="pageSize" :disabled="busy" label="补充物品"/></section>
-<section v-if="typeFilter==='reminders'||(typeFilter==='all'&&reminders.length)" class="panel reminder-section">
- <div class="section-heading"><h2>{{completed?'已完成待办':'家庭待办'}}<span class="section-count">{{reminders.length}}</span></h2></div>
- <article v-for="r in reminderRows" :key="r.id" :data-reminder-id="r.id" class="reminder-row" tabindex="-1">
-  <div class="reminder-main">
-   <h3><span class="task-when">{{r.done?'已完成':!r.due_date?'未安排日期':r.days_left!==null&&r.days_left<0?'已逾期':r.days_left===0?'今天':'接下来'}}</span>{{r.name}}</h3>
-   <p v-if="taskDetails(r)">{{taskDetails(r)}}</p><p v-if="r.note">{{r.note}}</p>
-  </div>
-  <button v-if="!r.done" class="button secondary compact" :disabled="taskBusy" :aria-label="`完成${r.name}`" @click="complete(r)"><Check :size="16" aria-hidden="true"/>{{r.period_unit==='none'?'完成':'完成本次'}}</button>
-  <button class="icon-button subtle" :disabled="taskBusy" :aria-label="`更多操作：${r.name}`" @click="menuTarget=r"><Ellipsis :size="18" aria-hidden="true"/></button>
- </article>
- <p v-if="!reminders.length" class="muted small">{{searchQuery?'没有匹配的待办。':completed?'还没有已完成的待办。':'还没有待处理的待办。'}}</p>
- <PageControls v-model:page="reminderPage" :total="reminders.length" :page-size="pageSize" :disabled="busy" label="家庭待办"/>
+<section v-if="typeFilter==='reminders'||(typeFilter==='all'&&reminderRows.length)" class="panel reminder-section">
+ <div class="section-heading"><h2>{{completed?'已完成待办':'家庭待办'}}<span class="section-count">{{entries.length}}</span></h2></div>
+ <p v-if="completed&&historyError" class="field-error" role="alert">{{historyError}} <button type="button" class="button secondary compact" @click="loadHistory">重试</button></p>
+ <TransitionGroup tag="div" class="task-reorder-list" move-class="task-reorder-move" :css="false" @touchmove="preventScroll">
+  <article v-for="row in reminderRows" :key="row.key" :data-reminder-id="row.task?.id??row.record?.reminder_id"
+   :data-sort-key="row.key" :data-sort-id="sortGroup(row.task)!==undefined?row.task?.id:undefined" :data-sort-group="sortGroup(row.task)"
+   class="reminder-row reorderable-reminder" :class="{'task-reorder-placeholder':placeholder?.dataset.sortKey===row.key}" tabindex="-1"
+   @pointerdown="start($event,pressTarget(row))" @click.capture="suppressClick($event,row.key)" @contextmenu="context($event,pressTarget(row))">
+   <div v-if="row.task" class="reminder-main">
+    <h3><span class="task-when">{{row.task.done?'已完成':!row.task.due_date?'未安排日期':row.task.days_left!==null&&row.task.days_left<0?'已逾期':row.task.days_left===0?'今天':'接下来'}}</span><button class="reminder-name" type="button" data-reorder-menu @click="open(row.task)">{{row.task.name}}</button></h3>
+    <p v-if="taskDetails(row.task)">{{taskDetails(row.task)}}</p><p v-if="row.task.note">{{row.task.note}}</p>
+   </div>
+   <div v-else-if="row.record" class="reminder-main">
+    <h3><span class="task-when">已完成</span><button class="reminder-name" type="button" data-reorder-menu @click="historyEdit=row.record">{{row.record.name}}</button></h3>
+    <p>{{row.record.scheduled_date||row.record.completed_at?.slice(0,10)}}</p><p v-if="row.record.note">{{row.record.note}}</p>
+   </div>
+   <button v-if="row.task&&!row.task.done" class="button secondary compact" :disabled="taskBusy" :aria-label="`完成${row.task.name}`" @click="complete(row.task)"><Check :size="16" aria-hidden="true"/>{{row.task.period_unit==='none'?'完成':'完成本次'}}</button>
+   <button class="icon-button subtle reminder-menu-trigger" data-reorder-menu :disabled="taskBusy" :aria-label="`更多操作：${row.task?.name??row.record?.name}`" @click="pressTarget(row).menu()"><Ellipsis :size="18" aria-hidden="true"/></button>
+  </article>
+ </TransitionGroup>
+ <p v-if="!reminderRows.length" class="muted small">{{searchQuery?'没有匹配的待办。':completed?'还没有已完成的待办。':'还没有待处理的待办。'}}</p>
+ <PageControls v-model:page="reminderPage" :total="entries.length" :page-size="pageSize" :disabled="busy" label="家庭待办"/>
 </section>
-  <template v-if="typeFilter==='all'&&!due.length&&!low.length&&!reminders.length">
+  <template v-if="typeFilter==='all'&&!due.length&&!low.length&&!reminderRows.length">
    <div v-if="searchQuery" class="empty-state reminder-empty">
     <h2>没有匹配的待办</h2><p>换个关键词再试。</p>
     <button class="button secondary" type="button" @click="query=''">清除搜索</button>
@@ -221,13 +305,20 @@ async function remove(task:Reminder){
  </template>
  <Transition name="panel"><Modal v-if="menuTarget" :title="menuTarget.name" @close="menuTarget=undefined">
  <div class="reminder-menu">
-  <button v-if="!menuTarget.done" type="button" class="button secondary" @click="open(menuTarget);menuTarget=undefined"><Pencil :size="17" aria-hidden="true"/>编辑待办</button>
+  <button type="button" class="button secondary" @click="open(menuTarget);menuTarget=undefined"><Pencil :size="17" aria-hidden="true"/>编辑待办</button>
   <button v-if="movePeers[0]" type="button" class="button secondary" @click="moveFromMenu('before')"><ArrowUp :size="17" aria-hidden="true"/>上移</button>
   <button v-if="movePeers[1]" type="button" class="button secondary" @click="moveFromMenu('after')"><ArrowDown :size="17" aria-hidden="true"/>下移</button>
   <button v-if="!menuTarget.done&&!!menuTarget.due_date&&menuTarget.period_unit==='none'" type="button" class="button secondary" @click="renewTarget=menuTarget;menuTarget=undefined;renewDate='';formError=''"><RefreshCw :size="17" aria-hidden="true"/>续期</button>
   <button type="button" class="button danger-quiet" @click="remove(menuTarget)"><Trash2 :size="17" aria-hidden="true"/>删除待办</button>
  </div>
 </Modal></Transition>
+<Transition name="panel"><Modal v-if="completionMenu" :title="completionMenu.name" @close="completionMenu=undefined">
+ <div class="reminder-menu">
+  <button type="button" class="button secondary" @click="historyEdit=completionMenu;completionMenu=undefined"><Pencil :size="17" aria-hidden="true"/>编辑待办</button>
+  <button type="button" class="button danger-quiet" @click="removeCompletion(completionMenu)"><Trash2 :size="17" aria-hidden="true"/>删除完成记录</button>
+ </div>
+</Modal></Transition>
+<Transition name="panel"><ReminderCompletionEditor v-if="historyEdit" :record="historyEdit" @close="historyEdit=undefined" @saved="historyEdit=undefined;loadHistory()"/></Transition>
 <Transition name="panel"><Modal v-if="show" :title="editing?'编辑待办':'新增待办'" :busy="busy||uiBusy" @close="close">
  <form class="task-form" @submit.prevent="save">
   <p v-if="draft.restored.value" class="draft-notice">已恢复上次草稿 <button type="button" @click="draft.discard(true)">清空草稿</button></p>
@@ -246,6 +337,9 @@ async function remove(task:Reminder){
 
 <style scoped>
 .task-form-fields{display:grid;gap:12px}
+.reorderable-reminder{user-select:none;-webkit-touch-callout:none}
+.reminder-name{border:0;background:none;color:inherit;padding:0;text-align:left;font:inherit;overflow-wrap:anywhere}
+.reminder-menu-trigger{touch-action:none}
 .reminder-menu{display:flex;flex-wrap:wrap;gap:8px}
 .task-when{display:inline-block;margin-right:8px;padding:2px 7px;border-radius:6px;background:var(--surface-muted);color:var(--muted);font-size:12px;font-weight:400}
 .reminder-item-link{min-height:44px;flex-shrink:0;text-decoration:none}

@@ -1,5 +1,14 @@
 import type {Reminder} from '../types'
 import {runUiAction,uiMessage} from './ui-actions'
+import {api,load} from '../store'
+
+export interface CompletionRecord {id:number;name:string;note:string;reminder_id?:number;scheduled_date?:string;completed_at?:string}
+export async function changeCompletion(record:CompletionRecord,generation:string,edit?:{name:string;note:string}){
+ await api('/reminder-completions/'+record.id,edit?'PUT':'DELETE',{
+  generation,expected_name:record.name,expected_note:record.note,...edit,
+ })
+ await load()
+}
 
 export const repeatOptions=[
  {value:'none',label:'不重复'}, {value:'day',label:'按天'}, {value:'week',label:'按周'},

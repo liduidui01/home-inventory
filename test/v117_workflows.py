@@ -88,6 +88,35 @@ def run(url):
     check(row['due_date'] == row['reminder_time'] == '' and len(client.state()['reminders']) == 2,
           'assistant and local file import use the same optional schedule contract')
 
+    repeat_id = client.call('/reminders', {'name': '每周归整', 'due_date': '2026-09-10',
+                                          'period_unit': 'week', 'note': '原安排'}, status=201)['id']
+    client.call(f'/reminders/{repeat_id}/complete', {})
+    log = client.call('/reminder-completions')[0]
+    path = f"/reminder-completions/{log['id']}"
+    guard = dict(generation=client.call('/ui/context')['generation'], expected_name=log['name'], expected_note=log['note'])
+    future = reminder(repeat_id)
+    client.call(path, dict(guard, name='旧记录', note='单次备注', expected_name='别的记录'), 'PUT', status=422)
+    client.call(path, dict(guard, name='旧记录', note='单次备注'), 'PUT')
+    edited = client.call('/reminder-completions')[0]
+    check(edited['id'] == log['id'] and edited['completed_at'] == log['completed_at'] and
+          edited['scheduled_date'] == log['scheduled_date'] and edited['reminder_id'] != repeat_id and
+          reminder(edited['reminder_id'])['done'] and reminder(repeat_id) == future,
+          'editing an old recurring completion preserves the time and next reminder')
+    before_delete = client.call('/backup')
+    client.call('/backup/validate', before_delete)
+    client.call(path, dict(guard, expected_name=edited['name'], expected_note=edited['note']), 'DELETE')
+    check(not client.call('/reminder-completions') and reminder(repeat_id) == future,
+          'deleting a single completion preserves the recurring task')
+    client.call(f'/reminders/{repeat_id}/complete', {})
+    earlier = client.call('/reminder-completions')[0]
+    last_due = reminder(repeat_id)['due_date']
+    client.call(f'/reminders/{repeat_id}', {'name': future['name'], 'note': future['note'], 'due_date': last_due}, 'PUT')
+    client.call(f'/reminders/{repeat_id}/complete', {})
+    last = client.call('/reminder-completions')[0]
+    client.call(f"/reminder-completions/{last['id']}", guard, 'DELETE')
+    check(client.call('/reminder-completions') == [earlier] and reminder(repeat_id)['due_date'] == earlier['scheduled_date'],
+          'deleting the last occurrence of a retired series leaves its other completion visible')
+
 
 if __name__ == '__main__':
     with server() as (url, _):

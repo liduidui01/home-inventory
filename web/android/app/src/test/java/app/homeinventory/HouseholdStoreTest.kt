@@ -77,7 +77,10 @@ class HouseholdStoreTest {
         assertEquals("用掉 1 包",events.getValue("consume").getString("detail"))
         assertEquals("2026-11-24",events.getValue("completed").getString("completedDate"))
         assertEquals("00:30",events.getValue("completed").getString("time"))
-        assertEquals("restock",read("2026-11-24").single().getString("kind"))
+        val nextDay=read("2026-11-24").associateBy{it.getString("kind")}
+        assertEquals(setOf("restock","completed"),nextDay.keys)
+        assertEquals(events.getValue("completed").getLong("logId"),nextDay.getValue("completed").getLong("logId"))
+        assertEquals("2026-11-23",nextDay.getValue("completed").getString("scheduledDate"))
         val markers=call("/timeline?from=2026-11-01&to=2026-11-30&view=markers")
         assertEquals(listOf("2026-11-23","2026-11-24"),markers.getJSONArray("dates").values())
         assertEquals(0,markers.getJSONArray("entries").length())

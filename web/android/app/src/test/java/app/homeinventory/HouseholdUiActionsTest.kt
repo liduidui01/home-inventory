@@ -82,6 +82,29 @@ class HouseholdUiActionsTest:HouseholdMutationTestBase(){
   val cancel=store.request("/ui/actions/unused/cancel","POST",obj("generation" to d.getString("generation")));assertFalse(HouseholdMutationEffects.shouldRebuild("/ui/actions/unused/cancel","POST",cancel))
   val form=direct("save_reminder",emptyList(),obj("name" to "合成通知事项","due_date" to "2027-01-01"));val saved=store.request("/ui/actions","POST",form);assertTrue(HouseholdMutationEffects.shouldRebuild("/ui/actions","POST",saved));assertFalse(HouseholdMutationEffects.shouldRebuild("/ui/actions","POST",store.request("/ui/actions","POST",form)))
  }
+ @Test fun historicalCompletionCanBeEditedAndDeletedWithoutChangingTheFutureTask(){
+  val past="2026-09-10"
+  val created=send(direct("save_reminder",emptyList(),obj("name" to "循环待办","due_date" to past,"period_unit" to "week","note" to "原来")))
+  val repeatId=created.getJSONArray("results").getJSONObject(0).getLong("id")
+  send(direct("complete",listOf(repeatId)))
+  fun history(day:String)=call("/timeline?from=$day&to=$day").getJSONArray("entries").objects().single{it.getString("kind")=="completed"}
+  fun recurring()=call("/state").getJSONArray("reminders").objects().single{it.getLong("id")==repeatId}.toString()
+  val today=call("/state").getString("today")
+  val log=history(past);val id=log.getLong("logId")
+  val original=recurring();val route="/reminder-completions/$id"
+  assertEquals(id,history(today).getLong("logId"))
+  val base=obj("generation" to direct("complete",listOf(repeatId)).getString("generation"),"expected_name" to "循环待办","expected_note" to "原来")
+  call(route,"PUT",clone(base).put("expected_name","另一条").put("name","写错"),422)
+  call(route,"PUT",clone(base).put("name","回看原事项").put("note","本次备注"))
+  val edited=history(past)
+  assertEquals("回看原事项",edited.getString("name"));assertEquals("本次备注",edited.getString("note"))
+  assertEquals(id,edited.getLong("logId"));assertEquals(log.getString("completedDate"),edited.getString("completedDate"))
+  assertEquals(original,recurring())
+  assertTrue(call("/backup/validate","POST",call("/backup")).has("revision"))
+  call(route,"DELETE",clone(base).put("expected_name","回看原事项").put("expected_note","本次备注"))
+  assertTrue(call("/timeline?from=$past&to=$past").getJSONArray("entries").objects().none{it.getString("kind")=="completed"})
+  assertEquals(original,recurring())
+ }
  @Test fun manualBatchExceedsTheAiPreviewLimitAndUndoKeepsFacts(){
   val ids=mutableListOf<Long>();store.transaction{repeat(101){n->store.exec("INSERT INTO items(name,quantity,unit,category,location,due_date,note) VALUES(?,3,'包','日用品','合成原柜','2028-01-01','保留备注')","合成批量$n");ids.add(store.one("SELECT last_insert_rowid() AS id")!!.getLong("id"))}}
   val d=direct("move",ids,obj("location" to "合成新柜"));send(d);assertEquals(101,store.one("SELECT COUNT(*) AS n FROM items WHERE location='合成新柜' AND quantity=3 AND due_date='2028-01-01' AND note='保留备注'")!!.getInt("n"));send(d);assertEquals(101,rows().length());revert(d);assertEquals(101,store.one("SELECT COUNT(*) AS n FROM items WHERE location='合成原柜'")!!.getInt("n"))

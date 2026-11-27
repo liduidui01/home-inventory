@@ -223,6 +223,39 @@ class Store
         return $result;
     }
     public function deleteReminder(int $id):array{$this->run('DELETE FROM reminders WHERE id=?',[$id]);return ['deleted'=>true];}
+    public function reminderCompletions():array{
+        return $this->all('SELECT l.id,l.reminder_id,l.scheduled_date,l.completed_at,r.name,r.note FROM reminder_logs l JOIN reminders r ON r.id=l.reminder_id ORDER BY l.completed_at DESC,l.id DESC');
+    }
+    public function changeReminderCompletion(int $id,array $data,bool $delete):array{
+        return $this->householdAudit('reminder_logs',$delete?'delete':'save',$id,function()use($id,$data,$delete){
+            $this->aiExpected($data['generation']??null);
+            $record=$this->one('SELECT l.reminder_id,l.scheduled_date,r.name,r.note,r.done,r.due_date,(SELECT COUNT(*) FROM reminder_logs WHERE reminder_id=r.id) AS log_count FROM reminder_logs l JOIN reminders r ON r.id=l.reminder_id WHERE l.id=?',[$id]);
+            if(!$record)throw new InvalidArgumentException('完成记录不存在');
+            if(($data['expected_name']??null)!==$record['name']||($data['expected_note']??null)!==$record['note'])throw new InvalidArgumentException('完成记录已变化，请重新打开核对');
+            $source=(int)$record['reminder_id'];$standalone=(int)$record['done']===1&&(int)$record['log_count']===1;
+            $useRemainingDate=function()use($record,$source){
+                if((int)$record['done']!==1||$record['due_date']!==$record['scheduled_date'])return;
+                $remaining=$this->one('SELECT scheduled_date FROM reminder_logs WHERE reminder_id=? ORDER BY id DESC LIMIT 1',[$source]);
+                if(!$remaining)return;
+                $date=$remaining['scheduled_date'];
+                $this->run("UPDATE reminders SET due_date=?, reminder_time=CASE WHEN ?='' THEN '' ELSE reminder_time END WHERE id=?",[$date,$date,$source]);
+            };
+            if($delete){
+                if($standalone)$this->deleteReminder($source);
+                else{$this->run('DELETE FROM reminder_logs WHERE id=?',[$id]);$useRemainingDate();}
+                return ['deleted'=>true];
+            }
+            $name=$this->text($data,'name','待办名称');$note=$this->optionalText($data['note']??'','备注',null,false);
+            if($name===$record['name']&&$note===$record['note'])return ['id'=>$id];
+            if($standalone)$this->run('UPDATE reminders SET name=?,note=? WHERE id=?',[$name,$note,$source]);
+            else{
+                $this->run('INSERT INTO reminders(name,due_date,note,series_id,done,reminder_time) VALUES(?,?,?,?,1,?)',[$name,$record['scheduled_date'],$note,bin2hex(random_bytes(12)),'']);
+                $this->run('UPDATE reminder_logs SET reminder_id=? WHERE id=?',[(int)$this->db->lastInsertId(),$id]);
+                $useRemainingDate();
+            }
+            return ['id'=>$id];
+        });
+    }
     public function deleteList(int $id):array{$this->run('DELETE FROM lists WHERE id=?',[$id]);return ['deleted'=>true];}
     public function deleteEntry(int $id):array{$this->run('DELETE FROM list_entries WHERE id=?',[$id]);return ['deleted'=>true];}
     public function invite(array $d):array{return $this->transaction(function()use($d){$name=$this->text($d,'name','成员昵称');$token=bin2hex(random_bytes(24));$this->run('INSERT INTO members(name,invite_token) VALUES(?,?)',[$name,$token]);$id=(int)$this->db->lastInsertId();$this->rememberMemberAccess($id);return ['token'=>$token,'name'=>$name,'member_id'=>$id];});}

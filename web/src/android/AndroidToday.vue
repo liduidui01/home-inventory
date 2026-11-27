@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {ArrowDown,ArrowUp,CalendarDays,Check,ChevronDown,ChevronLeft,ChevronRight,Ellipsis,GripVertical,MessageCircle,Pencil,Trash2} from 'lucide-vue-next'
 import {api,businessRevision,load,loadError,messageOf,reloadAfterExternalChange,state,today as deviceToday} from '../store'
@@ -8,8 +8,10 @@ import {confirmAction} from '../lib/confirm'
 import {getUiContext,runUiAction,uiBusy,uiError,uiPending,uiMessage,uiReceipt,undoUiAction} from '../lib/ui-actions'
 import Modal from '../components/Modal.vue'
 import {vStateMotion} from '../lib/state-motion'
-import {compareReminders,moveReminder} from '../lib/reminders'
+import {changeCompletion,compareReminders,moveReminder,type CompletionRecord} from '../lib/reminders'
+import {useTaskReorder} from '../lib/task-reorder'
 import QuantitySheet from '../components/QuantitySheet.vue'
+import ReminderCompletionEditor from '../components/ReminderCompletionEditor.vue'
 import {addDays,markedDates,monthTitle,needsAttention,newPurchasePrompt,onSchedule,readTimeline,shortDate,weekDays,weekday} from './timeline'
 import type {HistoryEntry} from './timeline'
 import type {Item,Reminder} from '../types'
@@ -32,9 +34,10 @@ const expanded=ref(new Set<string>())
 const justCompleted=ref<{task:Reminder;date:string;requestId:string;historyKey?:string}>()
 const historyError=ref(''),markersError=ref(''),operationError=ref(''),loading=ref(false)
 const quantity=ref<Item>()
-const menuId=ref(0),deleting=ref(false)
+const menuCard=ref<TaskCard>(),deleting=ref(false)
+const historyEdit=ref<CompletionRecord>()
 const remindersById=computed(()=>new Map(state.value.reminders.map(task=>[task.id,task])))
-const menuTask=computed(()=>remindersById.value.get(menuId.value))
+const menuTask=computed(()=>menuCard.value?.editable)
 const moveGroups=computed(()=>{
  const groups=new Map<string,Reminder[]>()
  for(const task of [...state.value.reminders].sort(compareReminders)){
@@ -48,17 +51,21 @@ const moveGroups=computed(()=>{
 const canMove=(task:Reminder)=>!task.done&&(moveGroups.value.get(task.due_date)?.length??0)>1
 const menuPeers=computed(()=>{
  const task=menuTask.value
- if(!task||task.done)return []
+ if(!task||menuCard.value?.done)return []
  const rows=moveGroups.value.get(task.due_date)??[]
  const index=rows.findIndex(row=>row.id===task.id)
  return index<0?[]:[rows[index-1],rows[index+1]]
 })
-const taskBusy=computed(()=>deleting.value||uiBusy.value||!!uiPending.value)
-const drag=ref<{id:number;anchor?:number;position?:'before'|'after'}>()
-const gestureMessage=ref('')
-let press:{id:number;pointer:number;x:number;y:number;timer:number;held:boolean;moved:boolean}|undefined
-let suppressedClick:{id:number;until:number}|undefined
-let scrollFrame=0,dragY=0
+const taskBusy=computed(()=>deleting.value||uiBusy.value||!!uiPending.value||sortSaving.value)
+const {placeholder,dragging,saving:sortSaving,project,start,context,suppressClick,preventScroll,cancel}=useTaskReorder(async move=>{
+ const task=remindersById.value.get(move.id),anchor=remindersById.value.get(move.anchor)
+ if(!task||task.done||!anchor||anchor.done||task.due_date!==move.group||anchor.due_date!==move.group)throw new Error('待办安排已变化')
+ await moveReminder(task,anchor,move.position)
+},()=>taskBusy.value)
+function sortGroup(task:TaskCard){return !task.done&&task.editable?task.scheduled:undefined}
+function pressTarget(task:TaskCard){
+ return {key:task.key,id:task.id,group:sortGroup(task),menu:()=>openTaskMenu(task)}
+}
 
 let recordRequest=0,markerRequest=0,lastRange=''
 const recordsByRange=new Map<string,{entries:HistoryEntry[];dates:string[]}>()
@@ -154,28 +161,29 @@ watch(businessRevision,()=>{
 watch([()=>range.value.join(','),active,businessRevision],loadRecords,{immediate:true})
 watch([month,calendarOpen,active,businessRevision],loadMarkers,{immediate:true})
 
-function pendingCard(row:Reminder){
- return {key:'task:'+row.id,id:row.id,name:row.name,time:row.reminder_time,scheduled:row.due_date,done:!!row.done,completedDate:null,editable:row}
+type TaskCard={key:string;id:number;name:string;time:string;scheduled:string;done:boolean;completedDate?:string|null;editable?:Reminder;logId?:number;note?:string}
+function pendingCard(row:Reminder):TaskCard{
+ return {key:'task:'+row.id,id:row.id,name:row.name,time:row.reminder_time,scheduled:row.due_date,done:!!row.done,editable:row}
 }
 const groups=computed(()=>range.value.map(date=>{
  const logs=records.value.filter(entry=>entry.date===date)
  const completed=logs.filter(entry=>entry.kind==='completed')
  const completedById=new Set<number>()
- const completedTasks=completed.map(row=>{
+ const completedTasks=completed.map((row):TaskCard=>{
   const key=completedById.has(row.id)?row.key:'task:'+row.id
   completedById.add(row.id)
-  return {key,id:row.id,name:row.name,time:row.time,scheduled:row.date,done:true,completedDate:row.completedDate,editable:undefined}
+  return {key,id:row.id,name:row.name,time:row.time,scheduled:row.scheduledDate??row.date,done:true,completedDate:row.completedDate,editable:remindersById.value.get(row.id),logId:row.logId,note:row.note}
  })
  const local=justCompleted.value
  if(local?.date===date&&!local.historyKey&&!completedById.has(local.task.id)){
   const {id,name}=local.task
-  completedById.add(id);completedTasks.push({key:'task:'+id,id,name,time:'',scheduled:date,done:true,completedDate:today.value,editable:undefined})
+  completedById.add(id);completedTasks.push({key:'task:'+id,id,name,time:'',scheduled:date,done:true,completedDate:today.value})
  }
  const planned=state.value.reminders.filter(row=>onSchedule(row,date,today.value)&&!completedById.has(row.id)
   &&(scope.value==='day'||date!==today.value||row.due_date===date||row.due_date<range.value[0]!)).sort(compareReminders)
  const attention=state.value.items.filter(item=>needsAttention(item,date,today.value))
   .sort((a,b)=>(a.due_date||'9999').localeCompare(b.due_date||'9999')||a.id-b.id)
- return {date,tasks:[...planned.map(pendingCard),...completedTasks],attention,records:logs.filter((row):row is HistoryEntry&{kind:keyof typeof labels}=>row.kind!=='completed')}
+ return {date,tasks:[...planned.filter(row=>!row.done).map(pendingCard),...planned.filter(row=>row.done).map(pendingCard),...completedTasks],attention,records:logs.filter((row):row is HistoryEntry&{kind:keyof typeof labels}=>row.kind!=='completed')}
 }))
 const unscheduled=computed(()=>({
  date:'',tasks:(moveGroups.value.get('')??[]).map(pendingCard),attention:[],records:[],
@@ -190,141 +198,48 @@ function taskSubtitle(task:{time:string;scheduled:string;done:boolean;completedD
 }
 function itemLink(id:number){return {path:'/items/'+id,query:{source:'reminders',...routeQuery()}}}
 function editLink(task:Reminder){return {path:'/reminders/edit',query:{...routeQuery(),edit:String(task.id)}}}
-function openTaskMenu(id:number){
- if(active.value&&!taskBusy.value&&remindersById.value.has(id))menuId.value=id
+function openTaskMenu(card:TaskCard){
+ if(active.value&&!taskBusy.value&&(card.logId||card.editable))menuCard.value=card
 }
-function cancelPress(){
- if(press)window.clearTimeout(press.timer)
- if(scrollFrame)cancelAnimationFrame(scrollFrame)
- press=undefined;drag.value=undefined;scrollFrame=0
+watch([active,selected,scope],()=>{cancel();menuCard.value=undefined;historyEdit.value=undefined})
+function completionFor(card:TaskCard):CompletionRecord|undefined{
+ return card.logId?{id:card.logId,name:card.name,note:card.note??card.editable?.note??''}:undefined
 }
-function startPress(event:PointerEvent,task?:Reminder){
- if(event.button!==0||!event.isPrimary)return
- suppressedClick=undefined
- if(!task||taskBusy.value||task.done)return
- if(event.target instanceof Element&&event.target.closest('button:not(.android-task-more)'))return
- cancelPress()
- press={id:task.id,pointer:event.pointerId,x:event.clientX,y:event.clientY,held:false,moved:false,timer:window.setTimeout(()=>{
-  if(!press)return
-  press.held=true
-  if(canMove(task)){
-   drag.value={id:task.id}
-   gestureMessage.value='拖到想放的位置，松开保存顺序'
-  }
- },380)}
+function editTask(card:TaskCard){
+ menuCard.value=undefined
+ const history=completionFor(card)
+ if(history)historyEdit.value=history
+ else if(card.editable)void router.push(editLink(card.editable))
 }
-function markDrop(y:number){
- const current=drag.value,source=remindersById.value.get(current?.id??0)
- if(!current||!source)return
- const peers=moveGroups.value.get(source.due_date)??[]
- const ids=peers.map(peer=>peer.id),peerIds=new Set(ids)
- const rows=[...document.querySelectorAll<HTMLElement>('.android-task-row[data-move-id]')]
-  .filter(row=>peerIds.has(Number(row.dataset.moveId)))
- const row=rows.find(row=>y<=row.getBoundingClientRect().bottom)??rows[rows.length-1]
- const anchor=Number(row?.dataset.moveId)
- if(!row||anchor===current.id){if(current.anchor)drag.value={id:current.id};return}
- const bounds=row.getBoundingClientRect()
- const position=y<bounds.top+bounds.height/2?'before':'after'
- const sourceIndex=ids.indexOf(current.id),anchorIndex=ids.indexOf(anchor)
- const alreadyThere=position==='before'?sourceIndex===anchorIndex-1:sourceIndex===anchorIndex+1
- if(alreadyThere){if(current.anchor)drag.value={id:current.id};return}
- if(current.anchor!==anchor||current.position!==position)drag.value={id:current.id,anchor,position}
-}
-function dragScroll(){
- scrollFrame=0
- if(!drag.value||!press?.moved)return
- const height=window.visualViewport?.height??window.innerHeight
- const delta=dragY<80?-8:dragY>height-105?8:0
- if(!delta)return
- window.scrollBy(0,delta)
- markDrop(dragY)
- scrollFrame=requestAnimationFrame(dragScroll)
-}
-function movePress(event:PointerEvent){
- if(!press||event.pointerId!==press.pointer)return
- const distance=Math.hypot(event.clientX-press.x,event.clientY-press.y)
- if(!press.held){if(distance>=10)cancelPress();return}
- if(!drag.value||distance<5&&!press.moved)return
- press.moved=true;dragY=event.clientY
- markDrop(event.clientY)
- if(!scrollFrame)scrollFrame=requestAnimationFrame(dragScroll)
-}
-function releasePress(event:PointerEvent){
- if(!press||event.pointerId!==press.pointer)return
- const {id,held,moved}=press
- const drop=drag.value
- cancelPress()
- if(!held)return
- suppressedClick={id,until:performance.now()+500}
- gestureMessage.value=''
- if(drop?.anchor&&drop.position){
-  const task=remindersById.value.get(id),anchor=remindersById.value.get(drop.anchor)
-  if(task&&anchor)void commitMove(task,anchor,drop.position)
- }else if(!moved)openTaskMenu(id)
-}
-function pointerCancelled(event:PointerEvent){
- if(press?.pointer!==event.pointerId)return
- cancelPress();gestureMessage.value=''
-}
-function preventDragScroll(event:TouchEvent){if(drag.value&&event.cancelable)event.preventDefault()}
-function contextTask(event:MouseEvent,id:number){
- if(!remindersById.value.has(id))return
- if(press||event.button===2||('pointerType' in event&&event.pointerType==='touch')){
-  event.preventDefault()
-  if(!press&&event.button===2&&(!('pointerType' in event)||event.pointerType!=='touch'))openTaskMenu(id)
- }
-}
-function stopHeldClick(event:MouseEvent,id:number){
- if(suppressedClick?.id!==id||event.detail===0||performance.now()>suppressedClick.until)return
- suppressedClick=undefined;event.preventDefault();event.stopPropagation()
-}
-function stopDragging(){cancelPress();gestureMessage.value='';suppressedClick=undefined}
-watch([active,selected,scope],()=>{stopDragging();menuId.value=0})
-onMounted(()=>{
- window.addEventListener('pointermove',movePress)
- window.addEventListener('pointerup',releasePress)
- window.addEventListener('pointercancel',pointerCancelled)
- window.addEventListener('blur',stopDragging)
-})
-onBeforeUnmount(()=>{
- stopDragging()
- window.removeEventListener('pointermove',movePress)
- window.removeEventListener('pointerup',releasePress)
- window.removeEventListener('pointercancel',pointerCancelled)
- window.removeEventListener('blur',stopDragging)
-})
-function editFromMenu(){
- const task=menuTask.value
- menuId.value=0
- if(task)void router.push(editLink(task))
-}
-async function commitMove(task:Reminder,anchor:Reminder,position:'before'|'after'){
- if(taskBusy.value)return
+async function moveFromMenu(position:'before'|'after'){
+ const task=menuTask.value,anchor=menuPeers.value[position==='before'?0:1]
+ if(!task||!anchor||taskBusy.value)return
+ menuCard.value=undefined
  try{await moveReminder(task,anchor,position)}
  catch{/* The shared operation feedback reports the failure. */}
 }
-function moveFromMenu(position:'before'|'after'){
- const task=menuTask.value,anchor=menuPeers.value[position==='before'?0:1]
- if(!task||!anchor||taskBusy.value)return
- menuId.value=0
- void commitMove(task,anchor,position)
-}
 async function deleteFromMenu(){
- const task=menuTask.value
- if(!task||deleting.value||uiBusy.value||uiPending.value)return
- deleting.value=true;operationError.value='';menuId.value=0
+ const card=menuCard.value,task=card?.editable
+ if(!card||(!card.logId&&!task)||taskBusy.value)return
+ deleting.value=true;operationError.value='';menuCard.value=undefined
  try{
   const {generation}=await getUiContext();await nextTick()
   if(!active.value)return
-  const scope=task.period_unit==='none'?'完成记录':'后续安排和完成记录'
-  if(!await confirmAction({title:'删除待办',message:`删除「${task.name}」及其${scope}？此操作无法撤销。`,confirmText:'删除待办',danger:true}))return
-  if((await getUiContext()).generation!==generation||remindersById.value.get(task.id)?.name!==task.name)throw new Error('待办已变化，请重新核对。')
-  try{await api('/reminders/'+task.id,'DELETE');await load()}
-  catch(failure){
+  const title=card.logId?'删除完成记录':'删除待办'
+  const effect=card.logId?'这次完成记录将被移除。':task?.period_unit==='none'?'这条待办及其完成记录将被删除。':'这条待办的后续安排和完成记录将被删除。'
+  if(!await confirmAction({title,message:`确认删除「${card.name}」？${effect}`,confirmText:title,danger:true}))return
+  if((await getUiContext()).generation!==generation||!card.logId&&remindersById.value.get(card.id)?.name!==card.name)throw new Error('待办已变化，请重新核对。')
+  try{
+   const history=completionFor(card)
+   if(history){
+    await changeCompletion(history,generation)
+    records.value=records.value.filter(entry=>entry.logId!==history.id)
+   }else{await api('/reminders/'+card.id,'DELETE');await load()}
+  }catch(failure){
    await reloadAfterExternalChange()
-   if(loadError.value||remindersById.value.has(task.id))throw failure
+   if(card.logId||loadError.value||remindersById.value.has(card.id))throw failure
   }
-  uiReceipt.value=null;uiError.value='';uiMessage.value='待办已删除'
+  uiReceipt.value=null;uiError.value='';uiMessage.value=card.logId?'完成记录已删除':'待办已删除'
  }catch(failure){operationError.value=messageOf(failure)}
  finally{deleting.value=false}
 }
@@ -347,7 +262,7 @@ async function complete(id:number,date:string){
  operationError.value=''
  try{
   const receipt=await runUiAction('complete',[id],{},undefined,committed=>{
-   if(committed.status==='committed'&&(date===task.due_date||!task.due_date))justCompleted.value={task,date:date||today.value,requestId:committed.request_id}
+   if(committed.status==='committed')justCompleted.value={task,date:date||today.value,requestId:committed.request_id}
   })
   const next=receipt.results[0]?.next_date
   uiMessage.value=typeof next==='string'?'已完成本次，下次 '+next:'待办已完成'
@@ -362,7 +277,7 @@ function purchase(amount:number){
 </script>
 
 <template>
- <div class="android-today" @touchmove="preventDragScroll">
+ <div class="android-today" @touchmove="preventScroll">
   <header class="android-topbar">
    <h1>待办</h1>
   </header>
@@ -412,24 +327,27 @@ function purchase(amount:number){
   </div>
   <p v-if="operationError" class="android-note field-error" role="alert">{{operationError}}</p>
   <div v-if="historyError" class="android-error motion-reveal" role="alert"><span>未能读取记录。{{historyError}}</span><button class="android-text-button" type="button" @click="loadRecords">重试</button></div>
-  <span class="sr-only" role="status">{{gestureMessage}}</span>
+  <span class="sr-only" role="status">{{dragging?'拖到想放的位置，松开保存顺序':''}}</span>
   <div v-if="hasContent" class="android-day-stream">
    <article v-for="group in visibleGroups" :key="group.date" class="android-day" :class="{'week-group':scope==='week'&&group.date}">
     <aside v-if="scope==='week'&&group.date" class="android-date-stub"><strong>{{Number(group.date.slice(8))}}</strong><small>{{weekday(group.date)}}</small></aside>
     <div class="android-day-content">
      <section v-if="group.tasks.length" class="android-group">
-      <h3>{{group.date?'待办':'未安排日期'}}<span v-if="drag&&group.tasks.some(task=>task.id===drag?.id)" class="task-drag-hint" aria-hidden="true">拖动后松开</span></h3>
-      <div v-for="task in group.tasks" :key="task.key" class="android-row android-task-row"
-       :data-move-id="task.editable&&!task.done?task.id:undefined"
-       :class="{'task-dragging':drag?.id===task.id&&!task.done,'task-drop-before':drag?.anchor===task.id&&drag?.position==='before'&&!task.done,'task-drop-after':drag?.anchor===task.id&&drag?.position==='after'&&!task.done}"
-       @pointerdown="startPress($event,task.editable)" @click.capture="stopHeldClick($event,task.id)" @contextmenu="task.editable&&!task.done&&contextTask($event,task.id)">
+      <h3>{{group.date?'待办':'未安排日期'}}</h3>
+      <TransitionGroup tag="div" class="task-reorder-list" move-class="task-reorder-move" :css="false">
+      <div v-for="task in project(group.tasks,row=>row.id,sortGroup)" :key="task.key" class="android-row android-task-row"
+       :data-sort-id="sortGroup(task)!==undefined?task.id:undefined" :data-sort-group="sortGroup(task)" :data-sort-key="task.key"
+       :class="{'task-reorder-placeholder':placeholder?.dataset.sortKey===task.key,'task-row-completed':task.done}"
+       @pointerdown="start($event,pressTarget(task))" @click.capture="suppressClick($event,task.key)" @contextmenu="context($event,pressTarget(task))">
        <button v-if="!task.done" class="android-check" type="button" :disabled="taskBusy" :aria-label="'完成'+task.name" @click="complete(task.id,group.date)"><span/></button>
        <button v-else-if="justCompleted?.task.id===task.id&&justCompleted.date===group.date&&uiReceipt?.request_id===justCompleted.requestId&&uiReceipt?.can_undo" class="android-check completed" type="button" :disabled="taskBusy" :aria-label="'撤销完成'+task.name" @click="undoUiAction"><Check class="motion-check" :size="15" aria-hidden="true"/></button>
        <span v-else class="android-check completed" aria-label="已完成"><Check class="motion-check" :size="15" aria-hidden="true"/></span>
        <RouterLink v-if="task.editable&&!task.done" :to="editLink(task.editable)" class="android-row-copy" :draggable="false"><strong>{{task.name}}</strong><small v-if="taskSubtitle(task,group.date)">{{taskSubtitle(task,group.date)}}</small></RouterLink>
+       <button v-else-if="task.logId||task.editable" class="android-row-copy android-history-task" type="button" data-reorder-menu @click="editTask(task)"><strong>{{task.name}}</strong><small>{{taskSubtitle(task,group.date)}}</small></button>
        <div v-else class="android-row-copy"><strong>{{task.name}}</strong><small>{{taskSubtitle(task,group.date)}}</small></div>
-       <button v-if="task.editable&&!task.done" class="android-icon android-task-more" :class="{'android-task-grip':canMove(task.editable)}" type="button" :disabled="taskBusy" :aria-label="'更多操作：'+task.name" :title="canMove(task.editable)?'按住拖动，轻点打开操作':'更多操作'" @click="openTaskMenu(task.id)"><component :is="canMove(task.editable)?GripVertical:Ellipsis" :size="18" aria-hidden="true"/></button>
+       <button v-if="task.editable||task.logId" class="android-icon android-task-more" :class="{'android-task-grip':!task.done&&task.editable&&canMove(task.editable)}" data-reorder-menu type="button" :disabled="taskBusy" :aria-label="'更多操作：'+task.name" :title="!task.done&&task.editable&&canMove(task.editable)?'按住拖动，轻点打开操作':'更多操作'" @click="openTaskMenu(task)"><component :is="!task.done&&task.editable&&canMove(task.editable)?GripVertical:Ellipsis" :size="18" aria-hidden="true"/></button>
       </div>
+      </TransitionGroup>
      </section>
      <section v-if="group.attention.length" class="android-group">
       <h3>库存提醒</h3>
@@ -452,13 +370,14 @@ function purchase(amount:number){
   <p v-else-if="!historyError" class="android-empty" role="status">{{loading?'正在读取记录…':scope==='week'?'这周还没有安排或记录。':'这天还没有待办或记录。'}}</p>
   <RouterLink class="android-assist-link" :to="{path:'/assistant',query:{prompt:scope==='week'?'请帮我安排 '+week[0]+' 至 ' +weekEnd+' 的家庭待办。':'请帮我安排 '+selected+' 的家庭待办。'}}"><MessageCircle :size="17" aria-hidden="true"/>让助手安排</RouterLink>
   <Transition name="panel"><QuantitySheet v-if="active&&quantity" :item="state.items.find(item=>item.id===quantity?.id)||quantity" mode="restock" @close="quantity=undefined" @purchase="purchase"/></Transition>
-  <Transition name="panel"><Modal v-if="active&&menuTask" :title="menuTask.name" @close="menuId=0">
+  <Transition name="panel"><Modal v-if="active&&menuCard" :title="menuCard.name" @close="menuCard=undefined">
    <div class="android-task-actions">
-    <button type="button" class="button secondary" @click="editFromMenu"><Pencil :size="17" aria-hidden="true"/>编辑待办</button>
+    <button type="button" class="button secondary" @click="editTask(menuCard)"><Pencil :size="17" aria-hidden="true"/>编辑待办</button>
     <button v-if="menuPeers[0]" type="button" class="button secondary" @click="moveFromMenu('before')"><ArrowUp :size="17" aria-hidden="true"/>上移</button>
     <button v-if="menuPeers[1]" type="button" class="button secondary" @click="moveFromMenu('after')"><ArrowDown :size="17" aria-hidden="true"/>下移</button>
-    <button type="button" class="button danger-quiet" :disabled="deleting||uiBusy||!!uiPending" @click="deleteFromMenu"><Trash2 :size="17" aria-hidden="true"/>删除待办</button>
+    <button type="button" class="button danger-quiet" :disabled="deleting||uiBusy||!!uiPending" @click="deleteFromMenu"><Trash2 :size="17" aria-hidden="true"/>{{menuCard.logId?'删除完成记录':'删除待办'}}</button>
    </div>
   </Modal></Transition>
+  <Transition name="panel"><ReminderCompletionEditor v-if="active&&historyEdit" :record="historyEdit" @close="historyEdit=undefined" @saved="historyEdit=undefined"/></Transition>
  </div>
 </template>

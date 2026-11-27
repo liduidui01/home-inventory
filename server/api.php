@@ -147,6 +147,8 @@ try{
     if(preg_match('#^/api/v1/metadata/([1-9][0-9]*)$#',$path,$m)){if($method==='PUT')respond($store->householdAudit('metadata','save',(int)$m[1],fn()=>$store->saveMetadata($body,(int)$m[1])));if($method==='DELETE')respond($store->householdAudit('metadata','delete',(int)$m[1],fn()=>$store->deleteMetadata((int)$m[1])));}
     if($method==='PUT'&&$path==='/api/v1/settings')respond($store->saveSettings($body));
     if($method==='POST'&&$path==='/api/v1/reminders')respond($store->householdAudit('reminders','save',null,fn()=>$store->saveReminder($body)),201);
+    if($method==='GET'&&$path==='/api/v1/reminder-completions')respond($store->reminderCompletions());
+    if(in_array($method,['PUT','DELETE'],true)&&preg_match('#^/api/v1/reminder-completions/([1-9][0-9]*)$#',$path,$m))respond($store->changeReminderCompletion((int)$m[1],$body,$method==='DELETE'));
     if(preg_match('#^/api/v1/reminders/([1-9][0-9]*)(?:/(complete))?$#',$path,$m)){if($method==='PUT'&&empty($m[2]))respond($store->householdAudit('reminders','save',(int)$m[1],fn()=>$store->saveReminder($body,(int)$m[1])));if($method==='DELETE'&&empty($m[2]))respond($store->householdAudit('reminders','delete',(int)$m[1],fn()=>$store->deleteReminder((int)$m[1])));if($method==='POST'&&isset($m[2]))respond($store->householdAudit('reminders','complete_or_renew',(int)$m[1],fn()=>$store->completeReminder((int)$m[1],$body)));}
     if(in_array($method,['POST','PUT'],true)&&preg_match('#^/api/v1/lists(?:/[1-9][0-9]*)?$#',$path)&&array_key_exists('entries',$body)){
         $typed=json_decode($raw);if(!is_array($typed->entries))throw new InvalidArgumentException('清单项目应为数组');

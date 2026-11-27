@@ -11,6 +11,9 @@ export interface HistoryEntry {
  name:string
  detail?:string
  completedDate?:string|null
+ logId?:number
+ note?:string
+ scheduledDate?:string
 }
 interface TimelineResponse {today:string;dates:string[];entries:HistoryEntry[]}
 export const weekdays=['周日','周一','周二','周三','周四','周五','周六']

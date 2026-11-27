@@ -62,6 +62,10 @@ BRIDGE = '''
  const wrap=(body,status=200)=>({status,content:JSON.stringify(body)})
  window.Capacitor.nativePromise=async(plugin,method,options)=>{
   if(plugin!=='Household'||method!=='request')return original(plugin,method,options)
+  if(options.path==='/ui/actions'&&options.body?.action==='reorder_reminder'&&mock.holdReorder){
+   mock.holdReorder=false
+   await new Promise(resolve=>{mock.releaseReorder=resolve})
+  }
   if(options.path==='/ui/actions'&&options.body?.action==='save_item'){
    if(mock.failQuickOnce){mock.failQuickOnce=false;return wrap({error:'合成保存失败'},422)}
    if(mock.loseQuickOnce){
@@ -84,9 +88,9 @@ BRIDGE = '''
    if(mock.includeReminderHistory){
     const response=await forward('/api/v1/backup')
     const {data}=await response.json()
-    const names=new Map(data.reminders.map(row=>[row.id,row.name]))
+    const tasks=new Map(data.reminders.map(row=>[row.id,row]))
     for(const row of data.reminder_logs){
-     if(names.has(row.reminder_id))entries.push({key:'reminder:'+row.id,kind:'completed',id:row.reminder_id,name:names.get(row.reminder_id),date:row.scheduled_date,time:'09:00',completedDate:'2026-11-23'})
+     if(tasks.has(row.reminder_id))entries.push({key:'completed:'+row.id,kind:'completed',id:row.reminder_id,logId:row.id,name:tasks.get(row.reminder_id).name,note:tasks.get(row.reminder_id).note,date:row.scheduled_date||'2026-11-23',time:'09:00',completedDate:'2026-11-23'})
     }
    }
    const matching=entries.filter(row=>row.date>=range.get('from')&&row.date<=range.get('to'))
@@ -635,7 +639,7 @@ try{
  input(await wait(quickTaskName,'待办名称字段'),'合成快捷过去待办')
  check(!doc().querySelector('dialog[open] details').open,'提醒、重复和备注默认折叠')
  await pick('保存')
- const taskRow=name=>[...doc().querySelectorAll('.android-task-row')].find(row=>row.textContent.includes(name))
+ const taskRow=name=>[...doc().querySelectorAll('.android-day-stream .android-task-row')].find(row=>row.textContent.includes(name))
  const past=await wait(()=>taskRow('合成快捷过去待办'),'过去日期待办已新增')
  const savedPast=(await stateRead()).reminders.find(row=>row.name==='合成快捷过去待办')
  check(savedPast.due_date==='2026-11-21'&&savedPast.reminder_time===''&&savedPast.period_unit==='none','只填名称时选中日真实落库，提醒和重复留空')
@@ -689,7 +693,27 @@ try{
  taskRow('合成快捷周期待办').querySelector('button.android-check').click()
  await wait(()=>taskRow('合成快捷周期待办')?.querySelector('.completed'),'重新完成周期待办')
  await wait(()=>doc().querySelector('.operation-toast')?.innerText.includes('已完成本次'),'重新完成产生真实回执')
- check(!taskRow('合成快捷周期待办').querySelector('.android-task-more'),'完成历史不提供对未来安排的删除入口')
+ const pastCompleted=taskRow('合成快捷周期待办').querySelector('.android-row-copy')
+ const holdY=pastCompleted.getBoundingClientRect().top+10
+ dispatchTouch(pastCompleted,'pointerdown',holdY);await pause(450)
+ check(!doc().querySelector('.task-reorder-preview'),'已完成待办长按不进入排序')
+ dispatchTouch(pastCompleted,'pointerup',holdY)
+ await wait(()=>button('删除完成记录'),'已完成待办长按可打开删除菜单')
+ await pick('删除完成记录')
+ await wait(()=>sheet()?.querySelector('.confirmation-copy'),'确认删除历史记录')
+ await pick('取消')
+ await wait(()=>!!taskRow('合成快捷周期待办')&&!sheet(),'取消删除保留历史记录')
+ taskRow('合成快捷周期待办').querySelector('.android-row-copy').click()
+ input(await wait(()=>sheet()?.querySelector('[name=history-name]'),'可编辑以往完成的事项'),'旧完成记录改名')
+ input(sheet().querySelector('[name=history-note]'),'只改本次')
+ await pick('保存')
+ await wait(()=>taskRow('旧完成记录改名')&&!sheet(),'历史编辑回读')
+ const notices=(await stateRead()).reminders
+ check(notices.some(row=>row.name==='旧完成记录改名'&&row.done&&row.note==='只改本次')&&notices.some(row=>row.name==='合成快捷周期待办'&&!row.done),'历史编辑独立保存并保留未来安排')
+ await pick('更多操作：旧完成记录改名');await pick('删除完成记录')
+ await wait(()=>sheet()?.querySelector('.confirmation-copy'),'历史记录独立删除')
+ await pick('删除完成记录')
+ await wait(()=>!taskRow('旧完成记录改名')&&!sheet(),'完成记录删除后在过去日期消失')
  await pick('下一周')
  await wait(()=>new URLSearchParams(win().location.hash.split('?')[1]).get('date')==='2026-12-05','日历切换完成')
  const moreNext=await wait(()=>{const el=taskRow('合成快捷周期待办')?.querySelector('.android-task-more');return el&&!el.disabled&&el},'找到以后一次的安排')
@@ -700,8 +724,8 @@ try{
  await pick('删除待办')
  await wait(()=>!taskRow('合成快捷周期待办'),'删除周期待办刷新列表')
  checks.push('新增、长按、取消、完成和删除完整通过')
- const reminderNames=()=>[...doc().querySelectorAll('.android-task-row .android-row-copy strong')].map(row=>row.textContent.trim())
- for(const title of ['待办顺序甲','待办顺序乙']){
+ const reminderNames=()=>[...doc().querySelectorAll('.android-day-stream .android-task-row .android-row-copy strong')].map(row=>row.textContent.trim())
+ for(const title of ['待办顺序甲','待办顺序乙','待办顺序丙','待办顺序丁']){
   await pick('新增待办');input(await wait(quickTaskName,'待办名称'),title)
   dateField().click();await pick('清除日期');await pick('保存')
   await wait(()=>!sheet()&&taskRow(title),'保存无日期的待办')
@@ -712,20 +736,38 @@ try{
  await pick('更多操作：待办顺序乙');await pick('上移')
  await wait(()=>reminderNames()[0]==='待办顺序乙','单点上移保存次序')
  await pick('撤销');await wait(()=>reminderNames()[0]==='待办顺序甲','撤销上移')
- const source=taskRow('待办顺序乙').querySelector('.android-row-copy'),target=taskRow('待办顺序甲')
- const fromY=source.getBoundingClientRect().y+6,toY=target.getBoundingClientRect().y+6
- dispatchTouch(source,'pointerdown',fromY);await pause(450);dispatchTouch(source,'pointermove',toY)
- await wait(()=>target.classList.contains('task-drop-before'),'拖动时有插入标记')
+ const center=node=>{const box=node.getBoundingClientRect();return box.top+box.height/2}
+ const preview=()=>doc().querySelector('.task-reorder-preview')
+ const source=taskRow('待办顺序丁').querySelector('.android-row-copy'),target=taskRow('待办顺序甲')
+ const fromY=center(source),toY=center(target)-9
+ dispatchTouch(source,'pointerdown',fromY);await pause(450)
+ const lifted=await wait(preview,'长按显示跟手卡片')
+ const initialTop=lifted.getBoundingClientRect().top
+ dispatchTouch(source,'pointermove',toY)
+ check(Math.abs(lifted.getBoundingClientRect().top-initialTop-(toY-fromY))<1,'同一指针事件内跟手位移与触点偏差小于一像素')
+ await wait(()=>reminderNames()[0]==='待办顺序丁','手指未松时第 4 项已进入第 1 项位置')
+ check(['待办顺序甲','待办顺序乙','待办顺序丙'].every(name=>win().getComputedStyle(taskRow(name)).transform!=='none'),'未松手时三条邻项已开始平滑向下让位')
+ check(!(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order,'拖动中尚未写入数据库')
  dispatchTouch(source,'pointercancel',toY)
- await wait(()=>!target.classList.contains('task-drop-before'),'取消拖动后移除标记')
- check(reminderNames()[0]==='待办顺序甲','取消拖动保留次序')
+ await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','取消拖动恢复原序并释放卡片')
+ mock.holdReorder=true
  dispatchTouch(source,'pointerdown',fromY);await pause(450);dispatchTouch(source,'pointermove',toY);dispatchTouch(source,'pointerup',toY)
- await wait(()=>reminderNames()[0]==='待办顺序乙','长按拖动更改次序')
- check((await stateRead()).reminders.find(row=>row.name==='待办顺序乙').sort_order===0,'拖动结果真实写入')
+ await wait(()=>mock.releaseReorder&&reminderNames()[0]==='待办顺序丁','第一条正在保存时保持投影顺序')
+ const second=taskRow('待办顺序乙').querySelector('.android-row-copy')
+ dispatchTouch(second,'pointerdown',center(second));await pause(450)
+ const last=taskRow('待办顺序丙')
+ const bottom=last.parentElement.getBoundingClientRect().top+last.offsetTop+last.offsetHeight+18
+ dispatchTouch(second,'pointermove',bottom)
+ await pause(30)
+ check(reminderNames()[3]==='待办顺序乙','上一笔未返回时第二条可实时拖到底，当前顺序 '+reminderNames().slice(0,4).join(' / '))
+ dispatchTouch(second,'pointerup',bottom);mock.releaseReorder()
+ await wait(()=>!button('完成待办顺序乙').disabled,'两次连续排序保存完成')
+ const persisted=(await stateRead()).reminders.filter(row=>row.name.startsWith('待办顺序')).sort((a,b)=>a.sort_order-b.sort_order)
+ check(persisted.map(row=>row.name.slice(-1)).join('')==='丁甲丙乙','快速连续拖动按释放次序真实写入')
  const quickCheck=await wait(()=>{const el=taskRow('待办顺序乙')?.querySelector('.android-check');return el&&!el.disabled&&el},'排序后完成按钮可用')
  dispatchTouch(quickCheck,'pointerdown',toY);dispatchTouch(quickCheck,'pointerup',toY)
  quickCheck.dispatchEvent(new (win().MouseEvent)('click',{bubbles:true,cancelable:true,detail:1}))
- await wait(()=>!taskRow('待办顺序乙'),'排序后的下一次点按生效')
+ await wait(()=>!taskRow('待办顺序乙')||taskRow('待办顺序乙').classList.contains('task-row-completed'),'排序后的下一次点按生效')
  await pick('撤销');await wait(()=>taskRow('待办顺序乙'),'撤销刚完成的待办')
  taskRow('待办顺序甲').querySelector('.android-row-copy').click()
  await wait(()=>dateField()&&sheet().querySelector('details'),'编辑无日期待办')
@@ -758,6 +800,17 @@ try{
  check(checkedDraft.value===''&&!sheet().innerText.includes('已恢复上次草稿'),'冷启动核对已提交回执后清理匹配草稿')
  hostBack()
  await wait(()=>!sheet(),'退出核对后的空表单')
+ win().location.hash='#/reminders?date=2026-12-07'
+ await wait(()=>taskRow('合成滚动待办 01'),'载入长待办列表')
+ win().scrollTo(0,0);await pause(80)
+ const scrollSource=taskRow('合成滚动待办 01').querySelector('.android-row-copy')
+ const startScrollY=center(scrollSource),edge=win().innerHeight-18
+ dispatchTouch(scrollSource,'pointerdown',startScrollY);await pause(450);dispatchTouch(scrollSource,'pointermove',edge)
+ await wait(()=>win().scrollY>180,'触点在底边时一边拖动一边自动滚动')
+ await wait(()=>reminderNames().at(-1)==='合成滚动待办 01','滚动时跟着手指让位到底部')
+ dispatchTouch(scrollSource,'pointerup',edge)
+ await wait(()=>doc().querySelector('.operation-toast')?.textContent.includes('待办顺序已更新')&&!button('完成合成滚动待办 01').disabled,'滚动拖动保存完成')
+ check((await stateRead()).reminders.find(row=>row.name==='合成滚动待办 01').sort_order===17,'滚动拖到底部真实保存')
  result.textContent=JSON.stringify({passed:true,checks})
 }catch(error){result.textContent=JSON.stringify({passed:false,checks,error:String(error.stack||error)})}
 </script></html>
@@ -791,6 +844,8 @@ def main():
                 client.call('/items', {'name':f'合成样本库存 {index+1}','quantity':1}, status=201)
             client.call('/reminders', {'name':'合成当天事项','due_date':DAY}, status=201)
             client.call('/reminders', {'name':'合成周五事项','due_date':'2026-11-27'}, status=201)
+            for index in range(1,19):
+                client.call('/reminders', {'name':f'合成滚动待办 {index:02d}','due_date':'2026-12-07'}, status=201)
             run = chrome_run(['--headless=new','--disable-gpu','--no-first-run','--no-proxy-server',
                 '--virtual-time-budget=85000','--window-size=900,850','--dump-dom',url+'/__v115'], timeout=110)
             dom = run.stdout.decode(errors='replace')
