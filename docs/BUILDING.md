@@ -55,7 +55,7 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.18.0/家中物品-安装包-Android-arm64-v8a-v1.18.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.18.2/家中物品-安装包-Android-arm64-v8a-v1.18.2.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 

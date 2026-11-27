@@ -80,6 +80,9 @@ SAMPLE = r"""
  window.__motionStage='reference';
  (async()=>{
   const q=selector=>document.querySelector(selector);
+  const tabLabel={'/reminders':'待办','/assistant':'助手','/items':'物品'};
+  const tab=path=>Array.from(document.querySelectorAll('.android-tabs a,.android-tabs button'))
+   .find(control=>control.textContent.trim()===tabLabel[path]);
   const wait=async(check,label)=>{
    const end=performance.now()+20000;
    while(performance.now()<end){
@@ -100,7 +103,7 @@ SAMPLE = r"""
    return round(sorted[Math.ceil(sorted.length*p)-1]||0);
   };
   const go=async(path,selector)=>{
-   const nav=q('.android-tabs a[href="#'+path+'"]');
+   const nav=tab(path);
    if(nav)nav.click();else location.hash=path;
    await wait(()=>q(selector),path+' did not appear');
    await next();await next();
@@ -143,7 +146,7 @@ SAMPLE = r"""
    else q('button[aria-label="筛选物品"]').click();
   },index=>!!q('dialog[open]')===!(index%2));
   window.__motionStage='tabs';
-  const tabs=await series(index=>q('.android-tabs a[href="#'+(index%2?'/items':'/reminders')+'"]').click(),
+  const tabs=await series(index=>tab(index%2?'/items':'/reminders').click(),
    index=>!!q(index%2?'.android-inventory':'.android-today'));
   await go('/reminders','.android-week button');
   window.__motionStage='calendar';
@@ -207,7 +210,7 @@ def main():
             raise RuntimeError('No household WebView on test AVD')
         cdp = Cdp(page['webSocketDebuggerUrl'], port)
         cdp.socket.settimeout(55)
-        cdp.wait("!!document.querySelector('.android-tabs a')", 60)
+        cdp.wait("!!document.querySelector('.android-tabs a,.android-tabs button')", 60)
         if args.seed:
             cdp.js('window.__motionSeed=null;'+SEED+'.then(value=>window.__motionSeed=value,error=>window.__motionSeed={error:String(error)});true')
             cdp.wait('!!window.__motionSeed', 240)
@@ -218,7 +221,7 @@ def main():
         cdp.call('Page.addScriptToEvaluateOnNewDocument', source=CHAT_FIXTURE)
         cdp.call('Page.reload')
         time.sleep(2)
-        cdp.wait("!!document.querySelector('.android-tabs a')", 60)
+        cdp.wait("!!document.querySelector('.android-tabs a,.android-tabs button')", 60)
         sample = SAMPLE.replace('i<10;i++','i<'+str(args.interactions)+';i++')
         sample = sample.replace('measure(gaps,feedback,10)',f'measure(gaps,feedback,{args.interactions})')
         cdp.js(sample)

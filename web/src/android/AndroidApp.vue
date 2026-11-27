@@ -26,6 +26,47 @@ const tabs=[
 const active=(path:string)=>route.path===path||route.path.startsWith(path+'/')
 const currentTab=computed(()=>tabs.find(tab=>active(tab.path)))
 const tabIndex=computed(()=>tabs.findIndex(tab=>active(tab.path)))
+const tapTime=380,tapSlop=10
+let bottomPress:{control:HTMLButtonElement;pointer:number;x:number;y:number;started:number;released?:number}|undefined
+function bottomControl(event:Event){
+ return event.target instanceof Element?event.target.closest<HTMLButtonElement>('button'):null
+}
+function startBottomPress(event:PointerEvent){
+ clearBottomPress()
+ const control=bottomControl(event)
+ if(control&&!control.disabled&&event.isPrimary&&event.button===0)
+  bottomPress={control,pointer:event.pointerId,x:event.clientX,y:event.clientY,started:event.timeStamp}
+}
+function clearBottomPress(){bottomPress=undefined}
+function moveBottomPress(event:PointerEvent){
+ const press=bottomPress
+ if(press?.pointer===event.pointerId&&Math.hypot(event.clientX-press.x,event.clientY-press.y)>=tapSlop)clearBottomPress()
+}
+function leaveBottomControl(event:PointerEvent){
+ const press=bottomPress
+ if(press?.pointer===event.pointerId&&press.released===undefined&&bottomControl(event)===press.control&&
+  !(event.relatedTarget instanceof Node&&press.control.contains(event.relatedTarget)))clearBottomPress()
+}
+function releaseBottomPress(event:PointerEvent){
+ moveBottomPress(event)
+ const press=bottomPress
+ if(press?.pointer!==event.pointerId)return
+ const {left,right,top,bottom}=press.control.getBoundingClientRect()
+ if(event.timeStamp-press.started>=tapTime||event.clientX<left||event.clientX>right||event.clientY<top||event.clientY>bottom){
+  clearBottomPress()
+  return
+ }
+ press.released=event.timeStamp
+}
+function guardBottomClick(event:MouseEvent){
+ const press=bottomPress
+ clearBottomPress()
+ // Keyboard and screen reader clicks have no pointer press.
+ if(event.detail===0)return
+ if(press?.released!==undefined&&press.control===bottomControl(event)&&event.timeStamp-press.released<tapTime)return
+ event.preventDefault()
+ event.stopPropagation()
+}
 const assistantCreateReady=ref(false)
 const quickCreate=ref<{kind:'item'|'reminder';date:string}>()
 watch(uiPending,(request,previous)=>{
@@ -42,7 +83,7 @@ const savedItem=ref<{id:number;requestId:string}>()
 const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiReceipt.value?.request_id===savedItem.value.requestId)
 const createDisabled=computed(()=>!ready.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
  (currentTab.value?.path==='/assistant'?!assistantCreateReady.value:uiBusy.value||!!uiPending.value))
-watch(()=>route.path,()=>{quickCreate.value=undefined})
+watch(()=>route.path,()=>{quickCreate.value=undefined;clearBottomPress()})
 function create(){
  if(createDisabled.value||quickCreate.value)return
  const path=currentTab.value?.path
@@ -102,11 +143,14 @@ function back(){backAndroidPage(router,'/reminders')}
     </RouterView>
    </template>
   </main>
-  <div v-if="currentTab&&!subpage&&!chat" class="android-bottom-bar">
+  <div v-if="currentTab&&!subpage&&!chat" class="android-bottom-bar"
+   @pointerdown.capture="startBottomPress" @pointermove="moveBottomPress" @pointerout="leaveBottomControl"
+   @pointerup="releaseBottomPress" @pointercancel="clearBottomPress" @contextmenu.prevent="clearBottomPress"
+   @dragstart.prevent="clearBottomPress" @selectstart.prevent @click.capture="guardBottomClick">
    <nav class="android-tabs" :style="{'--tab-position':tabIndex}" aria-label="主导航">
-    <RouterLink v-for="tab in tabs" :key="tab.path" :to="tab.path" :aria-current="active(tab.path)?'page':undefined" :class="{selected:active(tab.path)}">
+    <button v-for="tab in tabs" :key="tab.path" type="button" :aria-current="active(tab.path)?'page':undefined" :class="{selected:active(tab.path)}" @click="router.push(tab.path)">
      <component :is="tab.icon" :size="21" aria-hidden="true"/><span>{{tab.title}}</span>
-    </RouterLink>
+    </button>
    </nav>
    <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create"><Plus :size="26" aria-hidden="true"/></button>
   </div>

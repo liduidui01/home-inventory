@@ -23,13 +23,14 @@
 :root[data-system-theme=dark] .android-empty .illustrated-empty-art-image {filter:brightness(1.65) contrast(.88);}
 .android-retry,.android-error {background:var(--red-soft);border:0;padding:7px 10px;border-radius:8px;min-height:44px;}
 .android-error {display:flex;justify-content:space-between;align-items:center;gap:8px;}
-.android-bottom-bar {position:fixed;z-index:22;left:50%;bottom:calc(var(--android-tab-bottom) + var(--safe-area-inset-bottom,0px));transform:translateX(-50%);width:calc(100% - 28px);max-width:450px;display:flex;align-items:center;gap:8px;}
+.android-bottom-bar {position:fixed;z-index:22;left:50%;bottom:calc(var(--android-tab-bottom) + var(--safe-area-inset-bottom,0px));transform:translateX(-50%);width:calc(100% - 28px);max-width:450px;display:flex;align-items:center;gap:8px;touch-action:manipulation;}
+.android-bottom-bar,.android-bottom-bar * {-webkit-user-select:none;user-select:none;-webkit-user-drag:none;-webkit-touch-callout:none;}
 .android-tabs {display:flex;flex:1;min-width:0;min-height:var(--android-tab-height);align-items:stretch;padding:4px;background:var(--navigation-surface);border-radius:32px;box-shadow:0 2px 10px var(--navigation-shadow);}
 .android-create-button {flex:0 0 60px;width:60px;height:60px;display:grid;place-items:center;padding:0;color:var(--quick-action-text);background:var(--quick-action-surface);border:0;border-radius:50%;box-shadow:0 2px 10px var(--navigation-shadow);}
 .android-create-button:active:not(:disabled) {background:var(--quick-action-hover);}
 .android-create-button:disabled {opacity:.55;}
-.android-tabs a {color:var(--android-muted);text-decoration:none;display:flex;flex:1;min-width:0;flex-direction:column;justify-content:center;align-items:center;gap:3px;min-height:52px;border-radius:27px;font-size:.78rem;line-height:1.2;}
-.android-tabs a.selected {background:var(--android-tint);color:var(--android-selected);font-weight:700;}
+.android-tabs button {color:var(--android-muted);background:transparent;border:0;padding:0;display:flex;flex:1;min-width:0;flex-direction:column;justify-content:center;align-items:center;gap:3px;min-height:52px;border-radius:27px;font-size:.78rem;line-height:1.2;}
+.android-tabs button.selected {color:var(--android-selected);font-weight:700;}
 .android-keyboard .android-bottom-bar {display:none;}
 .android-workspace .feedback-stack {bottom:calc(79px + var(--safe-area-inset-bottom,0px));}
 .android-keyboard .android-workspace .feedback-stack {bottom:8px;}

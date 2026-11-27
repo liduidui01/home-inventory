@@ -114,7 +114,8 @@ const win=()=>frame.contentWindow
 const sheet=()=>[...doc().querySelectorAll('dialog[open]')].at(-1)
 const buttons=()=>[...doc().querySelectorAll('button')].filter(button=>!button.closest('[inert]'))
 const button=label=>buttons().find(e=>e.textContent.trim()===label||e.getAttribute('aria-label')===label)
-const tab=label=>[...doc().querySelectorAll('.android-tabs a')].find(e=>e.textContent.trim()===label)
+const tabs=()=>[...doc().querySelectorAll('.android-tabs button')]
+const tab=label=>tabs().find(e=>e.textContent.trim()===label)
 const wait=async (predicate,label)=>{
  for(let n=0;n<180;n++){const value=predicate();if(value)return value;await new Promise(resolve=>setTimeout(resolve,30))}
  throw Error(label+' '+doc()?.body.innerText.slice(-900))
@@ -196,9 +197,31 @@ try{
   result.textContent='ready'
   await new Promise(()=>{})
  }
- check([...doc().querySelectorAll('.android-tabs a')].map(x=>x.textContent.trim()).join('/')==='待办/助手/物品','独立安卓三栏')
+ check(tabs().map(x=>x.textContent.trim()).join('/')==='待办/助手/物品','独立安卓三栏使用按钮')
  check(!doc().querySelector('.android-today .android-topbar [aria-label=设置]'),'待办顶部无设置入口')
  check(!doc().querySelector('.app-header')&&!!button('新增待办'),'安卓使用独立的新增待办按钮')
+ const beforeBottomPress=win().location.hash
+ for(const control of [...tabs(),button('新增待办')]){
+  const label=control.getAttribute('aria-label')||control.textContent.trim()
+  const part=control.querySelector('span')||control.querySelector('svg'),rect=part.getBoundingClientRect()
+  const x=rect.left+rect.width/2,y=rect.top+rect.height/2
+  check(win().getComputedStyle(part).userSelect==='none',label+'的图标和文字不可选中')
+  for(const type of ['dragstart','selectstart','contextmenu'])
+   check(!part.dispatchEvent(new (win().Event)(type,{bubbles:true,cancelable:true})),label+'拦截 '+type)
+  dispatchTouch(part,'pointerdown',y,x);await pause(430)
+  dispatchTouch(part,'pointerup',y,x);touchClick(part);await pause(30)
+  check(win().location.hash===beforeBottomPress&&!sheet(),label+'长按松手不执行')
+  dispatchTouch(part,'pointerdown',y,x);dispatchTouch(part,'pointermove',y-32,x)
+  dispatchTouch(part,'pointerup',y,x);touchClick(part);await pause(30)
+  check(win().location.hash===beforeBottomPress&&!sheet(),label+'起滑后回到原位松手不执行')
+ }
+ const bottomAssistant=tab('助手'),bottomAssistantRect=bottomAssistant.getBoundingClientRect()
+ const bottomX=bottomAssistantRect.left+bottomAssistantRect.width/2,bottomY=bottomAssistantRect.top+bottomAssistantRect.height/2
+ dispatchTouch(bottomAssistant,'pointerdown',bottomY,bottomX)
+ dispatchTouch(bottomAssistant,'pointerup',bottomY,bottomX);touchClick(bottomAssistant)
+ await wait(()=>bottomAssistant.getAttribute('aria-current')==='page'&&doc().querySelector('.android-conversation-list'),'长按之后轻点照常打开助手')
+ tab('待办').click()
+ await wait(()=>doc().querySelector('.android-day'),'切回待办首页')
  doc().querySelector('.android-group a.android-row-copy').click()
  const reminderNote=await wait(()=>doc().querySelector('dialog[open] textarea'),'待办编辑')
  input(reminderNote,'验证编辑已有待办')
@@ -783,6 +806,16 @@ try{
  await wait(()=>!button('完成待办顺序丁').disabled&&reminderNames()[0]==='待办顺序丁','在列表外松手仍然保存拖动')
  check(win().location.hash===beforeDragAssist,'从待办拖过助手按钮并松手不会误跳转')
  await pick('撤销');await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','撤销在列表外松手的排序')
+ const firstGrip=taskRow('待办顺序甲').querySelector('.android-task-grip')
+ dispatchTouch(firstGrip,'pointerdown',center(firstGrip));await pause(450);await wait(preview,'拖过底栏前抬起待办')
+ const bottomTab=tab('助手'),tabBounds=bottomTab.getBoundingClientRect()
+ const dropX=tabBounds.left+tabBounds.width/2,dropY=tabBounds.top+tabBounds.height/2
+ dispatchTouch(bottomTab,'pointermove',dropY,dropX)
+ dispatchTouch(bottomTab,'pointerup',dropY,dropX);touchClick(bottomTab)
+ await wait(()=>!preview()&&!button('完成待办顺序丁').disabled&&reminderNames()[3]==='待办顺序甲','底栏松手保存向下移动')
+ check(win().location.hash===beforeDragAssist&&!win().getSelection().toString(),'待办拖到底栏松手不切换到助手或选字')
+ check((await stateRead()).reminders.filter(row=>row.name.startsWith('待办顺序')).sort((a,b)=>a.sort_order-b.sort_order).at(-1).name==='待办顺序甲','从存储读回向下移动后的顺序')
+ await pick('撤销');await wait(()=>reminderNames()[0]==='待办顺序甲','撤销松手后的排序')
  dispatchTouch(grip,'pointerdown',center(grip));await pause(450);await wait(preview,'再次从把手抬起')
  dispatchTouch(grip,'pointermove',toY)
  dispatchTouch(dragAssist,'pointerdown',center(dragAssist),50,8,false)
@@ -850,6 +883,14 @@ try{
  dispatchTouch(scrollSource,'pointerup',edge)
  await wait(()=>doc().querySelector('.operation-toast')?.textContent.includes('待办顺序已更新')&&!button('完成合成滚动待办 01').disabled,'滚动拖动保存完成')
  check((await stateRead()).reminders.find(row=>row.name==='合成滚动待办 01').sort_order===17,'滚动拖到底部真实保存')
+ const savedOrder=reminderNames().filter(name=>name.startsWith('合成滚动待办'))
+ const sortedDateRoute=win().location.hash
+ const previousDocument=doc()
+ win().location.reload()
+ await wait(()=>doc()!==previousDocument&&doc()?.querySelector('.android-today'),'重新打开待办页')
+ win().location.hash=sortedDateRoute
+ await wait(()=>taskRow('合成滚动待办 01'),'重新查看已排序的日期')
+ check(reminderNames().filter(name=>name.startsWith('合成滚动待办')).join('/')===savedOrder.join('/'),'重新打开后保留已保存的待办顺序')
  result.textContent=JSON.stringify({passed:true,checks})
 }catch(error){result.textContent=JSON.stringify({passed:false,checks,error:String(error.stack||error)})}
 </script></html>

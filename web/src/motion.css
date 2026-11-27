@@ -6,7 +6,7 @@
   --motion-ease: cubic-bezier(.2,.75,.25,1);
 }
 
-:is(.button,.icon-button,.android-icon,.android-pill,.android-text-button,.android-create-button,.android-tabs a,.main-nav a,.checklist-choice,.settings-group-nav button) {
+:is(.button,.icon-button,.android-icon,.android-pill,.android-text-button,.android-create-button,.android-tabs button,.main-nav a,.checklist-choice,.settings-group-nav button) {
   transition: background-color var(--motion-press) var(--motion-ease), color var(--motion-press) var(--motion-ease), border-color var(--motion-press) var(--motion-ease), transform var(--motion-press) var(--motion-ease);
 }
 :is(.button,.icon-button,.android-icon,.android-pill,.android-create-button):active:not(:disabled) {
@@ -107,9 +107,8 @@
   transform:translateX(calc(100% * var(--tab-position,0)));
   transition:transform var(--motion-local) var(--motion-ease);
 }
-.android-tabs a { position:relative; }
-.android-tabs a.selected { background:transparent; }
-.android-tabs a:active:not(.selected) { background:var(--android-surface); }
+.android-tabs button { position:relative; }
+.android-tabs button:active:not(.selected) { background:var(--android-surface); }
 .android-app .android-pill,
 .android-app .android-icon,
 .android-app .android-text-button,
