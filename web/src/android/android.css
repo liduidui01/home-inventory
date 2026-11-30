@@ -1,3 +1,7 @@
+.android-app body {-webkit-user-select:none;user-select:none;}
+.android-app input,.android-app textarea,.android-app [contenteditable]:not([contenteditable=false]),
+.android-app [data-android-selectable] {-webkit-user-select:text;user-select:text;}
+
 .android-workspace {
  --android-ink:#202934;--android-muted:#566475;--android-surface:#f8f9fb;--android-rule:#e1e6ed;
  --android-tint:#e8eef6;--android-accent:#2b537c;--android-selected:#263e5b;

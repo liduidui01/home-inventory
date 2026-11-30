@@ -19,7 +19,7 @@ const rendered=computed(()=>markdown.render(props.content))
 </script>
 
 <template>
- <div class="android-answer-markdown" v-html="rendered"/>
+ <div class="android-answer-markdown" data-android-selectable v-html="rendered"/>
 </template>
 
 <style scoped>

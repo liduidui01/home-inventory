@@ -9,7 +9,15 @@ interface AndroidWindow extends Window {
 }
 
 const androidSheets:HTMLDialogElement[]=[]
+const displayTextEvents=['selectstart','contextmenu','dragstart']
 let backgroundTop=0
+
+function suppressDisplayTextGesture(event:Event){
+ const target=event.target instanceof Element?event.target:event.target instanceof Node?event.target.parentElement:null
+ if(!target||target.closest('input,textarea,[data-android-selectable]'))return
+ if(target instanceof HTMLElement&&target.isContentEditable)return
+ event.preventDefault()
+}
 
 export function openAndroidSheet(sheet:HTMLDialogElement){
  if(!androidSheets.length){
@@ -109,6 +117,7 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
  document.addEventListener('invalid',showValidation,true)
  document.addEventListener('input',clearValidation)
  document.addEventListener('change',clearValidation)
+ displayTextEvents.forEach(name=>document.addEventListener(name,suppressDisplayTextGesture,true))
 
  function handleBack(event:Event){
   const native=event as CustomEvent<NativeBackDetail>
@@ -141,6 +150,7 @@ export function installAndroidInteraction(router:Router,home='/assistant'):()=>v
   document.removeEventListener('invalid',showValidation,true)
   document.removeEventListener('input',clearValidation)
   document.removeEventListener('change',clearValidation)
+  displayTextEvents.forEach(name=>document.removeEventListener(name,suppressDisplayTextGesture,true))
   stopValidation();removeValidation()
   root.classList.remove('android-app','android-keyboard','android-compact-height','android-sheet-open')
   root.style.removeProperty('--android-viewport-height')

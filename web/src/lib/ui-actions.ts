@@ -1,5 +1,6 @@
 import {ref} from 'vue'
 import {api,ApiError,load,messageOf} from '../store'
+import {isAndroid} from '../platform'
 export type UiAction='consume'|'restock'|'move'|'categorize'|'archive'|'restore'|'complete'|'reorder_reminder'|'save_item'|'save_reminder'|'save_list'
 export interface UiContext {generation:string;revision:string}
 export interface UiRequest extends UiContext {request_id:string;action:UiAction;ids:number[];values:Record<string,unknown>}
@@ -9,7 +10,13 @@ export const uiPending=ref<UiRequest|null>(null),uiBusy=ref(false),uiMessage=ref
 try{const raw=localStorage.getItem(storageKey);if(raw){const r=JSON.parse(raw);if(typeof r.request_id==='string'&&typeof r.generation==='string'&&Array.isArray(r.ids))uiPending.value=r}}catch{uiError.value='未能读取上次操作；请先查看实际数据。'}
 export const getUiContext=()=>api<UiContext>('/ui/context')
 function remember(request:UiRequest|null){if(request)localStorage.setItem(storageKey,JSON.stringify(request));else try{localStorage.removeItem(storageKey)}catch{/* Committed results must survive local cleanup failure. */}uiPending.value=request}
-function accept(receipt:UiReceipt,message:string){uiReceipt.value=receipt;remember(null);uiMessage.value=message;uiError.value=''}
+function accept(receipt:UiReceipt,message:string){
+ const silentSort=isAndroid&&uiPending.value?.action==='reorder_reminder'
+ uiReceipt.value=silentSort?null:receipt
+ remember(null)
+ uiMessage.value=silentSort?'':message
+ uiError.value=''
+}
 function readReceipt(request:UiRequest){return api<UiReceipt>('/ui/actions/'+request.request_id+'?generation='+request.generation)}
 export async function runUiAction(action:UiAction,ids:number[],values:Record<string,unknown>={},context?:UiContext,feedback?:false|((receipt:UiReceipt)=>void)):Promise<UiReceipt>{
  if(uiBusy.value||uiPending.value)throw new Error('请先核对上一次操作的结果')

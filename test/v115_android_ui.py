@@ -62,9 +62,18 @@ BRIDGE = '''
  const wrap=(body,status=200)=>({status,content:JSON.stringify(body)})
  window.Capacitor.nativePromise=async(plugin,method,options)=>{
   if(plugin!=='Household'||method!=='request')return original(plugin,method,options)
-  if(options.path==='/ui/actions'&&options.body?.action==='reorder_reminder'&&mock.holdReorder){
-   mock.holdReorder=false
-   await new Promise(resolve=>{mock.releaseReorder=resolve})
+  if(options.path==='/ui/actions'&&options.body?.action==='reorder_reminder'){
+   if(mock.holdReorder){
+    mock.holdReorder=false
+    await new Promise(resolve=>{mock.releaseReorder=resolve})
+   }
+   if(mock.failReorderOnce){mock.failReorderOnce=false;return wrap({error:'合成排序保存失败'},422)}
+   if(mock.loseReorderOnce){
+    mock.loseReorderOnce=false
+    const committed=await original(plugin,method,options)
+    if(committed.status<400)throw new Error('Synthetic committed reorder response lost')
+    return committed
+   }
   }
   if(options.path==='/ui/actions'&&options.body?.action==='save_item'){
    if(mock.failQuickOnce){mock.failQuickOnce=false;return wrap({error:'合成保存失败'},422)}
@@ -121,6 +130,14 @@ const wait=async (predicate,label)=>{
  throw Error(label+' '+doc()?.body.innerText.slice(-900))
 }
 const check=(truth,label)=>{if(!truth)throw Error(label);checks.push(label)}
+const gesture=(target,type)=>target.dispatchEvent(new (win().Event)(type,{bubbles:true,cancelable:true}))
+function displayText(target,label){
+ check(target&&['selectstart','contextmenu','dragstart'].every(type=>!gesture(target,type)),label+'防止误选和拖拽')
+}
+function selectableText(target,label){
+ check(target&&win().getComputedStyle(target).userSelect==='text'&&
+  ['selectstart','contextmenu'].every(type=>gesture(target,type)),label+'保留选字和复制菜单')
+}
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const hostBack=()=>win().dispatchEvent(new (win().CustomEvent)('household-back',{cancelable:true,detail:{action:'fallback'}}))
 function visibleControl(element,label){
@@ -200,6 +217,10 @@ try{
  check(tabs().map(x=>x.textContent.trim()).join('/')==='待办/助手/物品','独立安卓三栏使用按钮')
  check(!doc().querySelector('.android-today .android-topbar [aria-label=设置]'),'待办顶部无设置入口')
  check(!doc().querySelector('.app-header')&&!!button('新增待办'),'安卓使用独立的新增待办按钮')
+ check(win().getComputedStyle(doc().body).userSelect==='none','安卓页面默认不可选字')
+ displayText(doc().querySelector('.android-today .android-topbar h1'),'待办页标题')
+ displayText(doc().querySelector('.android-group h3').firstChild,'待办分组标题')
+ displayText(doc().querySelector('.android-calendar-title span'),'日历月份文字')
  const beforeBottomPress=win().location.hash
  for(const control of [...tabs(),button('新增待办')]){
   const label=control.getAttribute('aria-label')||control.textContent.trim()
@@ -224,7 +245,10 @@ try{
  await wait(()=>doc().querySelector('.android-day'),'切回待办首页')
  doc().querySelector('.android-group a.android-row-copy').click()
  const reminderNote=await wait(()=>doc().querySelector('dialog[open] textarea'),'待办编辑')
+ selectableText(reminderNote,'待办备注输入框')
  input(reminderNote,'验证编辑已有待办')
+ reminderNote.setSelectionRange(0,2)
+ check(reminderNote.value.slice(reminderNote.selectionStart,reminderNote.selectionEnd)==='验证','表单输入框可选择部分文字')
  await pick('保存')
  await wait(()=>doc().querySelector('.android-today')&&!doc().querySelector('dialog[open]'),'待办编辑保存返回')
  checks.push('待办编辑保存后返回当天')
@@ -264,6 +288,7 @@ try{
  dispatchTouch(assist,'pointerdown',assistY,assistX)
  dispatchTouch(assist,'pointerup',assistY,assistX);touchClick(assist)
  const composer=await wait(()=>doc().querySelector('[name=ai-message]'),'助手输入框')
+ selectableText(composer,'对话输入框')
  await wait(()=>composer.value.includes('2026-10-31'),'选中日期进入草稿')
  await wait(()=>!button('发送')?.disabled,'合成配置可以发送')
  check(!doc().querySelector('.android-tabs'),'会话全屏')
@@ -354,6 +379,7 @@ try{
  await pick('更多助手工具')
  clickLink('连接设置')
  await wait(()=>doc().querySelector('.settings-group-nav'),'进入设置')
+ displayText(doc().querySelector('.settings-group-nav button'),'设置分区标签')
  check(!doc().querySelector('[data-section=storage]'),'设置隐藏收纳管理')
  const activeConnection=await wait(()=>doc().querySelector('.relay-profile[aria-current=true]'),'设置连接列表')
  activeConnection.click()
@@ -418,6 +444,10 @@ try{
  const copyButton=await wait(()=>button('复制答案'),'已出现答案动作')
  const answer=copyButton.closest('article'),user=answer.previousElementSibling
  check(answer.querySelector('h1')&&answer.querySelector('strong')&&answer.querySelector('li')&&answer.querySelector('table')&&answer.querySelector('pre code'),'Markdown 标题粗体列表表格代码已渲染')
+ selectableText(answer.querySelector('.android-answer-markdown'),'助手 Markdown 正文')
+ check(gesture(answer.querySelector('strong').firstChild,'selectstart'),'富文本的子节点保留选字')
+ selectableText(user.querySelector('.ai-message-text'),'用户消息正文')
+ displayText(doc().querySelector('.ai-conversation-caption h2'),'对话标题')
  check(!answer.querySelector('script,img,a[href^=javascript]')&&!win().injected,'模型文本不执行 HTML 或加载外部图片')
  check(user.getBoundingClientRect().left>answer.getBoundingClientRect().left,'问题靠右，答案靠左')
  await viewport(320,710,false)
@@ -519,7 +549,9 @@ try{
  const inventoryTop=win().scrollY
  check(inventoryTop>300,'库存列表已滚动')
  const rowInView=[...doc().querySelectorAll('.android-stock-row')].find(row=>{const top=row.getBoundingClientRect().top;return top>100&&top<300})
+ displayText(rowInView.querySelector('strong'),'物品列表名称')
  rowInView.click();await wait(()=>sheet()?.querySelector('.android-item-summary'),'打开滚动位置附近的物品')
+ displayText(sheet().querySelector('h2'),'物品详情弹层标题')
  clickLink('编辑');await wait(()=>sheet()?.querySelector('[name=location]'),'滚动位置进入编辑')
  await pick('取消');await wait(()=>sheet()?.querySelector('.android-item-summary'),'取消编辑返回详情')
  hostBack();await wait(()=>!sheet(),'滚动位置返回列表')
@@ -757,13 +789,16 @@ try{
  await pick('保存')
  await wait(()=>taskRow('旧完成记录改名')&&!sheet(),'历史编辑回读')
  const notices=(await stateRead()).reminders
- check(notices.some(row=>row.name==='旧完成记录改名'&&row.done&&row.note==='只改本次')&&notices.some(row=>row.name==='合成快捷周期待办'&&!row.done),'历史编辑独立保存并保留未来安排')
+ const nextOccurrence=notices.find(row=>row.name==='合成快捷周期待办'&&!row.done)
+ check(notices.some(row=>row.name==='旧完成记录改名'&&row.done&&row.note==='只改本次')&&nextOccurrence?.due_date>'2026-11-28','历史编辑独立保存并保留未来安排')
  await pick('更多操作：旧完成记录改名');await pick('删除完成记录')
  await wait(()=>sheet()?.querySelector('.confirmation-copy'),'历史记录独立删除')
  await pick('删除完成记录')
  await wait(()=>!taskRow('旧完成记录改名')&&!sheet(),'完成记录删除后在过去日期消失')
  await pick('下一周')
  await wait(()=>new URLSearchParams(win().location.hash.split('?')[1]).get('date')==='2026-12-05','日历切换完成')
+ // The PHP store advances overdue recurring tasks from the server's actual day.
+ if(nextOccurrence.due_date!=='2026-12-05')win().location.hash='#/reminders?date='+nextOccurrence.due_date
  const moreNext=await wait(()=>{const el=taskRow('合成快捷周期待办')?.querySelector('.android-task-more');return el&&!el.disabled&&el},'找到以后一次的安排')
  moreNext.click()
  await wait(()=>sheet()?.querySelector('.android-task-actions'),'下次安排的更多操作')
@@ -771,6 +806,10 @@ try{
  await wait(()=>doc().querySelector('dialog[open] .confirmation-copy')?.innerText.includes('后续安排和完成记录'),'周期删除说明覆盖后续与完成记录')
  await pick('删除待办')
  await wait(()=>!taskRow('合成快捷周期待办'),'删除周期待办刷新列表')
+ if(nextOccurrence.due_date!=='2026-12-05'){
+  win().location.hash='#/reminders?date=2026-12-05'
+  await wait(()=>doc().querySelector('.android-week [aria-pressed=true]')?.getAttribute('aria-label').startsWith('2026-12-05'),'返回排序测试日期')
+ }
  checks.push('新增、长按、取消、完成和删除完整通过')
  const reminderNames=()=>[...doc().querySelectorAll('.android-day-stream .android-task-row .android-row-copy strong')].map(row=>row.textContent.trim())
  for(const title of ['待办顺序甲','待办顺序乙','待办顺序丙','待办顺序丁']){
@@ -781,13 +820,31 @@ try{
  check(doc().body.innerText.includes('未安排日期')&&reminderNames().slice(0,2).join(' / ')==='待办顺序甲 / 待办顺序乙','无日期待办在独立一组，新增后在原页可见')
  const unscheduled=(await stateRead()).reminders.filter(row=>row.name.startsWith('待办顺序'))
  check(unscheduled.every(row=>row.due_date===''&&row.reminder_time===''&&row.days_left==null),'提交后的原始记录没有日期与提醒')
- await pick('更多操作：待办顺序乙');await pick('上移')
- await wait(()=>reminderNames()[0]==='待办顺序乙','单点上移保存次序')
- await pick('撤销');await wait(()=>reminderNames()[0]==='待办顺序甲','撤销上移')
+ const moveTaskWithMenu=async(name,direction)=>{await pick('更多操作：'+name);await pick(direction)}
+ const readyToMove=name=>{const control=button('完成'+name);return control&&!control.disabled}
+ const noMoveToast=()=>!doc().querySelector('.operation-toast:not([inert])')
+ mock.failReorderOnce=true
+ await moveTaskWithMenu('待办顺序乙','上移')
+ await wait(()=>doc().querySelector('.operation-alert')?.textContent.includes('合成排序保存失败'),'排序保存失败仍提示')
+ check(reminderNames()[0]==='待办顺序甲','排序保存失败保留原顺序')
+ await pick('关闭操作提示')
+ await moveTaskWithMenu('待办顺序乙','上移')
+ await wait(()=>reminderNames()[0]==='待办顺序乙'&&readyToMove('待办顺序乙'),'单点上移保存次序')
+ check(noMoveToast(),'菜单上移成功不弹提示或撤销')
+ mock.loseReorderOnce=true;mock.failReceiptOnce=true
+ await moveTaskWithMenu('待办顺序乙','下移')
+ await wait(()=>button('核对结果'),'丢失排序响应后仍可核对')
+ await pick('核对结果')
+ await wait(()=>reminderNames()[0]==='待办顺序甲'&&readyToMove('待办顺序乙'),'核对下移结果后读回顺序')
+ check(noMoveToast(),'核对到已保存的排序不弹成功提示')
  const center=node=>{const box=node.getBoundingClientRect();return box.top+box.height/2}
  const preview=()=>doc().querySelector('.task-reorder-preview')
  const source=taskRow('待办顺序丁').querySelector('.android-row-copy'),target=taskRow('待办顺序甲')
- const fromY=center(source),toY=center(target)-9
+ const fromY=center(source)
+ // The test clock can freeze Vue's moving row at its old visual position.
+ const toY=target.parentElement.getBoundingClientRect().top+target.offsetTop+target.offsetHeight/2-9
+ const lastTaskOrder=async()=>(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order
+ const originalLastOrder=await lastTaskOrder()
  dispatchTouch(source,'pointerdown',fromY);await pause(450)
  const lifted=await wait(preview,'长按显示跟手卡片')
  const initialTop=lifted.getBoundingClientRect().top
@@ -795,7 +852,7 @@ try{
  check(Math.abs(lifted.getBoundingClientRect().top-initialTop-(toY-fromY))<1,'同一指针事件内跟手位移与触点偏差小于一像素')
  await wait(()=>reminderNames()[0]==='待办顺序丁','手指未松时第 4 项已进入第 1 项位置')
  check(['待办顺序甲','待办顺序乙','待办顺序丙'].every(name=>win().getComputedStyle(taskRow(name)).transform!=='none'),'未松手时三条邻项已开始平滑向下让位')
- check(!(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order,'拖动中尚未写入数据库')
+ check(await lastTaskOrder()===originalLastOrder,'拖动中尚未写入数据库')
  dispatchTouch(source,'pointercancel',toY)
  await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','取消拖动恢复原序并释放卡片')
  const grip=taskRow('待办顺序丁').querySelector('.android-task-grip'),dragAssist=button('让助手安排')
@@ -805,7 +862,11 @@ try{
  dispatchTouch(dragAssist,'pointerup',center(dragAssist));touchClick(dragAssist)
  await wait(()=>!button('完成待办顺序丁').disabled&&reminderNames()[0]==='待办顺序丁','在列表外松手仍然保存拖动')
  check(win().location.hash===beforeDragAssist,'从待办拖过助手按钮并松手不会误跳转')
- await pick('撤销');await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','撤销在列表外松手的排序')
+ check(noMoveToast(),'上拖保存不弹提示或撤销')
+ for(let position=1;position<=3;position++){
+  await moveTaskWithMenu('待办顺序丁','下移')
+  await wait(()=>reminderNames()[position]==='待办顺序丁'&&readyToMove('待办顺序丁'),'手动下移恢复原位置')
+ }
  const firstGrip=taskRow('待办顺序甲').querySelector('.android-task-grip')
  dispatchTouch(firstGrip,'pointerdown',center(firstGrip));await pause(450);await wait(preview,'拖过底栏前抬起待办')
  const bottomTab=tab('助手'),tabBounds=bottomTab.getBoundingClientRect()
@@ -815,13 +876,17 @@ try{
  await wait(()=>!preview()&&!button('完成待办顺序丁').disabled&&reminderNames()[3]==='待办顺序甲','底栏松手保存向下移动')
  check(win().location.hash===beforeDragAssist&&!win().getSelection().toString(),'待办拖到底栏松手不切换到助手或选字')
  check((await stateRead()).reminders.filter(row=>row.name.startsWith('待办顺序')).sort((a,b)=>a.sort_order-b.sort_order).at(-1).name==='待办顺序甲','从存储读回向下移动后的顺序')
- await pick('撤销');await wait(()=>reminderNames()[0]==='待办顺序甲','撤销松手后的排序')
+ check(noMoveToast(),'下拖保存不弹提示或撤销')
+ for(let position=2;position>=0;position--){
+  await moveTaskWithMenu('待办顺序甲','上移')
+  await wait(()=>reminderNames()[position]==='待办顺序甲'&&readyToMove('待办顺序甲'),'手动上移恢复原位置')
+ }
  dispatchTouch(grip,'pointerdown',center(grip));await pause(450);await wait(preview,'再次从把手抬起')
  dispatchTouch(grip,'pointermove',toY)
  dispatchTouch(dragAssist,'pointerdown',center(dragAssist),50,8,false)
  dispatchTouch(dragAssist,'pointerup',center(dragAssist));touchClick(dragAssist)
  await wait(()=>!preview()&&reminderNames()[0]==='待办顺序甲','第二根手指取消拖动并恢复原序')
- check(win().location.hash===beforeDragAssist&&!(await stateRead()).reminders.find(row=>row.name==='待办顺序丁').sort_order,'多指取消后没有写入或助手跳转')
+ check(win().location.hash===beforeDragAssist&&await lastTaskOrder()===originalLastOrder,'多指取消后没有写入或助手跳转')
  mock.holdReorder=true
  dispatchTouch(source,'pointerdown',fromY);await pause(450);dispatchTouch(source,'pointermove',toY);dispatchTouch(source,'pointerup',toY)
  await wait(()=>mock.releaseReorder&&reminderNames()[0]==='待办顺序丁','第一条正在保存时保持投影顺序')
@@ -881,7 +946,8 @@ try{
  await wait(()=>win().scrollY>180,'触点在底边时一边拖动一边自动滚动')
  await wait(()=>reminderNames().at(-1)==='合成滚动待办 01','滚动时跟着手指让位到底部')
  dispatchTouch(scrollSource,'pointerup',edge)
- await wait(()=>doc().querySelector('.operation-toast')?.textContent.includes('待办顺序已更新')&&!button('完成合成滚动待办 01').disabled,'滚动拖动保存完成')
+ await wait(()=>!preview()&&readyToMove('合成滚动待办 01'),'滚动拖动保存完成')
+ check(noMoveToast(),'贴边滚动后保存不弹提示或撤销')
  check((await stateRead()).reminders.find(row=>row.name==='合成滚动待办 01').sort_order===17,'滚动拖到底部真实保存')
  const savedOrder=reminderNames().filter(name=>name.startsWith('合成滚动待办'))
  const sortedDateRoute=win().location.hash

@@ -55,9 +55,40 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.18.2/家中物品-安装包-Android-arm64-v8a-v1.18.2.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.18.3/家中物品-安装包-Android-arm64-v8a-v1.18.3.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
+
+### 安卓构建与实机故障排查
+
+以下命令从 `home-inventory` 仓库根目录运行。用户已授权在其手机连入时自动覆盖安装本轮最终包。先用 `python3 scripts/build-android.py` 构建并校验签名，核对签名和上一版一致。用 `python3 test/v115_android_ui.py` 验收同一次构建的前端。
+
+| 现象 | 已验证的处理 |
+|---|---|
+| Windows 识别 Redmi K80，默认 `adb devices` 却为空 | 先用 Windows `adb.exe server-status` 查服务操作系统。默认 5037 在 WSL 环境可能连到 Linux 服务。Windows ADB 用独立的 5047 端口；手机解锁并把 USB 用途切到「文件传输」，在手机上接受系统调试授权。 |
+| Windows ADB 读取中文名 APK，`--no-streaming` 报 `/data/local/tmp/./. ... Is a directory` | 用 `wslpath -w` 转成 Windows 路径，再用 `install --streaming -r`。已用原签名完成 K80 覆盖升级。 |
+| K80 上 `shell input swipe` 报 `INJECT_EVENTS` | 由用户手动触摸，ADB 继续只读核对。部分选字手柄不会出现在 `uiautomator` 树中，可从 `dumpsys window` 的应用窗口归属及标题区域截图确认。 |
+| 在受限 WSL 中 ADB 无法监听本机端口，或 Windows 进程报 `UtilBindVsockAnyPort` | 按宿主流程仅为需要本机连接的命令申请运行授权。模拟器使用项目自己的 5039 服务，Windows 实机使用 5047。 |
+| API 26 模拟器里 WebView 已加载，但系统触摸迟迟没到页面 | 先查看 `dumpsys window windows` 的 `mCurrentFocus`。曾实际遇到 `Application Not Responding: com.android.systemui` 遮挡家中物品。在项目专用模拟器点系统弹窗的「Wait」，待焦点返回家中物品再重测。 |
+| 浏览器测试过了日期后找不到固定场景的周期待办 | PHP 会从实际服务器日期推进已逾期的周期待办。回归从测试数据库读取完成后的 `due_date`，再打开实际的下次安排。 |
+| Chrome 虚拟时钟下，拖过待办却偶尔到不了指定位置 | 先对比行的 `offsetTop` 和 `getBoundingClientRect()`。虚拟时钟可能把前一次交换的视觉位置停在旧坐标。模拟拖动的目标用排序容器位置加行布局偏移。 |
+
+本机 Windows ADB 当前位于同一工作区的 `../shijian/.release/windows-adb/platform-tools/adb.exe`。手机以外的其他设备同时在线时，按用户已确认的设备标识精确选取。下例使用单台已确认连接的 Redmi K80。
+
+```bash
+household_adb=../shijian/.release/windows-adb/platform-tools/adb.exe
+"$household_adb" -P 5047 start-server
+"$household_adb" -P 5047 server-status
+"$household_adb" -P 5047 devices -l
+"$household_adb" -P 5047 -d shell getprop ro.product.marketname
+"$household_adb" -P 5047 -d shell dumpsys package app.homeinventory | rg 'versionName=|versionCode='
+household_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
+household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm64-v$household_version.apk"
+"$household_adb" -P 5047 -d install --streaming -r "$(wslpath -w "$household_apk")"
+"$household_adb" -P 5047 -d shell dumpsys package app.homeinventory | rg 'versionName=|versionCode='
+```
+
+覆盖安装后打开应用检查本轮功能。遇到设备离线、授权状态异常或签名不匹配，记录实际状态并保留手机上原有的应用和数据。
 
 ## Windows 安装包
 

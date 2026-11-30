@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the bottom bar through Android system touch on the owned API 26 AVD."""
+"""Exercise display text and the bottom bar through touch on the owned API 26 AVD."""
 import json
 import re
 import subprocess
@@ -41,31 +41,36 @@ def main():
         else:
             raise RuntimeError('The test WebView did not expose CDP')
         client = Cdp(page['webSocketDebuggerUrl'], port)
+        client.socket.settimeout(55)
         client.wait("!!document.querySelector('.android-tabs button')", 90)
         client.js("location.hash='/reminders';true")
         client.call('Page.reload')
         client.wait("!!document.querySelector('.android-today') && !document.querySelector('.android-create-button').disabled", 90)
         status = command('shell', 'dumpsys', 'window', 'windows')
+        focus = next((line.strip() for line in status.splitlines() if 'mCurrentFocus=' in line), '')
+        assert PACKAGE in focus, 'System touch is blocked by the focused Android window: '+focus
         activity = status[status.index(PACKAGE+'.MainActivity}:'):].split('\n  Window #', 1)[0]
         frame = re.search(r'(?:mContentFrame=|^\s*content=)\[(\d+),(\d+)\]', activity, re.MULTILINE)
         assert frame, 'No app content-frame origin'
         offset_x, offset_y = map(int, frame.groups())
 
         client.js(r"""
-          window.bottomTouches=[];window.bottomEffects=[];
+          window.bottomTouches=[];window.displayTouches=0;window.gestureEffects=[];
           const bar=document.querySelector('.android-bottom-bar');
+          const display='.android-today .android-topbar h1,.android-calendar-title span';
           document.addEventListener('pointerdown',event=>{
+            if(event.target.closest(display))displayTouches++;
             if(!bar.contains(event.target))return;
             const button=event.target.closest('button');
             if(button)bottomTouches.push(button.textContent.trim()||button.getAttribute('aria-label'));
           });
           for(const type of ['contextmenu','dragstart','selectstart']){
             window.addEventListener(type,event=>{
-              if(bar.contains(event.target)&&!event.defaultPrevented)bottomEffects.push(type);
+              if((bar.contains(event.target)||event.target.closest(display))&&!event.defaultPrevented)gestureEffects.push(type);
             });
           }
           document.addEventListener('selectionchange',()=>{
-            if(String(getSelection()))bottomEffects.push('selected text');
+            if(String(getSelection()))gestureEffects.push('selected text');
           });
           true
         """)
@@ -74,7 +79,7 @@ def main():
             coordinates = client.js(r"""(() => {
               const part=document.querySelector("""+json.dumps(selector)+r""");
               const r=part.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
-              if(!part.closest('button').contains(document.elementFromPoint(x,y)))return null;
+              if(!(part.closest('button')||part).contains(document.elementFromPoint(x,y)))return null;
               return [x*devicePixelRatio,y*devicePixelRatio,30*devicePixelRatio];
             })()""")
             assert coordinates, 'Control is not hit-testable: '+selector
@@ -83,6 +88,15 @@ def main():
 
         path = client.js('location.hash')
         checks = []
+        for label, selector in [('待办页标题', '.android-today .android-topbar h1'),
+                                ('日历月份', '.android-calendar-title span')]:
+            x, y, _ = point(selector)
+            count = client.js('displayTouches')
+            command('shell', 'input', 'swipe', str(x), str(y), str(x), str(y), '700')
+            client.wait(f'displayTouches === {count+1}', 10)
+            assert client.js('location.hash') == path
+            assert client.js('!String(getSelection()) && !gestureEffects.length'), (label, client.js('gestureEffects'))
+            checks.append(f'{label} hold')
         for label, control, parts in [
             ('待办', '.android-tabs button:nth-child(1)', ['svg', 'span']),
             ('助手', '.android-tabs button:nth-child(2)', ['svg', 'span']),
@@ -97,9 +111,10 @@ def main():
                     client.wait(f'bottomTouches.length === {count+1}', 10)
                     assert client.js('bottomTouches.slice(-1)[0]') == label
                     assert client.js('location.hash') == path, (label, part, gesture)
-                    assert client.js("!document.querySelector('dialog[open]') && !String(getSelection()) && !bottomEffects.length"), (label, part, gesture, client.js('bottomEffects'))
+                    assert client.js("!document.querySelector('dialog[open]') && !String(getSelection()) && !gestureEffects.length"), (label, part, gesture, client.js('gestureEffects'))
                     checks.append(f'{label} {part} {gesture}')
 
+        print(f'{len(checks)} system long-press and swipe checks passed.', flush=True)
         for index, target in [(2, '/assistant'), (3, '/items'), (1, '/reminders')]:
             selector = f'.android-tabs button:nth-child({index})'
             x, y, _ = point(selector+' svg')

@@ -471,7 +471,7 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
       <AndroidTextAnswer v-else-if="androidChat&&current&&isReadOnlyAnswer(message)"
        :conversation="current.id" :message="message.id" :content="message.content!"
        :can-regenerate="regenerateId===message.id&&!reading&&!listening" :regenerating="regeneratingId===message.id" @regenerate="ai.regenerate(message.id)"/>
-      <p v-else-if="!message.action_id" class="ai-message-text">{{message.content}}</p>
+      <p v-else-if="!message.action_id" class="ai-message-text" data-android-selectable>{{message.content}}</p>
       <section v-else class="ai-receipt" :data-action-id="message.action_id" :data-status="receiptState(message.action_id)?.state==='ready'?receiptState(message.action_id)?.receipt?.status:receiptState(message.action_id)?.state" aria-label="数据库操作回执">
        <template v-if="receiptState(message.action_id)?.state==='ready'&&receiptState(message.action_id)?.receipt">
         <header class="ai-receipt-heading"><Check :size="19" aria-hidden="true"/><strong>{{receiptTitle(receiptState(message.action_id)!.receipt!)}}</strong><small>数据库回执</small></header>

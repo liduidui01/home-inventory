@@ -1,6 +1,7 @@
 import type {Reminder} from '../types'
 import {runUiAction,uiMessage} from './ui-actions'
 import {api,load} from '../store'
+import {isAndroid} from '../platform'
 
 export interface CompletionRecord {id:number;name:string;note:string;reminder_id?:number;scheduled_date?:string;completed_at?:string}
 export async function changeCompletion(record:CompletionRecord,generation:string,edit?:{name:string;note:string}){
@@ -29,5 +30,5 @@ export function compareReminders(a:Reminder,b:Reminder){
 
 export async function moveReminder(task:Reminder,anchor:Reminder,position:'before'|'after'){
  await runUiAction('reorder_reminder',[task.id],{anchor:anchor.id,date:task.due_date,position},undefined,false)
- uiMessage.value='待办顺序已更新'
+ if(!isAndroid)uiMessage.value='待办顺序已更新'
 }
