@@ -796,6 +796,14 @@ function markPointerInput() {
   if (!root.hasAttribute('data-pointer-input')) root.setAttribute('data-pointer-input', '')
 }
 
+const displayTextEvents = ['selectstart', 'contextmenu', 'dragstart']
+
+function suppressDisplayTextGesture(event: Event) {
+  const target = event.target instanceof Element ? event.target :
+    event.target instanceof Node ? event.target.parentElement : null
+  if (target && !target.closest('[data-memo-body]')) event.preventDefault()
+}
+
 function handleKey(event: KeyboardEvent) {
   if (event.key === 'Tab' || event.key.startsWith('Arrow')) {
     document.documentElement.removeAttribute('data-pointer-input')
@@ -845,6 +853,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', markPointerInput, { capture: true, passive: true })
   window.addEventListener('pagehide', flushWhenHidden)
   document.addEventListener('visibilitychange', flushWhenHidden)
+  displayTextEvents.forEach(type => document.addEventListener(type, suppressDisplayTextGesture, true))
   if (isAndroid) {
     window.addEventListener('shijian-shortcut', readShortcut)
     window.addEventListener('shijian-preferences', syncHostPreferences)
@@ -868,6 +877,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', markPointerInput, true)
   window.removeEventListener('pagehide', flushWhenHidden)
   document.removeEventListener('visibilitychange', flushWhenHidden)
+  displayTextEvents.forEach(type => document.removeEventListener(type, suppressDisplayTextGesture, true))
 })
 </script>
 
@@ -991,7 +1001,7 @@ onBeforeUnmount(() => {
         <p v-if="restored" class="draft-hint">已恢复草稿</p>
         <div class="editor-writing" :data-body="composingText || editor.body">
           <textarea
-            ref="textarea" v-model="editor.body" rows="3" aria-label="备忘正文" placeholder="写点什么…"
+            ref="textarea" v-model="editor.body" data-memo-body rows="3" aria-label="备忘正文" placeholder="写点什么…"
             :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
             @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
             @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"

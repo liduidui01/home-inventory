@@ -59,6 +59,13 @@ const months = computed(() => {
 function categoryFor(memo: Memo) {
   return memo.categoryId ? categoriesById.value.get(memo.categoryId) : undefined
 }
+
+function openMemo(memo: Memo, event: MouseEvent) {
+  const selection = window.getSelection()
+  const entry = event.currentTarget as HTMLElement
+  if (event.detail && selection && !selection.isCollapsed && entry.contains(selection.anchorNode)) return
+  emit('edit', memo)
+}
 </script>
 
 <template>
@@ -87,12 +94,12 @@ function categoryFor(memo: Memo) {
           v-for="memo in day.memos" :key="memo.id" class="entry" :data-memo="memo.id"
           :style="{ '--entry-color': categoryFor(memo)?.color }"
         >
-          <button class="entry-text" @click="emit('edit', memo)">
+          <button class="entry-text" @click="openMemo(memo, $event)">
             <span class="entry-meta">
               <time :datetime="new Date(memo.createdAt).toISOString()">{{ time.format(memo.createdAt) }}</time>
               <span v-if="showCategory" class="entry-category">{{ categoryFor(memo)?.name ?? '未分类' }}</span>
             </span>
-            <span v-if="memo.body.trim()" class="entry-body">{{ memo.body.trim() }}</span>
+            <span v-if="memo.body.trim()" class="entry-body" data-memo-body>{{ memo.body.trim() }}</span>
             <span v-else class="entry-body entry-photo-only">
               <Camera :size="15" aria-hidden="true" />{{ memo.photoIds.length }} 张照片
             </span>

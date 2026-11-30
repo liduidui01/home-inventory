@@ -29,6 +29,16 @@ function check(condition, label) {
   if (!condition) throw new Error(label)
   report.textContent += '✔ ' + label + '\n'
 }
+function gesture(target, type) {
+  return target.dispatchEvent(new frame.contentWindow.Event(type, { bubbles: true, cancelable: true }))
+}
+function checkFixedText(target, label) {
+  check(target && ['selectstart', 'contextmenu', 'dragstart'].every(type => !gesture(target, type)), label)
+}
+function checkBodySelection(target, label) {
+  check(target && frame.contentWindow.getComputedStyle(target).userSelect === 'text' &&
+    ['selectstart', 'contextmenu'].every(type => gesture(target, type)), label)
+}
 function fill(selector, value) {
   const input = one(selector)
   input.value = value
@@ -85,6 +95,9 @@ function photos(count = 4, withError = true) {
 async function run() {
   await reload()
   await wait(() => button('新建'), 'initial timeline')
+  check(frame.contentWindow.getComputedStyle(app().body).userSelect === 'none', 'ordinary text is non-selectable by default')
+  checkFixedText(one('.brand h1').firstChild, 'app title blocks selection and native dragging')
+  checkFixedText(one('.workspace-destination span'), 'bottom navigation labels block selection and native dragging')
   check(all('.workspace-nav button').map(button => button.textContent.trim()).join('、') === '备忘、我的',
     'the dock contains two destinations and a separate compose action')
   check(one('.empty').textContent.includes('记下第一条') && !one('.empty button'), 'the empty timeline points to one compose action')
@@ -96,6 +109,7 @@ async function run() {
   const drawer = await wait(() => one('.drawer[open]'))
   const first = button('关闭分类', drawer)
   const last = button('管理分类', drawer)
+  checkFixedText(last, 'drawer labels block selection and native dragging')
   const key = (name, options = {}) => app().activeElement.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', {
     key: name, bubbles: true, cancelable: true, ...options,
   }))
@@ -126,6 +140,7 @@ async function run() {
   check(app().getElementById(formDialog.getAttribute('aria-labelledby'))?.textContent.trim() === '新建分类',
     'the category form announces its own title while the previous panel leaves')
   const nameInput = one('#category-name')
+  checkFixedText(nameInput, 'category input blocks the long-press selection menu')
   nameInput.focus()
   const nameStyle = frame.contentWindow.getComputedStyle(nameInput)
   check(nameStyle.borderTopWidth === '0px' && nameStyle.outlineStyle === 'none' && nameStyle.boxShadow.includes('inset'),
@@ -148,6 +163,7 @@ async function run() {
   check(one('.category-chip').textContent.trim() === '开会', 'one-click editor focuses the body and inherits the category')
   check(button('保存').disabled, 'empty note cannot be saved')
   const writing = one('textarea')
+  checkBodySelection(writing, 'editor body permits selection and the copy menu')
   const emptyHeight = writing.clientHeight
   const severalLines = Array.from({ length: 7 }, (_, index) => '随手记 ' + (index + 1)).join('\n')
   fill('textarea', severalLines)
@@ -206,6 +222,7 @@ async function run() {
   fill('input[type="search"]', '无关内容')
   await wait(() => !!button('清除搜索'))
   const search = one('input[type="search"]')
+  checkFixedText(search, 'search input blocks the long-press selection menu')
   search.dispatchEvent(new frame.contentWindow.PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
   check(button('清除搜索词').closest('.search-field') &&
     frame.contentWindow.getComputedStyle(search.closest('.search-field')).boxShadow === 'none' && !one('.empty-note'),
@@ -216,6 +233,16 @@ async function run() {
   await wait(() => !!one('.entry'))
   check(all('.entry').length === 1, 'local text search filters by memo body')
   click('关闭搜索')
+  const previewBody = one('.entry-body')
+  checkBodySelection(previewBody, 'timeline memo body permits selection and the copy menu')
+  checkFixedText(one('.month-title'), 'timeline month title blocks selection and native dragging')
+  checkFixedText(one('.entry-meta time'), 'memo time cannot be selected or dragged')
+  const selection = frame.contentWindow.getSelection()
+  selection.selectAllChildren(previewBody)
+  previewBody.dispatchEvent(new frame.contentWindow.MouseEvent('click', { bubbles: true, detail: 1 }))
+  await nextFrame()
+  check(!one('textarea') && selection.toString() === previewBody.textContent, 'selecting the preview text does not open the editor')
+  selection.removeAllRanges()
   one('.entry-text').click()
   await wait(() => one('textarea'))
   check(app().activeElement?.matches('.editor-bar h1'), 'reading an existing memo does not focus the typing field')
@@ -291,6 +318,7 @@ async function run() {
   await wait(() => thumbnailLoaded('.editor-photos img').length && !button('保存').disabled)
   click('保存')
   await wait(() => one('.entry-photo-only'))
+  checkFixedText(one('.entry-photo-only'), 'photo count is not treated as memo body')
   check((await readStore('memos'))[0].body === '', 'a photo-only note can be saved')
   click('新建')
   await wait(() => one('textarea'))
@@ -559,13 +587,16 @@ async function calendarChecks() {
   await wait(() => scroller.scrollTop === start)
   check(scroller.scrollTop === start && !one('.date-scope'), 'switching back after closing the calendar preserves the reading position without applying a date')
 
-  await openCalendar()
-  click('回到今天')
-  const todayCell = await wait(() => one('[data-day="' + todayKey + '"][aria-current="date"]'))
-  await wait(() => app().activeElement === todayCell)
   const win = frame.contentWindow
-  todayCell.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
-  const tomorrow = await wait(() => one('[data-day="' + tomorrowKey + '"][tabindex="0"]'))
+  const focusTomorrow = async () => {
+    click('回到今天')
+    const todayCell = await wait(() => one('.calendar-month').textContent === month &&
+      one('[data-day="' + todayKey + '"][aria-current="date"][tabindex="0"]'), 'the current month and today')
+    todayCell.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))
+    return wait(() => one('[data-day="' + tomorrowKey + '"][tabindex="0"]'), 'tomorrow, including the next month')
+  }
+  await openCalendar()
+  const tomorrow = await focusTomorrow()
   check(app().activeElement === tomorrow, 'Today and arrow keys move focus to the corresponding local dates')
   tomorrow.click()
   await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
@@ -576,9 +607,8 @@ async function calendarChecks() {
 
   const pickTomorrow = async () => {
     await openCalendar()
-    click('回到今天')
-    await wait(() => one('[data-day="' + tomorrowKey + '"]'))
-    one('[data-day="' + tomorrowKey + '"]').click()
+    const nextDay = await focusTomorrow()
+    nextDay.click()
     await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
   }
   click('搜索')
@@ -600,11 +630,7 @@ async function calendarChecks() {
   await wait(() => !one('input[type="search"]') && scroller.scrollTop === start)
   check(scroller.scrollTop === start, 'clearing date and search in either order retains the unfiltered reading position')
 
-  await openCalendar()
-  click('回到今天')
-  await wait(() => one('[data-day="' + todayKey + '"]'))
-  one('[data-day="' + tomorrowKey + '"]').click()
-  await wait(() => one('.date-scope') && !one('.calendar-panel[open]'))
+  await pickTomorrow()
   click('新建')
   await wait(() => one('textarea'))
   fill('textarea', '历史日期浏览期间创建')
