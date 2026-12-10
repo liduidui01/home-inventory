@@ -127,7 +127,7 @@ export async function aiCommand<T=unknown>(action:AiAction,body?:unknown,options
 }
 export async function getAiSupport():Promise<AiSupport>{
  const platform=isAndroid?'android':(window as AiWindow).CefSharp?'windows':'browser'
- const unavailable:AiSupport={available:false,platform,capabilities:null,message:platform==='browser'?'内置 AI 连接需要支持此功能的电脑或安卓安装版。你仍可使用下方的技能包和文件导入。':'这台设备的内置 AI 组件暂不可用，物品管理和文件导入可继续使用。'}
+ const unavailable:AiSupport={available:false,platform,capabilities:null,message:platform==='browser'?'在 Windows 或安卓安装版中可以连接内置 AI。你可以继续管理物品或导入文件。':'这台设备的内置 AI 组件暂不可用，物品管理和文件导入可继续使用。'}
  if(platform==='browser')return unavailable
  let timer:ReturnType<typeof setTimeout>|undefined
  try{

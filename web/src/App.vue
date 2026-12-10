@@ -14,7 +14,13 @@ import ActionFeedback from './components/ActionFeedback.vue'
 import appIcon from './assets/home-inventory-icon.png'
 const route=useRoute(),router=useRouter()
 const assistantPage=computed(()=>route.path==='/assistant')
-const nav=[{to:'/assistant',label:'AI 助手',icon:MessageSquareText},{to:'/home',label:'概览',icon:Home},{to:'/items',label:'物品',icon:Boxes},{to:'/reminders',label:'待办',icon:CalendarCheck2},{to:'/lists',label:'清单',icon:ListChecks}]
+const nav=[
+ {to:'/assistant',label:'AI 助手',icon:MessageSquareText,tone:'red'},
+ {to:'/home',label:'概览',icon:Home,tone:'green'},
+ {to:'/items',label:'物品',icon:Boxes,tone:'blue'},
+ {to:'/reminders',label:'待办',icon:CalendarCheck2,tone:'yellow'},
+ {to:'/lists',label:'清单',icon:ListChecks,tone:'green'},
+]
 const mobileNav=isAndroid?[nav[1]!,nav[2]!,{...nav[0]!,label:'助手'},nav[3]!,nav[4]!]:nav
 const isPrimary=computed(()=>nav.some(n=>n.to===route.path))
 const addLabel=computed(()=>route.path==='/reminders'?'新增待办':route.path==='/lists'?'新建清单':'新增物品')
@@ -64,14 +70,14 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
      <span class="brand-copy"><strong>家中物品</strong><span>{{state.family_name}}</span></span>
     </RouterLink>
     <nav class="main-nav" aria-label="主导航">
-     <RouterLink v-for="n in nav" :key="n.to" :to="n.to" :class="{'router-link-active':route.path.startsWith(n.to)}">
-      <component :is="n.icon" :size="21" aria-hidden="true"/><span>{{n.label}}</span>
+     <RouterLink v-for="n in nav" :key="n.to" :to="n.to" :data-tone="n.tone" :class="{'router-link-active':route.path.startsWith(n.to)}">
+      <span class="nav-symbol" aria-hidden="true"><component :is="n.icon" :size="20"/></span><span>{{n.label}}</span>
       <kbd v-if="n.to==='/assistant'" class="assistant-shortcut" aria-hidden="true">Ctrl&nbsp;K</kbd>
      </RouterLink>
     </nav>
     <div class="sidebar-bottom">
      <RouterLink class="sidebar-profile" to="/settings" aria-label="家庭与应用设置">
-      <span class="profile-initial" aria-hidden="true">{{currentMember.slice(0,1)}}</span>
+      <span class="profile-initial" :class="{'profile-ready':ready}" aria-hidden="true">{{currentMember.slice(0,1)}}</span>
       <span><strong>{{currentMember}}</strong><small>设置</small></span><Settings :size="19" aria-hidden="true"/>
      </RouterLink>
     </div>
@@ -100,8 +106,8 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
    </template>
   </main>
   <nav class="mobile-bottom-nav" aria-label="主导航">
-   <RouterLink v-for="n in mobileNav" :key="n.to" :to="n.to" :class="{'router-link-active':route.path.startsWith(n.to),'mobile-assistant-tab':isAndroid&&n.to==='/assistant'}">
-    <component :is="n.icon" :size="23" aria-hidden="true"/><span>{{n.label}}</span>
+   <RouterLink v-for="n in mobileNav" :key="n.to" :to="n.to" :data-tone="n.tone" :class="{'router-link-active':route.path.startsWith(n.to),'mobile-assistant-tab':isAndroid&&n.to==='/assistant'}">
+    <span class="nav-symbol" aria-hidden="true"><component :is="n.icon" :size="21"/></span><span>{{n.label}}</span>
    </RouterLink>
   </nav>
   <ConfirmationHost/><ActionFeedback>

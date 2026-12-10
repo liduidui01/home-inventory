@@ -1,6 +1,12 @@
 # 当前开发上下文
 
-更新 2026-11-30。新对话先读项目 AGENTS、[开发准则](DEVELOPMENT-PRINCIPLES.md)和本文。按[历史索引](DEVELOPMENT-HISTORY.md)核对用户决策、实际 Git 标签和产物。
+更新 2026-12-10。新对话先读项目 AGENTS、[开发准则](DEVELOPMENT-PRINCIPLES.md)和本文。按[历史索引](DEVELOPMENT-HISTORY.md)核对用户决策、实际 Git 标签和产物。
+
+## v1.19.0 Web 视觉改版
+
+- 用户要求在现有项目实现 Nintendo Switch／eShop 启发式 Web 前端。概览以原创收纳插画和四个实际库存入口为重点，Web 导航、物品、待办、清单、助手和设置共用红色主题及控件规则。
+- Web 主题由 `web/src/main.ts` 加载，变量位于 `web-theme.css`。新增 `InventoryTile.vue` 和 `SegmentedControl.vue`。既有路由、回执、确认与原生入口继续使用。
+- Web 浏览器回归和安卓前端资源构建已通过。验证明细和本地 Web 源码归档见 [v1.19.0](V1.19.0.md)。实体安卓设备和 Windows CEF 本轮未测。
 
 ## v1.18.3 安卓普通页面选字
 

@@ -16,6 +16,7 @@ import { api,state,load,messageOf,daysText,dateText,businessRevision } from '../
 import type { Reminder } from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import IllustratedEmpty from '../components/IllustratedEmpty.vue'
 import reminderArt from '../assets/reminder-clock-line-art.webp'
 import { useSuccessMessage } from '../lib/feedback'
@@ -28,6 +29,7 @@ const route=useRoute(),router=useRouter(),restored=takeReminderView(route.fullPa
 const query=ref(restored?.query??''),completed=ref(restored?.completed??false),show=ref(false),editing=ref<Reminder>(),busy=ref(false),error=ref(''),formError=ref('')
 const message=useSuccessMessage()
 const calendarView=computed(()=>route.query.view==='calendar')
+const displayOptions=[{value:'inbox',label:'待处理'},{value:'calendar',label:'日历'}] as const
 const calendarDate=ref(''),preferredDate=ref<string>()
 function selectCalendarDate(date:string){calendarDate.value=date;emit('calendar-selected',date)}
 function changeView(calendar:boolean,keepFocus=false){
@@ -40,6 +42,17 @@ function editCalendarReminder(id:number){const r=state.value.reminders.find(r=>r
 const form=reactive(reminderForm())
 const searchQuery = computed(() => query.value.trim().toLowerCase())
 const typeFilter=ref<'all'|'due'|'low'|'reminders'>('all')
+const reminderTypes=[
+ {value:'all',label:'全部'},
+ {value:'due',label:'物品到期'},
+ {value:'low',label:'需要补充'},
+ {value:'reminders',label:'家庭待办'},
+ {value:'completed',label:'已完成'},
+] as const
+function selectType(value:typeof reminderTypes[number]['value']){
+ completed.value=value==='completed'
+ typeFilter.value=value==='completed'?'reminders':value
+}
 const matches = (name:string) => matchesText(name,searchQuery.value)
 const dueItems = computed(() => state.value.items.filter(item => !item.archived_at && item.attention).sort((a,b) => (a.days_left??0)-(b.days_left??0)))
 const lowItems = computed(() => state.value.items.filter(item => !item.archived_at && item.low_stock))
@@ -246,10 +259,8 @@ async function remove(task:Reminder){
  <p v-if="props.androidEditor&&!show" class="android-note">请选择要编辑的待办。</p>
  <template v-if="!props.androidEditor">
  <div class="reminder-workbar">
-  <div class="section-tabs" role="group" aria-label="待办展示方式">
-   <button :aria-pressed="!calendarView" @click="changeView(false)">待处理</button>
-   <button :aria-pressed="calendarView" @click="changeView(true)">日历</button>
-  </div>
+  <SegmentedControl :model-value="calendarView?'calendar':'inbox'" :options="displayOptions"
+   label="待办展示方式" @update:model-value="changeView($event==='calendar')"/>
   <RouterLink class="utility-link" :to="{path:'/assistant',query:{prompt:'根据家里的到期物品、低库存和家庭事项，帮我安排接下来的待办。'}}">
    <MessageSquareText :size="17" aria-hidden="true"/>让助手安排
   </RouterLink>
@@ -260,11 +271,8 @@ async function remove(task:Reminder){
    <label class="search-field"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索待办</span>
     <input v-model="query" name="reminder-search" type="search" placeholder="搜索物品或待办…" autocomplete="off"/>
    </label>
-   <div class="section-tabs" role="group" aria-label="待办类型">
-    <button v-for="(label,key) in {all:'全部',due:'物品到期',low:'需要补充',reminders:'家庭待办'}" :key="key"
-     :aria-pressed="!completed&&typeFilter===key" @click="typeFilter=key;completed=false">{{label}}</button>
-    <button :aria-pressed="completed" @click="typeFilter='reminders';completed=true">已完成</button>
-   </div>
+   <SegmentedControl :model-value="completed?'completed':typeFilter" :options="reminderTypes"
+    label="待办类型" @update:model-value="selectType"/>
   </div>
 <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
 <section v-if="!completed&&(typeFilter==='due'||(typeFilter==='all'&&due.length))" class="panel reminder-section"><div class="section-heading"><h2>物品到期<span class="section-count">{{due.length}}</span></h2><RouterLink to="/items">管理物品</RouterLink></div><article v-for="i in dueRows" :key="i.id" class="reminder-row reminder-item-row"><div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · {{dateText(i.due_date)}} · {{i.quantity}} {{i.unit}}</p></div><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink><span class="status-badge" :class="i.days_left!==null&&i.days_left<0?'status-overdue':'status-today'">{{daysText(i.days_left)}}</span></article><p v-if="!due.length" class="muted small">目前没有到提醒时间的物品。</p><PageControls v-model:page="duePage" :total="due.length" :page-size="pageSize" :disabled="busy" label="到期物品"/></section>

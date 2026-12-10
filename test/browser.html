@@ -13,7 +13,7 @@ const settingsGroup=async id=>{const control=d().querySelector(`[data-section="$
 try{
  await wait(()=>d()?.querySelector('.summary-grid'),'首次加载');w().localStorage.setItem('household-item-view','card');await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});frame.src='/items'});await wait(()=>d()?.querySelector('.summary-grid'),'卡片视图加载')
  check(JSON.stringify([...d().querySelectorAll('.main-nav a')].map(link=>link.getAttribute('href')))===JSON.stringify(['/assistant','/home','/items','/reminders','/lists']),'五项主导航一致')
- check(d().querySelectorAll('.summary-card').length===4,'主页提供全部、到期、库存不足、归档四个快捷面板')
+ check(d().querySelectorAll('.summary-card').length===4,'物品页提供全部、到期、库存不足、归档四个筛选')
  await nav('/settings');button('添加分类').click();await wait(()=>d().querySelector('dialog[open]'),'分类弹窗');fill('value','旅行装备');button('增加字段').click();await wait(()=>d().querySelector('[aria-label="自定义字段1名称"]'),'自定义字段')
  d().querySelector('[aria-label="自定义字段1名称"]').value='容量';d().querySelector('[aria-label="自定义字段1名称"]').dispatchEvent(new Event('input',{bubbles:true}));submit()
  await wait(()=>!d().querySelector('dialog[open]')&&d().querySelector('.metadata-list').textContent.includes('旅行装备'),'分类保存')
@@ -42,6 +42,21 @@ try{
  check(!d().querySelector('.invite-form')&&!button('生成邀请链接'),'家庭设置不再提供邀请入口')
  fill('nickname','小林');await wait(()=>!button('保存昵称').disabled,'昵称可保存');button('保存昵称').click();await wait(()=>d().querySelector('[role="status"].action-success')?.textContent.includes('昵称已保存'),'昵称已保存')
  await nav('/home');await wait(()=>d().querySelector('.home-welcome p')?.textContent.includes('小林'),'主页昵称');check(d().querySelector('.home-welcome p').textContent.includes('小林'),'保存昵称更新当前身份')
+ const groups=d().querySelector('.segmented-control'),locationTab=groups.querySelector('button');
+ locationTab.focus();locationTab.dispatchEvent(new (w().KeyboardEvent)('keydown',{key:'ArrowRight',bubbles:true}))
+ await wait(()=>groups.querySelector('[aria-pressed="true"]').textContent.trim()==='分类','箭头切换收纳分组')
+ check(d().activeElement===groups.querySelector('[aria-pressed="true"]')&&d().querySelector('.home-group-heading a').textContent.includes('管理分类'),'分组切换同步更新焦点与管理入口')
+ await wait(()=>parseFloat(w().getComputedStyle(groups,'::before').width)>0,'分组滑块可见')
+ const lowTile=d().querySelector('.inventory-tile[data-scope="low"]');
+ check(d().querySelectorAll('.inventory-tile').length===4&&lowTile.querySelector('strong').textContent==='1','概览库存入口使用实际数量')
+ lowTile.click();await wait(()=>w().location.search.includes('scope=low')&&d().querySelector('.summary-card.selected')?.textContent.includes('库存不足'),'概览库存入口应用筛选')
+ check(d().querySelector('.item-card h2')?.textContent==='旅行水杯','库存入口显示对应物品')
+ const add=d().querySelector('.page-add');add.focus();add.click()
+ await wait(()=>d().querySelector('dialog[open]'),'再次打开登记弹窗')
+ check(d().activeElement.name==='name','弹窗打开后聚焦名称字段')
+ d().querySelector('dialog[open]').dispatchEvent(new (w().Event)('cancel',{cancelable:true}))
+ await wait(()=>!d().querySelector('dialog[open]'),'取消登记弹窗')
+ check(d().activeElement===add,'弹窗关闭后将焦点交还触发按钮')
  await nav('/settings')
  let blob;w().URL.createObjectURL=b=>{blob=b;return 'blob:test'};const create=d().createElement.bind(d());d().createElement=(tag,...a)=>{const el=create(tag,...a);if(tag==='a')el.click=()=>{};return el}
  await settingsGroup('data');button('导出 CSV').click();await wait(()=>blob,'导出CSV');const csv=await blob.text();check(csv.includes('旅行水杯')&&csv.includes('库存下限'),'CSV 导出实际物品及库存设置')

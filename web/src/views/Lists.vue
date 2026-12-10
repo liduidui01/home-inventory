@@ -8,6 +8,7 @@ import {api,state,load,messageOf} from '../store'
 import type {Checklist,ListEntry,ListKind,OutfitSlot,OutingScene,Item} from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
+import SegmentedControl from '../components/SegmentedControl.vue'
 import ItemPhoto from '../components/ItemPhoto.vue'
 import IllustratedEmpty from '../components/IllustratedEmpty.vue'
 import checklistArt from '../assets/checklist-line-art.webp'
@@ -18,6 +19,11 @@ import {scenes,slots} from '../lib/outings'
 import '../views.css'
 interface DraftEntry {item_id:number|null;title:string;quantity:number;slot:OutfitSlot|null;checked:boolean}
 const selected=ref<number>(),typeFilter=ref<'all'|ListKind>('all')
+const listTypes=[
+ {value:'all',label:'全部'},
+ {value:'outfit',label:'衣物穿搭'},
+ {value:'outing',label:'出门清单'},
+] as const
 const lists=computed(()=>state.value.lists.filter(list=>typeFilter.value==='all'||list.kind===typeFilter.value))
 const current=computed(()=>lists.value.find(list=>list.id===selected.value)||lists.value[0])
 const busy=ref(false),error=ref(''),show=ref(false),editing=ref<Checklist>(),formError=ref(''),message=useSuccessMessage()
@@ -135,10 +141,7 @@ async function reset(){
 </script>
 <template>
  <div class="list-tools">
-  <div class="section-tabs" role="group" aria-label="清单类型筛选">
-   <button v-for="option in [{key:'all',label:'全部'},{key:'outfit',label:'衣物穿搭'},{key:'outing',label:'出门清单'}]" :key="option.key"
-    :aria-pressed="typeFilter===option.key" @click="typeFilter=option.key as typeof typeFilter">{{option.label}}</button>
-  </div>
+  <SegmentedControl v-model="typeFilter" :options="listTypes" label="清单类型筛选"/>
   <RouterLink class="utility-link" :to="{path:'/assistant',query:{prompt:'帮我按家里已有物品规划一张出门准备清单。'}}">和助手一起准备</RouterLink>
  </div>
  <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>

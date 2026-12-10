@@ -43,6 +43,7 @@ import {confirmAction} from '../lib/confirm'
 import homeOrganizer from '../assets/home-tray-line-art.webp'
 import setupArt from '../assets/home-shelf-line-art.webp'
 import welcomeArt from '../assets/assistant-basket.webp'
+import pantryCover from '../assets/pantry-cover.svg'
 import attachmentArt from '../assets/assistant-attachments.webp'
 
 const props=withDefaults(defineProps<{mode?:AiMode;androidWorkspace?:boolean}>(),{mode:'daily'})
@@ -413,7 +414,15 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
  <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
   <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
-  <div v-else-if="support&&!support.available" class="ai-availability" role="status"><AlertCircle :size="23" aria-hidden="true"/><div><h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p><RouterLink class="button primary" to="/items">打开物品</RouterLink> <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink></div><img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/></div>
+  <div v-else-if="support&&!support.available" class="ai-availability" role="status">
+   <AlertCircle v-if="isAndroid" :size="23" aria-hidden="true"/>
+   <div>
+    <h2>此设备暂不支持内置 AI</h2><p>{{support.message}}</p>
+    <RouterLink class="button primary" to="/items">打开物品</RouterLink>
+    <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink>
+   </div>
+   <img class="ai-availability-image" :src="isAndroid?homeOrganizer:pantryCover" width="960" height="640" alt="" decoding="async"/>
+  </div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside v-if="!androidChat" ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">
     <div class="ai-history-heading"><h2>对话</h2><div><button class="icon-button subtle" aria-label="新对话" title="新对话" :disabled="busy||!!pending||!support?.available" @click="fresh()"><Plus :size="17" aria-hidden="true"/></button><button v-if="canClearHistory" class="icon-button subtle" type="button" aria-label="管理聊天记录" title="管理聊天记录" @click="historyMenu=true"><Ellipsis :size="18" aria-hidden="true"/></button><button class="icon-button ai-history-close" aria-label="收起历史" @click="closeHistory"><PanelLeftClose :size="18" aria-hidden="true"/></button></div></div>

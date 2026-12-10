@@ -15,6 +15,7 @@ import {AI_MODEL_RECOMMENDATIONS,AI_MODELS_VERIFIED_AT,aiModelChoices,aiReasonin
 import type {AiConfig,AiModel,AiProfileDraft,AiProvider,AiRawResponse,AiSupport,AiProtocol} from '../ai/types'
 import {confirmAction} from '../lib/confirm'
 import {useSuccessMessage} from '../lib/feedback'
+import {isAndroid} from '../platform'
 const emit=defineEmits<{busy:[value:boolean]}>()
 const addServices=['deepseek','openai','custom'] as const
 const serviceLabel={deepseek:'DeepSeek 官方',openai:'ChatGPT（OpenAI API）',custom:'自定义中转站'}
@@ -333,7 +334,7 @@ onBeforeUnmount(()=>{closed=true;testing.value?.abort();window.removeEventListen
       <label v-if="supportsV3&&selected.protocol==='anthropic_messages'" class="standalone-field"><span>令牌鉴权方式</span><AppSelect name="ai-auth-type" v-model="selected.auth_type" label="令牌鉴权方式" :options="[{value:'bearer',label:'Bearer（本站中转预设）'},{value:'x_api_key',label:'x-api-key（文档明确要求时）'}] as const"/></label>
       <label v-if="supportsV3" class="standalone-field"><span>模型目录模式</span><AppSelect name="ai-catalog-mode" v-model="selected.model_catalog_mode" label="模型目录模式" :options="[{value:'standard',label:'标准目录'},{value:'codex',label:'Codex 目录（附客户端版本）'}] as const"/></label>
       <label v-if="selected.provider==='custom'&&supportsV2" class="standalone-field"><span>兼容能力模板</span><AppSelect name="ai-capability-provider" v-model="selected.capability_provider" label="兼容能力模板" :options="[{value:null,label:'服务默认（不猜测参数）'},{value:'openai',label:'OpenAI'},{value:'qwen',label:'千问'},{value:'deepseek',label:'DeepSeek'}] as const"/><small class="muted">仅在中转明确支持对应厂商参数时选择。</small></label>
-      <label class="ai-check"><input v-model="selected.compatibility_mode" name="ai-compatibility" type="checkbox"/><span>简化兼容模式<small>{{codexRelay?'此预设默认使用 Codex 流式连接。服务要求一次返回完整回复时可开启。':'服务不接受 JSON 格式参数或流式回复时开启。'}}</small></span></label>
+      <label class="ai-check"><input v-model="selected.compatibility_mode" class="ui-switch" name="ai-compatibility" type="checkbox" :role="isAndroid?undefined:'switch'"/><span>简化兼容模式<small>{{codexRelay?'此预设默认使用 Codex 流式连接。服务要求一次返回完整回复时可开启。':'服务不接受 JSON 格式参数或流式回复时开启。'}}</small></span></label>
       <details class="relay-recommendations"><SettingsDisclosure>日常整理参考模型</SettingsDisclosure><p class="muted small">以账号实际开放为准，参数核验 {{AI_MODELS_VERIFIED_AT}}。</p><div v-for="r in AI_MODEL_RECOMMENDATIONS" :key="r.id"><span>{{r.label}}<code>{{r.id}}</code></span><button class="button secondary" type="button" :disabled="!canRecommend(r.provider)" :aria-label="'选用 '+r.id" @click="recommend(r.provider,r.id)">选用</button><a :href="r.source" target="_blank" rel="noopener noreferrer">官方说明</a></div></details>
       <p v-if="selected.models_fetched_at" class="muted small">目录获取时间：{{new Date(selected.models_fetched_at).toLocaleString()}}</p>
       <button type="button" class="button danger-quiet" @click="removeProfile"><Trash2 :size="16" aria-hidden="true"/>移除此连接</button>
