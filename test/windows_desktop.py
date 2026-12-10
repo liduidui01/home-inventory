@@ -47,7 +47,7 @@ JAVASCRIPT = r'''
     window.householdSystemDark=true;window.householdReduceMotion=true;
     window.dispatchEvent(new Event('household-theme'));
     const primary=getComputedStyle(document.querySelector('.page-add'));
-    check(document.documentElement.dataset.systemTheme==='dark'&&primary.color==='rgb(21, 43, 73)','the host theme signal switches the real renderer to readable dark controls');
+    check(document.documentElement.dataset.systemTheme==='dark'&&primary.color==='rgb(53, 16, 26)','the host theme signal switches the real renderer to readable dark controls');
     check(document.documentElement.dataset.reducedMotion==='true','the host accessibility signal disables optional animation');
     window.householdSystemDark=dark;window.householdReduceMotion=reduced;
     window.dispatchEvent(new Event('household-theme'));

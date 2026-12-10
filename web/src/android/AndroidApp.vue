@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {Archive,ArrowLeft,CalendarDays,MessageCircle,Plus} from 'lucide-vue-next'
+import {ArrowLeft,Plus} from 'lucide-vue-next'
 import {startInsights} from '../ai/insights'
 import {backAndroidPage,installAndroidInteraction} from '../lib/android-interaction'
 import {load,loadError,ready,refreshState,refreshing,state,today} from '../store'
@@ -12,6 +12,7 @@ import type {UiReceipt} from '../lib/ui-actions'
 import ConfirmationHost from '../components/ConfirmationHost.vue'
 import {vStateMotion} from '../lib/state-motion'
 import ActionFeedback from '../components/ActionFeedback.vue'
+import HouseholdIcon from '../components/HouseholdIcon.vue'
 import AndroidQuickCreate from './AndroidQuickCreate.vue'
 const route=useRoute(),router=useRouter()
 const chat=computed(()=>route.path==='/assistant/chat')
@@ -19,9 +20,9 @@ const subpage=computed(()=>route.path==='/settings'||route.path==='/reminders/ed
 const pageMotion=computed(()=>chat.value||subpage.value?route.path:ready.value?'tabs':loadError.value?'error':'loading')
 watch(chat,value=>document.documentElement.classList.toggle('android-chat-active',value),{immediate:true})
 const tabs=[
- {path:'/reminders',title:'待办',icon:CalendarDays,create:'新增待办'},
- {path:'/assistant',title:'助手',icon:MessageCircle,create:'新对话'},
- {path:'/items',title:'物品',icon:Archive,create:'新增物品'},
+ {path:'/reminders',title:'待办',icon:'reminders',tone:'yellow',create:'新增待办'},
+ {path:'/assistant',title:'助手',icon:'assistant',tone:'red',create:'新对话'},
+ {path:'/items',title:'物品',icon:'items',tone:'blue',create:'新增物品'},
 ] as const
 const active=(path:string)=>route.path===path||route.path.startsWith(path+'/')
 const currentTab=computed(()=>tabs.find(tab=>active(tab.path)))
@@ -148,8 +149,8 @@ function back(){backAndroidPage(router,'/reminders')}
    @pointerup="releaseBottomPress" @pointercancel="clearBottomPress" @contextmenu.prevent="clearBottomPress"
    @dragstart.prevent="clearBottomPress" @selectstart.prevent @click.capture="guardBottomClick">
    <nav class="android-tabs" :style="{'--tab-position':tabIndex}" aria-label="主导航">
-    <button v-for="tab in tabs" :key="tab.path" type="button" :aria-current="active(tab.path)?'page':undefined" :class="{selected:active(tab.path)}" @click="router.push(tab.path)">
-     <component :is="tab.icon" :size="21" aria-hidden="true"/><span>{{tab.title}}</span>
+    <button v-for="tab in tabs" :key="tab.path" type="button" :data-tone="tab.tone" :aria-current="active(tab.path)?'page':undefined" :class="{selected:active(tab.path)}" @click="router.push(tab.path)">
+     <HouseholdIcon :name="tab.icon" :size="22"/><span>{{tab.title}}</span>
     </button>
    </nav>
    <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create"><Plus :size="26" aria-hidden="true"/></button>

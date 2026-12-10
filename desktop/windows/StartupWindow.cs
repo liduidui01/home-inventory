@@ -13,9 +13,9 @@ namespace HomeInventory.Desktop
         private bool finished;
         private bool closingRequested;
 
-        private static Color Accent(bool dark) { return dark ? Color.FromArgb(143,186,255) : Color.FromArgb(21,93,195); }
-        private static Color Secondary(bool dark) { return dark ? Color.FromArgb(182,195,212) : Color.FromArgb(88,99,115); }
-        private static Color Surface(bool dark) { return dark ? Color.FromArgb(32,39,51) : Color.White; }
+        private static Color Accent(bool dark) { return dark ? Color.FromArgb(255,130,149) : Color.FromArgb(195,35,67); }
+        private static Color Secondary(bool dark) { return dark ? Color.FromArgb(203,189,197) : Color.FromArgb(97,89,99); }
+        private static Color Surface(bool dark) { return dark ? Color.FromArgb(37,33,42) : Color.White; }
 
         private StartupWindow()
         {
@@ -59,7 +59,7 @@ namespace HomeInventory.Desktop
                 Label title = new Label { Text = "暂时无法打开家中物品", Font = new Font(window.Font.FontFamily, 16F, FontStyle.Bold), ForeColor = Accent(dark), Bounds = new Rectangle(28,24,484,40) };
                 Label description = new Label { Text = "请查看原因后重新打开应用。已保存的家庭数据仍保留在本机。", ForeColor = Secondary(dark), Bounds = new Rectangle(28,76,484,48) };
                 TextBox details = new TextBox { Text = reason, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BackColor = Surface(dark), ForeColor = Secondary(dark), BorderStyle = BorderStyle.FixedSingle, Bounds = new Rectangle(28,136,484,104) };
-                Button close = new Button { Text = "关闭", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Accent(dark), ForeColor = dark ? Color.FromArgb(21,43,73) : Color.White, Bounds = new Rectangle(400,262,112,40) };
+                Button close = new Button { Text = "关闭", DialogResult = DialogResult.OK, FlatStyle = FlatStyle.Flat, BackColor = Accent(dark), ForeColor = dark ? Color.FromArgb(53,16,26) : Color.White, Bounds = new Rectangle(400,262,112,40) };
                 window.Controls.Add(title); window.Controls.Add(description); window.Controls.Add(details); window.Controls.Add(close);
                 window.AcceptButton = close; window.CancelButton = close;
                 window.ShowDialog();

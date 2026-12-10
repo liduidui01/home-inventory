@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Package the shared household mark for the web, Windows and Android."""
+"""Package the raster exports of the shared SVG for Windows and Android."""
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / 'web/src/assets'
 ANDROID = ROOT / 'web/android/app/src/main/res/drawable-xxxhdpi'
 WINDOWS_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
-BACKGROUND = '#e8f1f9'
 
 
 def centered_mark(mark, size, artwork_width):
@@ -25,11 +24,10 @@ def main():
     if mark.getchannel('A').getextrema()[0] != 0:
         raise RuntimeError('The shared mark needs a transparent background.')
 
-    tile = Image.new('RGBA', (512, 512))
-    ImageDraw.Draw(tile).rounded_rectangle((18, 18, 493, 493), radius=126,
-                                           fill=BACKGROUND, outline='#cbdcec', width=6)
-    tile.alpha_composite(centered_mark(mark, 512, 310))
-    tile.resize((256, 256), Image.Resampling.LANCZOS).save(ASSETS / 'home-inventory-icon.png', optimize=True)
+    with Image.open(ASSETS / 'home-inventory-icon.png') as source:
+        tile = source.convert('RGBA')
+    if tile.size != (256, 256):
+        raise RuntimeError('The raster of the complete SVG icon must measure 256 × 256.')
 
     ico = ROOT / 'desktop/windows/app.ico'
     frames = [tile.resize((size, size), Image.Resampling.LANCZOS) for size in WINDOWS_SIZES]
@@ -43,10 +41,11 @@ def main():
     # A 54dp mark inside the adaptive icon's 108dp artwork remains in its safe circle.
     foreground = centered_mark(mark, 432, 216)
     foreground.save(ANDROID / 'ic_household.png', optimize=True)
+    centered_mark(tile, 432, 240).save(ANDROID / 'ic_household_splash.png', optimize=True)
     monochrome = Image.new('RGBA', foreground.size, '#ffffff')
     monochrome.putalpha(foreground.getchannel('A'))
     monochrome.save(ANDROID / 'ic_household_monochrome.png', optimize=True)
-    print('Generated the web icon, nine Windows ICO frames and Android launcher assets.')
+    print('Generated nine Windows ICO frames and Android launcher, splash and monochrome icons.')
 
 
 if __name__ == '__main__':

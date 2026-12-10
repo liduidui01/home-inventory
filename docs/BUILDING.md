@@ -57,7 +57,7 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.18.3/家中物品-安装包-Android-arm64-v8a-v1.18.3.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.19.2/家中物品-安装包-Android-arm64-v8a-v1.19.2.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
@@ -85,7 +85,7 @@ household_adb=../shijian/.release/windows-adb/platform-tools/adb.exe
 "$household_adb" -P 5047 -d shell getprop ro.product.marketname
 "$household_adb" -P 5047 -d shell dumpsys package app.homeinventory | rg 'versionName=|versionCode='
 household_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
-household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm64-v$household_version.apk"
+household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm64-v8a-v$household_version.apk"
 "$household_adb" -P 5047 -d install --streaming -r "$(wslpath -w "$household_apk")"
 "$household_adb" -P 5047 -d shell dumpsys package app.homeinventory | rg 'versionName=|versionCode='
 ```
@@ -94,7 +94,7 @@ household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm6
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.18.0/家中物品-安装包-Windows-x64-v1.18.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.19.2/家中物品-安装包-Windows-x64-v1.19.2.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -107,7 +107,7 @@ python3 scripts/build-windows-installer.py
 python3 test/windows_installer.py dist/v1.12.3/家中物品-安装包-Windows-x64-v1.12.3.msi --isolated --upgrade-from dist/v1.12.2/家中物品-安装包-Windows-x64-v1.12.2.msi
 ```
 
-安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。
+安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。升级检查从旧安装包的实际运行时读取数据库结构和导出格式，避免将结构 5 的旧版误判为结构 4 样本。
 
 Windows 启动器遵循 `HOME_INVENTORY_DATA` 环境变量指定的本地数据目录；安装模式默认使用用户数据目录，便携模式默认使用程序旁的 `data`。此变量也供隔离测试使用。
 
@@ -155,7 +155,7 @@ Windows 构建还需要官方 NuGet 的 Vosk 0.3.38、NAudio.Core 2.2.1 和 NAud
 
 ## v1.12.6 应用标志与前端验收
 
-Web 标志直接使用 `web/src/assets/home-inventory-web-icon.svg`，由 Vite 打包。原生平台从 `web/src/assets/home-inventory-mark.png` 派生图标，修改后可运行 `python3 scripts/build-icons.py`，由 Pillow 导出 PNG、Windows ICO 与 Android 启动及单色图标。生成文件随源码提供。网页回归使用 `python3 test/v121_frontend.py`，插画空状态加 `--empty-states`，Android 网页资源加 `--android-web .release/android-web`。
+Web 由 Vite 打包 `web/src/assets/home-inventory-web-icon.svg`。改动该 SVG 后，导出整枚 256px 图标为 `home-inventory-icon.png`，将透明 `household-mark` 组裁切导出为 `home-inventory-mark.png`，保存到同一目录。运行 `python3 scripts/build-icons.py` 生成 Windows ICO、安卓前景、启动图和系统单色图。生成文件随源码提供。网页回归使用 `python3 test/v121_frontend.py`，插画空状态加 `--empty-states`，Android 网页资源加 `--android-web .release/android-web`。
 
 ## v1.12.4 小范围测试版
 

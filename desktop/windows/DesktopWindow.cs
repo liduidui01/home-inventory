@@ -52,14 +52,14 @@ namespace HomeInventory.Desktop
 
         internal static Color AppBackground(bool dark)
         {
-            return dark ? Color.FromArgb(21, 26, 34) : Color.FromArgb(246, 247, 248);
+            return dark ? Color.FromArgb(25, 23, 29) : Color.FromArgb(248, 245, 243);
         }
 
         private void ApplySystemTheme(bool dark)
         {
             BackColor = loading.BackColor = AppBackground(dark);
-            loading.ForeColor = status.ForeColor = dark ? Color.FromArgb(143, 186, 255) : Color.FromArgb(21, 93, 195);
-            status.BackColor = dark ? Color.FromArgb(32, 39, 51) : Color.FromArgb(240, 243, 246);
+            loading.ForeColor = status.ForeColor = dark ? Color.FromArgb(255, 130, 149) : Color.FromArgb(195, 35, 67);
+            status.BackColor = dark ? Color.FromArgb(37, 33, 42) : Color.FromArgb(245, 240, 238);
             if (Browser != null && Browser.CanExecuteJavascriptInMainFrame && IsApplicationUrl(Browser.Address))
                 Browser.ExecuteScriptAsync("window.householdSystemDark=" + (dark ? "true" : "false") + ";window.householdReduceMotion=" + (SystemReducesMotion() ? "true" : "false") + ";window.dispatchEvent(new Event('household-theme'));");
         }

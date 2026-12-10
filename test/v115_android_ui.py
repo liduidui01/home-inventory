@@ -609,7 +609,7 @@ try{
  await pick('新增物品')
  quickForm=await wait(()=>sheet()?.querySelector('.android-quick-form'),'再次打开快捷草稿')
  quickName=await wait(()=>quickForm.querySelector('[name=name]')?.value==='合成手动新增物品'&&quickForm.querySelector('[name=name]'),'恢复上次草稿')
- check(doc().documentElement.dataset.systemTheme==='dark'&&win().getComputedStyle(sheet()).backgroundColor==='rgb(32, 39, 51)','深色使用本机面板背景')
+ check(doc().documentElement.dataset.systemTheme==='dark'&&win().getComputedStyle(sheet()).backgroundColor==='rgb(37, 33, 42)','深色使用新版面板背景')
  check(win().getComputedStyle(sheet()).animationName==='none','系统减少动态效果停用入场动画')
  check(quickForm.innerText.includes('已恢复上次草稿'),'界面标示已恢复的草稿')
  win().householdSystemDark=false

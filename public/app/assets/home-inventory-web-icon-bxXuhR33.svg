@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="62" fill="#941b38"/>
+  <rect x="8" y="8" width="240" height="226" rx="62" fill="#cc2e4d"/>
+  <path d="M30 64a46 46 0 0 1 44-38h108a46 46 0 0 1 31 12" fill="none" stroke="#f57082" stroke-width="7" stroke-linecap="round"/>
+  <g id="household-mark">
+    <path d="M53 117 116 62a18 18 0 0 1 24 0l63 55a10 10 0 0 1-7 17h-13v45a20 20 0 0 1-20 20H93a20 20 0 0 1-20-20v-45H60a10 10 0 0 1-7-17Z" fill="#fff3e5"/>
+    <rect x="91" y="136" width="74" height="45" rx="12" fill="#f3aeaa"/>
+    <path d="M91 171a12 12 0 0 0 12 10h50a12 12 0 0 0 12-10Z" fill="#e78286"/>
+    <rect x="115" y="148" width="26" height="11" rx="5.5" fill="#9d2441"/>
+  </g>
+</svg>

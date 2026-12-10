@@ -268,8 +268,8 @@ try {
   if((Product-State $oldProduct) -eq 5){throw 'Older product is already installed outside this test; refusing to replace it'}
   Msi (@('/i',('"'+$old+'"'))+$properties) (Join-Path $work 'old-install.log')
   $installedProduct=$oldProduct
-  # Only this GUID-local fixture is reset. Seed schema 4 using the actual older
-  # package runtime; the patch release must preserve all existing columns.
+  # Only this GUID-local fixture is reset. The actual older runtime owns its
+  # schema, which can differ from the format of its exported backup.
   if([IO.Path]::GetFullPath([IO.Path]::GetDirectoryName($data)) -ne [IO.Path]::GetFullPath($work) -or [IO.Path]::GetFileName($data) -ne '家庭测试数据'){
    throw 'Legacy fixture data is outside the owned installer test directory'
   }
@@ -292,11 +292,12 @@ try {
    if(-not $legacyProcess.WaitForExit(30000)){throw 'Legacy schema fixture preparation timed out'}
    $legacyOutput=$legacyProcess.StandardOutput.ReadToEnd().Trim([char]0xFEFF).Trim()
    if($legacyProcess.ExitCode -ne 0){throw $legacyProcess.StandardError.ReadToEnd()}
-   Check ($legacyOutput -eq '4') 'upgrade fixture is schema 4 created by the actual older package runtime'
+   Check (@('4','5') -contains $legacyOutput) ('the actual older package runtime created the upgrade fixture with schema '+$legacyOutput)
   }finally{$legacyProcess.Dispose()}
   Start-App
   Check (@((Api '/state').items)[0].quantity -eq 2) ('the actual v'+$oldVersion+' installer can read the retained synthetic household data')
-  $upgradeFamily=((Api '/backup').data|ConvertTo-Json -Depth 100 -Compress)
+  $previousSnapshot=Api '/backup'
+  $upgradeFamily=($previousSnapshot.data|ConvertTo-Json -Depth 100 -Compress)
   Stop-App
   $upgradeHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi (@('/i',('"'+$msi+'"'))+$properties) (Join-Path $work 'major-upgrade.log')
@@ -309,7 +310,7 @@ try {
   Check (@((Api '/state').items)[0].name -eq '安装测试旅行杯' -and @((Api '/state').items)[0].quantity -eq 2) 'the upgraded independent window continues using the preserved household inventory'
   $upgradedSnapshot=Api '/backup'
   Check (($upgradedSnapshot.data|ConvertTo-Json -Depth 100 -Compress) -ceq $upgradeFamily) 'patch upgrade preserves every household table and column without migration'
-  Check ($upgradedSnapshot.version -eq 4 -and @($upgradedSnapshot.data.item_photos).Count -eq 1) 'patch upgrade retains schema4 backup format and the existing photograph'
+  Check ($upgradedSnapshot.version -eq $previousSnapshot.version -and @($upgradedSnapshot.data.item_photos).Count -eq 1) 'patch upgrade retains the previous backup format and the existing photograph'
   Stop-App
   $upgradedHash=(Get-FileHash -LiteralPath (Join-Path $data 'household.db') -Algorithm SHA256).Hash
   Msi @('/x',$product) (Join-Path $work 'upgrade-uninstall.log')

@@ -12,6 +12,7 @@ import './mobile.css'
 import './android/android.css'
 import './theme.css'
 import './motion.css'
+import './brand-theme.css'
 import {installSystemTheme} from './lib/system-theme'
 
 installSystemTheme()

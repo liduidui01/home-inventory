@@ -2,6 +2,11 @@
 
 更新 2026-12-10。新对话先读项目 AGENTS、[开发准则](DEVELOPMENT-PRINCIPLES.md)和本文。按[历史索引](DEVELOPMENT-HISTORY.md)核对用户决策、实际 Git 标签和产物。
 
+## v1.19.2 Windows 与安卓安装包
+
+- 用户要求同时提供电脑端和安卓端安装包。Windows 载入新版 Web 界面，安卓独立入口复用 `brand-theme.css` 和主导航 SVG，原有三项导航、长按菜单及拖动排序机制继续使用。
+- 原生图标从同一屋檐与抽屉标志派生。Windows 编译 ICO 和启动窗颜色，安卓包含启动器、自适应单色图标和启动画面图标。安装范围与核验见 [v1.19.2](V1.19.2.md)。
+
 ## v1.19.1 Web 图标与预览
 
 - 用户补充要求图标沿用新风格，并随改版一起打包。Web 侧栏品牌和网站图标共用 `home-inventory-web-icon.svg`，导航、设置和概览入口使用 `HouseholdIcon.vue`。

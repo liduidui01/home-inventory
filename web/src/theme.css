@@ -53,20 +53,6 @@
   --panel-shadow: #0008;
   --scrim: #070b1299;
 }
-.android-workspace,.android-app {
-  --android-selection-fill: #263e5b;
-}
-:root[data-system-theme="dark"].android-app .android-workspace,
-:root[data-system-theme="dark"].android-app {
-  --android-ink: var(--ink);
-  --android-muted: var(--muted);
-  --android-surface: var(--canvas);
-  --android-rule: var(--line);
-  --android-tint: var(--green-soft);
-  --android-accent: var(--green);
-  --android-selected: #c6dbf9;
-  --android-selection-fill: #36557b;
-}
 :root[data-system-theme="dark"] .illustrated-empty-art img {
   filter: brightness(1.65) contrast(.88);
 }
