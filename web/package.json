@@ -1,11 +1,12 @@
 {
   "name": "household-inventory-web",
   "private": true,
-  "version": "1.19.0",
+  "version": "1.19.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
+    "build:preview": "node build-preview.mjs",
     "typecheck": "vue-tsc -b",
     "build:android": "vue-tsc -b && vite build --mode android"
   },

@@ -2,6 +2,12 @@
 
 更新 2026-12-10。新对话先读项目 AGENTS、[开发准则](DEVELOPMENT-PRINCIPLES.md)和本文。按[历史索引](DEVELOPMENT-HISTORY.md)核对用户决策、实际 Git 标签和产物。
 
+## v1.19.1 Web 图标与预览
+
+- 用户补充要求图标沿用新风格，并随改版一起打包。Web 侧栏品牌和网站图标共用 `home-inventory-web-icon.svg`，导航、设置和概览入口使用 `HouseholdIcon.vue`。
+- 用户明确预览在本地浏览器打开即可。`npm --prefix web run build:preview` 产出内嵌样式、图标和只读种子数据的单文件 HTML，与源码包同版提供。
+- 浏览器版保留原业务入口，安卓构建仍使用原生图标资产。Web 源码包和验证范围见 [v1.19.1](V1.19.1.md)。
+
 ## v1.19.0 Web 视觉改版
 
 - 用户要求在现有项目实现 Nintendo Switch／eShop 启发式 Web 前端。概览以原创收纳插画和四个实际库存入口为重点，Web 导航、物品、待办、清单、助手和设置共用红色主题及控件规则。

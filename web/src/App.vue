@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {useRoute,useRouter,type LocationQueryRaw} from 'vue-router'
-import {Home,Boxes,CalendarCheck2,ListChecks,MessageSquareText,Settings,Plus,ArrowLeft,RefreshCw,AlertCircle} from 'lucide-vue-next'
+import {Plus,ArrowLeft,RefreshCw,AlertCircle} from 'lucide-vue-next'
 import {startInsights} from './ai/insights'
 import {state,currentMember,loading,ready,refreshing,loadError,load,refreshState} from './store'
 import {isAndroid} from './platform'
@@ -11,16 +11,17 @@ import {vStateMotion} from './lib/state-motion'
 import {localDateText} from './lib/calendar'
 import {uiReceipt} from './lib/ui-actions'
 import ActionFeedback from './components/ActionFeedback.vue'
-import appIcon from './assets/home-inventory-icon.png'
+import HouseholdIcon from './components/HouseholdIcon.vue'
+import appIcon from './assets/home-inventory-web-icon.svg'
 const route=useRoute(),router=useRouter()
 const assistantPage=computed(()=>route.path==='/assistant')
 const nav=[
- {to:'/assistant',label:'AI 助手',icon:MessageSquareText,tone:'red'},
- {to:'/home',label:'概览',icon:Home,tone:'green'},
- {to:'/items',label:'物品',icon:Boxes,tone:'blue'},
- {to:'/reminders',label:'待办',icon:CalendarCheck2,tone:'yellow'},
- {to:'/lists',label:'清单',icon:ListChecks,tone:'green'},
-]
+ {to:'/assistant',label:'AI 助手',icon:'assistant',tone:'red'},
+ {to:'/home',label:'概览',icon:'home',tone:'green'},
+ {to:'/items',label:'物品',icon:'items',tone:'blue'},
+ {to:'/reminders',label:'待办',icon:'reminders',tone:'yellow'},
+ {to:'/lists',label:'清单',icon:'lists',tone:'green'},
+] as const
 const mobileNav=isAndroid?[nav[1]!,nav[2]!,{...nav[0]!,label:'助手'},nav[3]!,nav[4]!]:nav
 const isPrimary=computed(()=>nav.some(n=>n.to===route.path))
 const addLabel=computed(()=>route.path==='/reminders'?'新增待办':route.path==='/lists'?'新建清单':'新增物品')
@@ -71,14 +72,14 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     </RouterLink>
     <nav class="main-nav" aria-label="主导航">
      <RouterLink v-for="n in nav" :key="n.to" :to="n.to" :data-tone="n.tone" :class="{'router-link-active':route.path.startsWith(n.to)}">
-      <span class="nav-symbol" aria-hidden="true"><component :is="n.icon" :size="20"/></span><span>{{n.label}}</span>
+      <span class="nav-symbol"><HouseholdIcon :name="n.icon" :size="22"/></span><span>{{n.label}}</span>
       <kbd v-if="n.to==='/assistant'" class="assistant-shortcut" aria-hidden="true">Ctrl&nbsp;K</kbd>
      </RouterLink>
     </nav>
     <div class="sidebar-bottom">
      <RouterLink class="sidebar-profile" to="/settings" aria-label="家庭与应用设置">
       <span class="profile-initial" :class="{'profile-ready':ready}" aria-hidden="true">{{currentMember.slice(0,1)}}</span>
-      <span><strong>{{currentMember}}</strong><small>设置</small></span><Settings :size="19" aria-hidden="true"/>
+      <span><strong>{{currentMember}}</strong><small>设置</small></span><HouseholdIcon name="settings" :size="20"/>
      </RouterLink>
     </div>
    </div>
@@ -89,7 +90,7 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
     <div class="page-heading"><h1>{{route.meta.title}}</h1></div>
     <div class="page-tools">
      <button v-if="isPrimary&&!assistantPage" class="button primary page-add" :aria-label="addLabel" :disabled="!ready" @click="add"><Plus :size="20" aria-hidden="true"/><span>{{addLabel}}</span></button>
-     <RouterLink class="icon-button mobile-settings" to="/settings" aria-label="家庭与应用设置"><Settings :size="21" aria-hidden="true"/></RouterLink>
+     <RouterLink class="icon-button mobile-settings" to="/settings" aria-label="家庭与应用设置"><HouseholdIcon name="settings" :size="22"/></RouterLink>
     </div>
    </header>
    <p v-if="state.demo" class="demo-note">独立试用空间 · 这里的修改不会影响你的家庭数据。</p>
@@ -107,7 +108,7 @@ onBeforeUnmount(()=>{disposeAndroid?.();stopInsights?.();window.removeEventListe
   </main>
   <nav class="mobile-bottom-nav" aria-label="主导航">
    <RouterLink v-for="n in mobileNav" :key="n.to" :to="n.to" :data-tone="n.tone" :class="{'router-link-active':route.path.startsWith(n.to),'mobile-assistant-tab':isAndroid&&n.to==='/assistant'}">
-    <span class="nav-symbol" aria-hidden="true"><component :is="n.icon" :size="21"/></span><span>{{n.label}}</span>
+    <span class="nav-symbol"><HouseholdIcon :name="n.icon" :size="22"/></span><span>{{n.label}}</span>
    </RouterLink>
   </nav>
   <ConfirmationHost/><ActionFeedback>

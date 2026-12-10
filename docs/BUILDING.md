@@ -17,6 +17,8 @@ npm run build
 
 首次安装前端开发依赖可在 `web` 内运行 `npm ci`。Vite 开发服务把 API 代理到本机 8080，需要同时启动 PHP 服务。
 
+本地单文件预览可用 `npm --prefix web run build:preview` 生成。打开 `dist/家中物品-界面预览.html` 即可浏览预置示例，也可在命令末尾加 `-- ../dist/文件名.html` 指定输出。构建时复用预览种子脚本和临时 SQLite 数据库，查看时只需浏览器。
+
 主要目录：
 
 ```text
@@ -153,7 +155,7 @@ Windows 构建还需要官方 NuGet 的 Vosk 0.3.38、NAudio.Core 2.2.1 和 NAud
 
 ## v1.12.6 应用标志与前端验收
 
-修改 `web/src/assets/home-inventory-mark.png` 后，运行 `python3 scripts/build-icons.py`，由 Pillow 导出网页标志、Windows ICO 与 Android 启动及单色图标。生成文件随源码提供，常规构建直接使用它们。网页回归使用 `python3 test/v121_frontend.py`，插画空状态加 `--empty-states`，Android 网页资源加 `--android-web .release/android-web`。
+Web 标志直接使用 `web/src/assets/home-inventory-web-icon.svg`，由 Vite 打包。原生平台从 `web/src/assets/home-inventory-mark.png` 派生图标，修改后可运行 `python3 scripts/build-icons.py`，由 Pillow 导出 PNG、Windows ICO 与 Android 启动及单色图标。生成文件随源码提供。网页回归使用 `python3 test/v121_frontend.py`，插画空状态加 `--empty-states`，Android 网页资源加 `--android-web .release/android-web`。
 
 ## v1.12.4 小范围测试版
 

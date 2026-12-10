@@ -31,9 +31,10 @@ function fill(el,value){
 }
 async function emptyStateChecks(){
  await boot('empty')
+ await wait(()=>find('.ai-assistant-page[aria-busy="false"] .ai-empty'),'assistant finishes reading its setup')
  await wait(()=>find('.brand-mark img')?.naturalWidth===256,'new brand icon loads')
- check(find('.brand-mark img').src===find('link[rel=icon]').href,'sidebar and favicon use the same icon')
- const pages=[['/items','storage-bin','先登记家里的一件物品'],['/lists','checklist','从出门准备或一套穿搭开始'],['/reminders','reminder-clock','暂无待处理事项']]
+ check(find('.brand-mark img').src===find('link[rel=icon][type="image/svg+xml"]').href,'sidebar and favicon use the same SVG')
+ const pages=[['/items','storage-bin','先登记家里的一件物品'],['/lists','checklist','从出门准备或一套穿搭开始'],['/reminders','reminder-clock','暂无待处理待办']]
  for(const width of [1440,390,320]){
   frame.width=width
   await wait(()=>win().innerWidth===width,'viewport resized')

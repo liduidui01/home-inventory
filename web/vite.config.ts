@@ -28,4 +28,16 @@ function androidVueFlags():Plugin {
   buildEnd(error){if(!error&&!patched)throw new Error('Android Vue job flag compatibility was not applied')},
  }
 }
-export default defineConfig(({mode})=>({plugins:[vue(),...(mode==='android'?[androidVueFlags()]:[]),{name:'android-entry',transformIndexHtml:{order:'pre',handler(html){return mode==='android'?html.replace('/src/main.ts','/src/main.android.ts'):html}}}],base:mode==='android'?'./':'/app/',build:{outDir:mode==='android'?'../.release/android-web':'../public/app',emptyOutDir:true,target:mode==='android'?'chrome69':'chrome87'},server:{port:5173,proxy:{'/api':'http://127.0.0.1:8080'}}}))
+const androidEntry: Plugin = {
+ name: 'android-entry',
+ transformIndexHtml: {
+  order: 'pre',
+  handler(html) {
+   return html.replace('/src/main.ts', '/src/main.android.ts')
+    .replace('type="image/svg+xml" href="/src/assets/home-inventory-web-icon.svg"',
+      'type="image/png" href="/src/assets/home-inventory-icon.png"')
+  },
+ },
+}
+
+export default defineConfig(({mode})=>({plugins:[vue(),...(mode==='android'?[androidVueFlags(),androidEntry]:[])],base:mode==='android'?'./':'/app/',build:{outDir:mode==='android'?'../.release/android-web':'../public/app',emptyOutDir:true,target:mode==='android'?'chrome69':'chrome87'},server:{port:5173,proxy:{'/api':'http://127.0.0.1:8080'}}}))

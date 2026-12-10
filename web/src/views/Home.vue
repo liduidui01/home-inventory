@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Archive, CalendarClock, CircleAlert, PackageMinus, MessageSquareText, MapPin, ChevronRight, Package, Pencil, Tags, Layers3 } from 'lucide-vue-next'
+import { MessageSquareText, MapPin, ChevronRight, Package, Pencil, Tags, Layers3 } from 'lucide-vue-next'
 import { state, currentMember } from '../store'
 import ItemPhoto from '../components/ItemPhoto.vue'
 import PageControls from '../components/PageControls.vue'
 import InventoryTile from '../components/InventoryTile.vue'
+import HouseholdIcon from '../components/HouseholdIcon.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import {familyDrafts} from '../lib/drafts'
 import {getUiContext} from '../lib/ui-actions'
@@ -29,10 +30,10 @@ function selectGrouping(value:typeof groupBy.value){
 }
 const active=computed(()=>state.value.items.filter(item=>!item.archived_at))
 const shortcuts=computed(()=>[
- {scope:'upcoming',label:'即将过期',icon:CalendarClock,tone:'yellow',count:active.value.filter(i=>i.attention&&i.days_left!==null&&i.days_left>=0).length},
- {scope:'expired',label:'已过期',icon:CircleAlert,tone:'red',count:active.value.filter(i=>i.days_left!==null&&i.days_left<0).length},
- {scope:'low',label:'库存不足',icon:PackageMinus,tone:'blue',count:active.value.filter(i=>i.low_stock).length},
- {scope:'archive',label:'物品归档',icon:Archive,tone:'green',count:state.value.items.filter(i=>i.archived_at).length},
+ {scope:'upcoming',label:'即将过期',icon:'expiry',tone:'yellow',count:active.value.filter(i=>i.attention&&i.days_left!==null&&i.days_left>=0).length},
+ {scope:'expired',label:'已过期',icon:'expired',tone:'red',count:active.value.filter(i=>i.days_left!==null&&i.days_left<0).length},
+ {scope:'low',label:'库存不足',icon:'low',tone:'blue',count:active.value.filter(i=>i.low_stock).length},
+ {scope:'archive',label:'物品归档',icon:'archive',tone:'green',count:state.value.items.filter(i=>i.archived_at).length},
 ] as const)
 const groups=computed(()=>{
  const kind=groupBy.value,map=new Map<string,typeof active.value>()
@@ -59,14 +60,14 @@ const groups=computed(()=>{
   <section class="overview-panel overview-tasks">
    <div class="overview-heading"><h2>近期家庭待办</h2><RouterLink to="/reminders">全部待办<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div>
    <RouterLink v-for="task in tasks" :key="task.id" class="overview-task" :to="{path:'/reminders',query:{focus:task.id}}">
-    <CalendarClock :size="20" aria-hidden="true"/><span><strong>{{task.name}}</strong><small>{{(task.days_left??0)<0?'已逾期':task.days_left===0?'今天':'接下来'}} · {{task.due_date}}</small></span><ChevronRight :size="17" aria-hidden="true"/>
+    <HouseholdIcon name="expiry" :size="20"/><span><strong>{{task.name}}</strong><small>{{(task.days_left??0)<0?'已逾期':task.days_left===0?'今天':'接下来'}} · {{task.due_date}}</small></span><ChevronRight :size="17" aria-hidden="true"/>
    </RouterLink>
    <p v-if="!tasks.length" class="overview-empty">近期没有待处理的家庭待办。</p>
    <RouterLink class="overview-assistant" :to="{path:'/assistant',query:{prompt:'帮我看看最近有哪些到期物品、库存不足和家庭待办需要处理。'}}">
     <MessageSquareText :size="18" aria-hidden="true"/>用助手梳理近期待办<ChevronRight :size="16" aria-hidden="true"/>
    </RouterLink>
   </section>
-  <section v-if="recent.length" class="overview-recent"><div class="overview-heading"><h2>最近的物品</h2><RouterLink to="/items">查看全部<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div><div class="recent-grid"><RouterLink v-for="item in recent" :key="item.id" class="recent-item" :to="'/items/'+item.id"><span class="recent-image"><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name" thumbnail/><Package v-else :size="30" aria-hidden="true"/></span><strong>{{item.name}}</strong><small>{{item.location||'未填写位置'}}</small><span class="recent-quantity">{{item.quantity}} {{item.unit}}</span></RouterLink></div></section>
+  <section v-if="recent.length" class="overview-recent"><div class="overview-heading"><h2>最近的物品</h2><RouterLink to="/items">查看全部<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div><div class="recent-grid"><RouterLink v-for="item in recent" :key="item.id" class="recent-item" :to="'/items/'+item.id"><span class="recent-image"><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name" thumbnail/><HouseholdIcon v-else name="items" :size="20"/></span><strong>{{item.name}}</strong><small>{{item.location||'未填写位置'}}</small><span class="recent-quantity">{{item.quantity}} {{item.unit}}</span></RouterLink></div></section>
   </div>
   <section v-if="drafts.length" class="overview-panel overview-drafts"><div class="overview-heading"><h2>从上次继续</h2><span class="muted small">草稿仅保存在这台设备</span></div><RouterLink v-for="entry in drafts" :key="entry.key" class="overview-task" :to="draftPath(entry.kind,entry.target)"><Pencil :size="18" aria-hidden="true"/><span><strong>{{entry.title}}</strong><small>尚未保存到家庭数据</small></span><ChevronRight :size="17" aria-hidden="true"/></RouterLink></section>
   <div class="home-group-heading">

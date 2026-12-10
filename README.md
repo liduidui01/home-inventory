@@ -1,12 +1,12 @@
 # 家中物品 · Home Inventory
 
-<img src="web/src/assets/home-inventory-icon.png" width="72" height="72" alt="家中物品图标" />
+<img src="web/src/assets/home-inventory-web-icon.svg" width="72" height="72" alt="家中物品网页图标" />
 
 基于 **Vue 3、TypeScript、PHP 和 SQLite** 的家庭物品管理应用，提供 Windows 独立桌面端和 Android 离线端。围绕“放在哪里、还剩多少、什么时候该处理”，实现物品收纳、库存管理、到期提醒、家庭清单和 AI 辅助整理。
 
 Windows 使用 **C#／WinForms + CefSharp** 承载界面和本机服务，Android 使用 **Capacitor + Kotlin** 连接原生业务与本地数据库。基础功能可在本机使用，AI 功能按用户配置连接模型服务。
 
-**当前版本：Web v1.19.0、Android v1.18.3、Windows v1.18.0** · 开发迭代中 · **MIT License**
+**当前版本：Web v1.19.1、Android v1.18.3、Windows v1.18.0** · 开发迭代中 · **MIT License**
 
 [使用指南](docs/USER-GUIDE.md) · [构建与验证](docs/BUILDING.md) · [版本记录](docs/DEVELOPMENT-HISTORY.md) · [交付目录](docs/DISTRIBUTIONS.md)
 
