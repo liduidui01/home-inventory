@@ -103,6 +103,13 @@ async function run() {
   check(one('.empty').textContent.includes('记下第一条') && !one('.empty button'), 'the empty timeline points to one compose action')
   const illustration = await wait(() => one('.empty-note')?.naturalWidth && one('.empty-note'), 'the empty timeline illustration')
   check(illustration.alt === '' && illustration.getBoundingClientRect().width === 96, 'the first-use illustration stays small and decorative')
+  const calendarTile = button('日历回看')
+  calendarTile.click()
+  await wait(() => one('.calendar-panel[open]'))
+  click('关闭日历')
+  await wait(() => app().activeElement === calendarTile)
+  check(calendarTile.getAttribute('aria-expanded') === 'false',
+    'the timeline calendar tile opens the same calendar and regains focus')
   const categoryTrigger = button('分类')
   button('搜索').focus()
   categoryTrigger.click()
@@ -194,6 +201,20 @@ async function run() {
   await wait(() => one('.entry') && !one('textarea'))
   check(all('.entry-photos .photo-tile').length === 3 && one('.photo-count').textContent.trim() === '+1', 'timeline limits its photo strip')
   check((await readStore('drafts')).length === 0, 'save clears only the committed draft')
+  click('我的')
+  const categorySwitch = await wait(() => button('在时间线显示分类标签'))
+  check(categorySwitch.getAttribute('aria-checked') === 'true', 'category labels are enabled by default')
+  categorySwitch.click()
+  check(await wait(() => categorySwitch.getAttribute('aria-checked') === 'false'), 'the switch changes the announced state')
+  await reload()
+  await wait(() => button('新建') && one('.entry'))
+  check(!one('.entry-category'), 'the timeline respects the category label preference after reload')
+  click('我的')
+  const reloadedSwitch = await wait(() => button('在时间线显示分类标签'))
+  reloadedSwitch.click()
+  click('备忘')
+  await wait(() => one('.entry-category'), 'category labels return when enabled')
+
   const original = (await readStore('memos'))[0]
   await reload()
   await wait(() => thumbnailLoaded('.entry-photos img').length === 3, 'thumbnails persist after reload')
@@ -515,8 +536,8 @@ async function motionChecks() {
   frame.style.height = '680px'
   await nextFrame()
   const inner = one('.timeline-inner').getBoundingClientRect()
-  const scrollport = one('.timeline-scroll')
-  const expectedLeft = scrollport.getBoundingClientRect().left + (scrollport.clientWidth - inner.width) / 2
+  const scrollport = one('.timeline-scroll').getBoundingClientRect()
+  const expectedLeft = scrollport.left + (scrollport.width - inner.width) / 2
   check(inner.width <= 720 && Math.abs(inner.left - expectedLeft) < 2,
     'wide windows keep the timeline centered at a readable measure')
 }

@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 import {
-  ArrowLeft, BookText, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, CircleUserRound, ImagePlus,
+  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ImagePlus, NotebookPen,
   Layers, Menu, Pencil, Search, SlidersHorizontal, Trash2, X,
 } from 'lucide-vue-next'
 import { version } from '../package.json'
+import timelineNote from './assets/timeline-note.svg'
+import ActionTile from './ui/ActionTile.vue'
+import UiProgress from './ui/UiProgress.vue'
+import UiSwitch from './ui/UiSwitch.vue'
+import WorkspaceNav from './ui/WorkspaceNav.vue'
 import MemoCalendar from './MemoCalendar.vue'
 import { dateOnDay, dayLabel, localDay, monthOf } from './calendar'
 import PhotoView from './PhotoView.vue'
@@ -39,6 +44,8 @@ const calendarMonth = ref<Date>()
 const searching = ref(false)
 const ready = ref(false)
 const workspace = ref<Workspace>('memos')
+const categoryLabelsKey = 'shijian.timeline.category-labels'
+const showCategoryLabels = ref(true)
 let timelineAtExit = 0
 const loadError = ref(false)
 const timeline = ref<HTMLElement>()
@@ -844,6 +851,9 @@ function updateVisibleHeight() {
 }
 
 onMounted(() => {
+  try {
+    showCategoryLabels.value = localStorage.getItem(categoryLabelsKey) !== 'off'
+  } catch { /* The default is available if browser storage is restricted. */ }
   void refresh()
   updateVisibleHeight()
   window.visualViewport?.addEventListener('resize', updateVisibleHeight)
@@ -860,6 +870,10 @@ onMounted(() => {
     void syncHostPreferences()
     void readShortcut()
   }
+})
+
+watch(showCategoryLabels, enabled => {
+  try { localStorage.setItem(categoryLabelsKey, enabled ? 'on' : 'off') } catch { /* Keep the setting for this session. */ }
 })
 
 watch([editorBlocked, panelBusy], () => { void openShortcut() })
@@ -896,6 +910,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div v-else class="brand">
+        <span class="brand-mark"><NotebookPen :size="20" aria-hidden="true" /></span>
         <h1>时笺</h1>
         <span v-if="filter !== 'all'" class="current-category">{{ listLabel }}</span>
       </div>
@@ -914,14 +929,25 @@ onBeforeUnmount(() => {
       <button class="icon-button" aria-label="清除日期" @click="clearDay"><X :size="18" aria-hidden="true" /></button>
     </div>
     <main ref="timeline" class="timeline-scroll" aria-label="备忘时间线">
+      <div v-if="ready && !loadError" class="timeline-overview">
+        <section class="timeline-feature" aria-labelledby="timeline-title">
+          <div>
+            <h2 id="timeline-title">备忘时间线</h2>
+            <p>{{ searching && query.trim() ? '搜索结果' : listLabel }} <span aria-hidden="true">·</span> {{ filtered.length }} 条</p>
+          </div>
+          <img :src="timelineNote" alt="" width="260" height="188">
+        </section>
+        <ActionTile :icon="CalendarDays" title="日历回看" detail="按日期查看备忘" tone="blue" aria-label="日历回看"
+          :aria-expanded="panel === 'calendar'" @click="openCalendar" />
+      </div>
       <div class="timeline-inner">
         <div v-if="loadError" class="empty" role="alert">
           <h2>暂时无法打开本机备忘</h2>
           <button class="text-button" @click="refresh">重试</button>
         </div>
-        <div v-else-if="!ready" class="empty" role="status">正在打开备忘</div>
+        <UiProgress v-else-if="!ready" label="正在打开备忘" />
         <Timeline
-          v-else :memos="filtered" :categories="categories" :show-category="filter === 'all'" :has-draft="!!drafts[newDraftId]"
+          v-else :memos="filtered" :categories="categories" :show-category="showCategoryLabels && filter === 'all'" :has-draft="!!drafts[newDraftId]"
           :empty="dayFilter ? 'day' : query.trim() ? 'search' : filter === 'all' ? 'all' : 'category'"
           @edit="openEditor" @photo="openPhoto" @reset-search="resetQuery" @clear-day="clearDay"
         />
@@ -929,25 +955,25 @@ onBeforeUnmount(() => {
     </main>
     </div>
     <div v-if="workspace === 'mine'" class="workspace-screen mine-screen">
-      <header class="topbar mine-bar"><h1>我的</h1></header>
+      <header class="topbar mine-bar">
+        <span class="local-avatar" aria-hidden="true"><NotebookPen :size="24" /><i v-if="ready && !loadError"></i></span>
+        <h1>我的</h1>
+      </header>
       <main class="workspace-scroll" aria-label="我的备忘">
         <div class="mine-inner">
-          <dl v-if="ready" class="memo-summary">
+          <dl v-if="ready && !loadError" class="memo-summary">
             <div><dt>备忘</dt><dd>{{ memos.length }}</dd></div>
             <div><dt>分类</dt><dd>{{ categories.length }}</dd></div>
           </dl>
-          <section class="mine-group" aria-labelledby="mine-recall">
-            <h2 id="mine-recall">回看</h2>
-            <button class="mine-row" aria-label="打开日历"
-              :aria-expanded="panel === 'calendar'" :disabled="!ready || loadError" @click="openCalendar">
-              <CalendarDays :size="23" aria-hidden="true" /><span>日历</span><ChevronRight :size="18" aria-hidden="true" />
-            </button>
-          </section>
-          <section class="mine-group" aria-labelledby="mine-organize">
-            <h2 id="mine-organize">整理</h2>
-            <button class="mine-row" @click="goPanel('manage', $event)" :disabled="!ready || loadError">
-              <SlidersHorizontal :size="23" aria-hidden="true" /><span>管理分类</span><ChevronRight :size="18" aria-hidden="true" />
-            </button>
+          <div class="mine-tiles">
+            <ActionTile :icon="CalendarDays" title="日历" detail="回看某一天" tone="blue" aria-label="打开日历"
+              :aria-expanded="panel === 'calendar'" :disabled="!ready || loadError" @click="openCalendar" />
+            <ActionTile :icon="SlidersHorizontal" title="管理分类" detail="新建、改名与换色" tone="yellow" aria-label="管理分类"
+              :disabled="!ready || loadError" @click="goPanel('manage', $event)" />
+          </div>
+          <section class="mine-preferences" aria-labelledby="mine-preferences">
+            <h2 id="mine-preferences">显示设置</h2>
+            <UiSwitch v-model="showCategoryLabels">在时间线显示分类标签</UiSwitch>
           </section>
           <p class="app-version">时笺 {{ version }}</p>
         </div>
@@ -955,19 +981,11 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="compose-dock">
-      <nav class="workspace-nav" aria-label="主导航">
-        <button class="workspace-destination" data-tab-memos
-          :aria-current="workspace === 'memos' ? 'page' : undefined" @click="switchWorkspace('memos')">
-          <BookText :size="22" aria-hidden="true" /><span>备忘</span>
-        </button>
-        <button class="workspace-destination"
-          :aria-current="workspace === 'mine' ? 'page' : undefined" @click="switchWorkspace('mine')">
-          <CircleUserRound :size="22" aria-hidden="true" /><span>我的</span>
-        </button>
-      </nav>
+      <WorkspaceNav :active="workspace" @navigate="switchWorkspace" />
       <button v-if="ready && !loadError" class="compose-button" type="button"
         :aria-label="drafts[newDraftId] ? '继续草稿' : '新建'" @click="openEditor()">
-        <Pencil :size="23" aria-hidden="true" />
+        <Pencil :size="21" aria-hidden="true" />
+        <span>{{ drafts[newDraftId] ? '继续草稿' : '新建' }}</span>
         <i v-if="drafts[newDraftId]" class="dock-draft-mark" aria-hidden="true"></i>
       </button>
     </div>
@@ -1022,7 +1040,7 @@ onBeforeUnmount(() => {
           <span>已移除照片</span>
           <button class="text-button" :disabled="editorBlocked" @click="undoRemovePhoto">撤销移除</button>
         </div>
-        <p v-if="processingPhotos" class="draft-hint" role="status">正在保存照片…</p>
+        <UiProgress v-if="processingPhotos" label="正在保存照片…" />
         <p v-if="photoNotice" class="form-error" role="alert">{{ photoNotice }}</p>
         <div v-if="isEditing || editorDirty" class="editor-actions">
           <button v-if="editorDirty" class="text-button" :disabled="editorBlocked" @click="goPanel('discard', $event)">放弃草稿</button>
@@ -1187,6 +1205,7 @@ onBeforeUnmount(() => {
   </Transition>
   <Transition name="feedback">
     <div v-if="notice.text" class="notice" :aria-hidden="!!panel || undefined" @focusin="pauseNoticeDismiss" @focusout="scheduleNoticeDismiss">
+      <span class="notice-icon" aria-hidden="true"><Check :size="16" /></span>
       <span role="status">{{ notice.text }}</span>
       <button v-if="notice.view" type="button" @click="notice.view">查看</button>
     </div>
