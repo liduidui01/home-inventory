@@ -103,10 +103,33 @@ async function run() {
   check(one('.empty').textContent.includes('记下第一条') && !one('.empty button'), 'the empty timeline points to one compose action')
   const illustration = await wait(() => one('.empty-note')?.naturalWidth && one('.empty-note'), 'the empty timeline illustration')
   check(illustration.alt === '' && illustration.getBoundingClientRect().width === 96, 'the first-use illustration stays small and decorative')
+  const week = all('.week-day')
+  const weekToday = one('.week-day[aria-current="date"]')
+  check(week.length === 7 && weekToday.dataset.weekDay === localDateKey(new Date()), 'the pocket calendar marks the device-local day')
+  await weekChecks(week[0].dataset.weekDay)
+  one('.week-day[aria-current="date"]').click()
+  await wait(() => one('.date-scope') && !one('.timeline-overview'))
+  check(app().activeElement === button('更改正在查看的日期') && one('.empty h2').textContent.includes('这天没有'),
+    'one tap on the week opens the selected date and focuses its filter')
+  click('清除日期')
+  await wait(() => one('.week-days'))
   const calendarTile = button('日历回看')
   calendarTile.click()
-  await wait(() => one('.calendar-panel[open]'))
-  click('关闭日历')
+  const sheet = await wait(() => one('.calendar-panel[open]'))
+  const grip = sheet.querySelector('.sheet-grip')
+  grip.setPointerCapture = () => {}
+  const pull = (type, y) => grip.dispatchEvent(new frame.contentWindow.PointerEvent(type, {
+    bubbles: true, pointerId: 6, isPrimary: true, pointerType: 'touch', clientY: y,
+  }))
+  pull('pointerdown', 45)
+  pull('pointermove', 170)
+  check(grip.offsetHeight > 0 && sheet.style.getPropertyValue('--pull-y') === '125px', 'the bottom sheet follows its handle')
+  pull('pointercancel', 170)
+  await nextFrame()
+  check(sheet.open && !sheet.style.getPropertyValue('--pull-y'), 'cancelled pull leaves the calendar open in place')
+  pull('pointerdown', 45)
+  pull('pointermove', 170)
+  pull('pointerup', 170)
   await wait(() => app().activeElement === calendarTile)
   check(calendarTile.getAttribute('aria-expanded') === 'false',
     'the timeline calendar tile opens the same calendar and regains focus')
@@ -185,6 +208,8 @@ async function run() {
     'legacy WebView sizing mirrors body text and keeps long writing scrollable without a focus box')
   fallback.remove()
   fill('textarea', '冷启动草稿\n确认路线')
+  await wait(() => one('.draft-hint')?.textContent.includes('草稿已存本机'))
+  check((await readStore('drafts'))[0]?.body === '冷启动草稿\n确认路线', 'the saved draft indicator agrees with the committed local copy')
   click('返回时间线')
   await wait(() => button('继续草稿'))
   await reload()
@@ -253,7 +278,15 @@ async function run() {
   fill('input[type="search"]', '确认路线')
   await wait(() => !!one('.entry'))
   check(all('.entry').length === 1, 'local text search filters by memo body')
+  search.focus()
+  search.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, isComposing: true }))
+  check(app().activeElement === search, 'confirming an IME candidate keeps search focus')
+  search.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  check(app().activeElement === one('.result-heading h2'), 'the search action moves focus to the results')
+  check(one('.entry-body mark')?.textContent === '确认路线' && !one('.timeline-overview'),
+    'the result shows the matching words and gives the reading area to the results')
   click('关闭搜索')
+  await wait(() => !one('.entry-body mark') && !one('input[type="search"]'))
   const previewBody = one('.entry-body')
   checkBodySelection(previewBody, 'timeline memo body permits selection and the copy menu')
   checkFixedText(one('.month-title'), 'timeline month title blocks selection and native dragging')
@@ -285,6 +318,19 @@ async function run() {
   const updated = (await readStore('memos'))[0]
   check(original.createdAt === updated.createdAt && updated.photoIds.length === 3 &&
     (await readStore('photos')).length === 3, 'editing preserves creation time and reclaims removed photos')
+  one('.entry-text').click()
+  await wait(() => one('textarea'))
+  fill('textarea', '尚未提交的修改')
+  click('返回时间线')
+  await wait(() => !one('textarea') && one('.entry-draft'))
+  check(one('.entry-body').textContent === updated.body, 'a draft marker leaves the saved text intact on the timeline')
+  one('.entry-text').click()
+  await wait(() => one('textarea')?.value === '尚未提交的修改')
+  click('放弃草稿')
+  await wait(() => one('.confirmation'))
+  click('放弃草稿', one('.confirmation'))
+  await wait(() => !one('textarea') && !one('.entry-draft'))
+  check(one('.entry-body').textContent === updated.body, 'discarding an edit clears the draft marker and restores the saved memo')
   click('分类')
   await wait(() => button('管理分类'))
   click('管理分类')
@@ -375,6 +421,7 @@ async function failureChecks() {
     fill('textarea', '写入失败时留在编辑器')
     click('返回时间线')
     await wait(() => one('.form-error')?.textContent.includes('草稿暂未保存'))
+    check(!one('.draft-hint'), 'a failed write never displays a saved draft indicator')
     check(one('textarea').value === '写入失败时留在编辑器', 'a failed draft write keeps the user and the text in the editor')
     click('放弃草稿')
     await wait(() => one('.confirmation'))
@@ -388,6 +435,76 @@ async function failureChecks() {
   click('返回时间线')
   await wait(() => !one('textarea'))
   check(!button('继续草稿'), 'a clean editor can close after a different draft failed')
+  const savedCount = (await readStore('memos')).length
+  click('新建')
+  await wait(() => one('textarea'))
+  fill('textarea', '正式保存失败后重试')
+  win.IDBObjectStore.prototype.put = function (data) {
+    if (this.name === 'memos') throw new win.DOMException('synthetic quota', 'QuotaExceededError')
+    return put.call(this, data)
+  }
+  try {
+    await wait(() => !button('保存').disabled)
+    click('保存')
+    await wait(() => one('.editor-error')?.textContent.includes('没能保存备忘'))
+    check(one('textarea').value === '正式保存失败后重试' && (await readStore('drafts'))[0].body === one('textarea').value &&
+      (await readStore('memos')).length === savedCount, 'a failed final save preserves the draft without adding a partial memo')
+  } finally {
+    win.IDBObjectStore.prototype.put = put
+  }
+  click('保存')
+  await wait(() => !one('textarea') && one('.entry-body')?.textContent === '正式保存失败后重试')
+  check((await readStore('memos')).length === savedCount + 1 && !(await readStore('drafts')).length,
+    'retrying final save commits exactly one memo')
+  one('.entry-text').click()
+  await wait(() => button('删除备忘'))
+  click('删除备忘')
+  await wait(() => one('.confirmation'))
+  click('删除备忘', one('.confirmation'))
+  await wait(() => !one('textarea') && all('.entry').length === savedCount)
+}
+
+async function weekChecks(firstDay) {
+  const win = frame.contentWindow
+  const strip = one('.week-window')
+  const day = one('.week-day')
+  strip.setPointerCapture = () => {}
+  const pointer = (type, x, y = 80) => day.dispatchEvent(new win.PointerEvent(type, {
+    bubbles: true, pointerId: 42, isPrimary: true, button: 0, pointerType: 'touch', clientX: x, clientY: y,
+  }))
+  pointer('pointerdown', 42)
+  pointer('pointermove', 55, 162)
+  check(gesture(day, 'touchmove'), 'vertical touch movement remains available for timeline scrolling')
+  pointer('pointerup', 55, 162)
+  check(one('.week-day').dataset.weekDay === firstDay && !strip.style.getPropertyValue('--calendar-drag'),
+    'vertical scrolling across the week leaves the displayed dates in place')
+  pointer('pointerdown', 42)
+  pointer('pointermove', 143)
+  pointer('lostpointercapture', 143)
+  check(!gesture(day, 'touchmove'), 'horizontal paging consumes the native fling before the next tap')
+  await nextFrame()
+  check(parseFloat(strip.style.getPropertyValue('--calendar-drag')) > 30,
+    'a touch drag survives capture moving from a date to the week')
+  pointer('pointerup', 143)
+  await wait(() => button('回到本周'))
+  const previous = new Date(firstDay + 'T12:00:00')
+  previous.setDate(previous.getDate() - 7)
+  check(one('.week-day').dataset.weekDay === localDateKey(previous) && !one('.date-scope'),
+    'swiping moves the week seven local days without applying a filter')
+  one('.week-day').dispatchEvent(new win.MouseEvent('click', { bubbles: true, detail: 1 }))
+  await nextFrame()
+  check(!one('.date-scope'), 'the click generated by releasing a swipe is ignored')
+  const first = one('.week-day')
+  first.dispatchEvent(new win.PointerEvent('pointerdown', { bubbles: true, isPrimary: true, button: 0 }))
+  first.dispatchEvent(new win.PointerEvent('pointerup', { bubbles: true, isPrimary: true, button: 0 }))
+  first.dispatchEvent(new win.MouseEvent('click', { bubbles: true, detail: 1 }))
+  await wait(() => one('.date-scope'))
+  click('清除日期')
+  await wait(() => one('.week-day'))
+  check(one('.week-day').dataset.weekDay === localDateKey(previous), 'a fresh tap selects immediately and clearing it returns to the same week')
+  click('回到本周')
+  await wait(() => one('.week-day[aria-current="date"]'))
+  check(app().activeElement === one('.week-day[aria-current="date"]'), 'returning to this week moves focus to today')
 }
 
 async function seedLongTimeline() {
@@ -412,7 +529,7 @@ async function seedLongTimeline() {
           tx.objectStore('photos').put({ id, original: image, thumbnail: image })
         }
         tx.objectStore('memos').put({
-          id, body: '模拟长时间线中的第 ' + i + ' 条备忘。\n细节和下一步。', photoIds,
+          id, body: '模拟长时间线中的第 ' + i + ' 条备忘。\n细节和下一步。' + (i ? '' : '\n第三行\n第四行\n保留原文：ＡＢＣ及ﬂower。'), photoIds,
           categoryId: null, createdAt: Date.now() - (i + 1) * 7200000,
         })
       }
@@ -446,6 +563,16 @@ async function motionChecks() {
   await reload()
   await wait(() => all('.entry').length >= 1000)
   const scroller = one('.timeline-scroll')
+  check(scroller.getBoundingClientRect().bottom <= one('.compose-dock').getBoundingClientRect().top,
+    'the timeline scrollport ends above the dock, including the last photo and keyboard focus')
+  click('搜索')
+  await wait(() => one('input[type="search"]'))
+  fill('input[type="search"]', 'flower')
+  await wait(() => one('.entry-body mark')?.textContent === 'ﬂower')
+  check(all('.entry').length === 1 && one('.entry-body').textContent.startsWith('…保留原文'),
+    'a late Unicode match stays in the visible excerpt with its original spelling')
+  click('关闭搜索')
+  await wait(() => all('.entry').length >= 1000)
   scroller.scrollTop = 3000
   const start = scroller.scrollTop
   click('搜索')
@@ -521,6 +648,23 @@ async function motionChecks() {
   await wait(() => !one('dialog[open]'))
   app().documentElement.setAttribute('data-host-theme', 'dark')
   app().documentElement.setAttribute('data-reduce-motion', '')
+  click('备忘')
+  await nextFrame()
+  check(scroller.scrollTop === 0, 'tapping the active destination returns to the top immediately with reduced motion')
+  const olderMonth = all('.month-link')[1]
+  olderMonth.scrollIntoView({ block: 'center' })
+  const oldPosition = scroller.scrollTop
+  olderMonth.click()
+  await wait(() => one('.calendar-panel[open]'))
+  check(one('.calendar-month').textContent === olderMonth.textContent.trim(), 'a month heading opens its own calendar')
+  click('关闭日历')
+  await wait(() => app().activeElement === olderMonth)
+  check(scroller.scrollTop === oldPosition, 'dismissing a calendar opened in history keeps the reading position')
+  one('.month-link').click()
+  await wait(() => one('.calendar-panel[open]'))
+  click('回到今天')
+  click('关闭日历')
+  await wait(() => !one('dialog[open]'))
   app().documentElement.style.fontSize = '21px'
   frame.style.width = '720px'
   frame.style.height = '345px'
@@ -532,6 +676,13 @@ async function motionChecks() {
   click('返回时间线')
   await wait(() => !one('textarea'))
   check(!one('.editor-shell'), 'reduced motion releases outgoing surfaces immediately')
+  frame.style.width = '320px'
+  frame.style.height = '680px'
+  await nextFrame()
+  const dayLabel = one('.day-label span')
+  const weekHeading = one('.week-heading')
+  check(dayLabel.scrollWidth <= dayLabel.clientWidth + 1 && dayLabel.offsetHeight < 30 &&
+    weekHeading.scrollWidth <= weekHeading.clientWidth + 1, 'large type fits narrow weekday labels and week controls')
   frame.style.width = '1024px'
   frame.style.height = '680px'
   await nextFrame()
@@ -578,14 +729,29 @@ async function calendarChecks() {
   await wait(() => scroller.scrollTop === start)
   const tomorrowKey = localDateKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1, 12))
   await openCalendar()
-  const board = one('.calendar-window')
   const month = one('.calendar-month').textContent
   check(month === today.getFullYear() + '年' + (today.getMonth() + 1) + '月', 'opening the calendar for the first time starts at the current month')
-  const height = board.offsetHeight
+  const height = one('.calendar-window').offsetHeight
   check(all('.calendar-day').length === 42 && all('.calendar-day[tabindex="0"]').length === 1,
     'the calendar presents six stable weeks and a roving keyboard stop')
+  one('.calendar-month').click()
+  await wait(() => all('.month-choice').length === 12)
+  click('上一年')
+  await wait(() => one('.calendar-month').textContent.trim() === (today.getFullYear() - 1) + '年')
+  app().activeElement.dispatchEvent(new frame.contentWindow.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  await wait(() => one('.calendar-window') && app().activeElement === one('.calendar-month'))
+  check(one('.calendar-month').textContent === month, 'Back cancels year browsing and restores the original month and focus')
+  one('.calendar-month').click()
+  await wait(() => one('.month-choice'))
+  click('上一年')
+  all('.month-choice')[0].click()
+  await wait(() => one('.calendar-month').textContent === (today.getFullYear() - 1) + '年1月')
+  check(app().activeElement?.matches('.calendar-day') && !one('.date-scope'), 'jumping to a month focuses the grid without applying a date filter')
+  click('回到今天')
+  await wait(() => one('.calendar-month').textContent === month)
   click('下个月')
   await wait(() => one('.calendar-month').textContent !== month)
+  const board = one('.calendar-window')
   check(all('.calendar-day').length === 42 && board.offsetHeight === height,
     'paging the calendar keeps its six-week geometry')
   const page = one('.calendar-month').textContent
@@ -687,8 +853,21 @@ async function calendarChecks() {
   check(one('.workspace-destination[aria-current="page"]').textContent.trim() === '备忘' &&
     one('input[type="search"]').value === '路线日历' && all('.entry').length === 1,
     'date selection intersects category and search instead of replacing them')
+  click('清除分类筛选')
+  await wait(() => !button('清除分类筛选'))
+  check(one('.date-scope') && one('input[type="search"]').value === '路线日历',
+    'removing the category leaves the date and search term active')
   click('关闭搜索')
   click('清除日期')
+
+  click('分类')
+  await wait(() => one('.drawer[open]'))
+  all('.drawer .category-row').find(row => row.textContent.includes('路线')).click()
+  await wait(() => button('清除分类筛选') && !one('dialog[open]'))
+  const backEvent = new win.Event('shijian-back', { cancelable: true })
+  win.dispatchEvent(backEvent)
+  await wait(() => !button('清除分类筛选'))
+  check(backEvent.defaultPrevented && app().activeElement === button('分类'), 'system Back clears the last category scope before leaving the timeline')
 
   await openCalendar()
   frame.style.width = '320px'

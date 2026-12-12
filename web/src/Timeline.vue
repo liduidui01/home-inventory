@@ -1,14 +1,26 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Camera, NotebookPen, SearchX } from 'lucide-vue-next'
+import { Camera, ChevronDown, NotebookPen, SearchX } from 'lucide-vue-next'
 import emptyNote from './assets/empty-note.webp'
-import { localDay } from './calendar'
+import { dateOnDay, localDay } from './calendar'
+import { searchExcerpt } from './search'
 import PhotoView from './PhotoView.vue'
-import type { Category, Memo } from './store'
+import { newDraftId, type Category, type Draft, type Memo } from './store'
 
-const props = defineProps<{ memos: Memo[]; categories: Category[]; empty: 'search' | 'category' | 'all' | 'day'; showCategory: boolean; hasDraft: boolean }>()
+const props = defineProps<{
+  memos: Memo[]
+  term: string
+  categories: Category[]
+  empty: 'search' | 'category' | 'all' | 'day'
+  showCategory: boolean
+  drafts: Record<string, Draft>
+  today: string
+}>()
+const draftIds = computed(() => new Set(Object.keys(props.drafts)))
+const hasDraft = computed(() => draftIds.value.has(newDraftId))
 const emit = defineEmits<{
   edit: [memo: Memo]
+  calendar: [opener: MouseEvent, month: Date]
   photo: [ids: string[], index: number, opener: MouseEvent]
   resetSearch: []
   clearDay: []
@@ -18,7 +30,7 @@ interface Day {
   key: string
   number: number
   weekday: string
-  memos: Memo[]
+  entries: { memo: Memo; excerpt?: ReturnType<typeof searchExcerpt> }[]
 }
 
 interface Month {
@@ -48,10 +60,10 @@ const months = computed(() => {
     monthGroup.count++
     let day = monthGroup.days[monthGroup.days.length - 1]
     if (!day || day.key !== dayKey) {
-      day = { key: dayKey, number: date.getDate(), weekday: weekday.format(date), memos: [] }
+      day = { key: dayKey, number: date.getDate(), weekday: weekday.format(date), entries: [] }
       monthGroup.days.push(day)
     }
-    day.memos.push(memo)
+    day.entries.push({ memo, excerpt: props.term ? searchExcerpt(memo, props.term) : undefined })
   }
   return groups
 })
@@ -82,24 +94,30 @@ function openMemo(memo: Memo, event: MouseEvent) {
   </div>
   <section v-for="month in months" :key="month.key" class="month" :aria-labelledby="'month-' + month.key">
     <h2 :id="'month-' + month.key" class="month-title">
-      {{ month.label }}<span class="month-count">{{ month.count }} 条</span>
+      <button class="month-link" aria-haspopup="dialog" :aria-label="'查看' + month.label + '日历'"
+        @click="emit('calendar', $event, dateOnDay(month.days[0].key))">
+        {{ month.label }}<ChevronDown :size="16" aria-hidden="true" />
+      </button>
+      <span class="month-count">{{ month.count }} 条</span>
     </h2>
     <div v-for="day in month.days" :key="day.key" class="day">
-      <div class="day-label">
+      <div class="day-label" :aria-current="day.key === today ? 'date' : undefined">
         <strong>{{ day.number }}</strong>
-        <span>{{ day.weekday }}</span>
+        <span>{{ day.key === today ? '今天' : day.weekday }}</span>
       </div>
       <ul class="day-entries">
         <li
-          v-for="memo in day.memos" :key="memo.id" class="entry" :data-memo="memo.id"
+          v-for="{ memo, excerpt } in day.entries" :key="memo.id" class="entry" :data-memo="memo.id"
           :style="{ '--entry-color': categoryFor(memo)?.color }"
         >
           <button class="entry-text" @click="openMemo(memo, $event)">
             <span class="entry-meta">
               <time :datetime="new Date(memo.createdAt).toISOString()">{{ time.format(memo.createdAt) }}</time>
+              <span v-if="draftIds.has(memo.id)" class="entry-draft">有草稿</span>
               <span v-if="showCategory" class="entry-category">{{ categoryFor(memo)?.name ?? '未分类' }}</span>
             </span>
-            <span v-if="memo.body.trim()" class="entry-body" data-memo-body>{{ memo.body.trim() }}</span>
+            <span v-if="excerpt" class="entry-body" data-memo-body>{{ excerpt.before }}<mark>{{ excerpt.match }}</mark>{{ excerpt.after }}</span>
+            <span v-else-if="memo.body.trim()" class="entry-body" data-memo-body>{{ memo.body.trim() }}</span>
             <span v-else class="entry-body entry-photo-only">
               <Camera :size="15" aria-hidden="true" />{{ memo.photoIds.length }} 张照片
             </span>

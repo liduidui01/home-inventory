@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import {
-  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, ImagePlus, NotebookPen,
+  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, FilePenLine, ImagePlus, NotebookPen,
   Layers, Menu, Pencil, Search, SlidersHorizontal, Trash2, X,
 } from 'lucide-vue-next'
 import { version } from '../package.json'
-import timelineNote from './assets/timeline-note.svg'
+import TimelineOverview from './ui/TimelineOverview.vue'
+import SheetGrip from './ui/SheetGrip.vue'
+import { useToday } from './useToday'
+import { searchableBody } from './search'
 import ActionTile from './ui/ActionTile.vue'
 import UiProgress from './ui/UiProgress.vue'
 import UiSwitch from './ui/UiSwitch.vue'
@@ -34,13 +37,15 @@ const palette = [
   { name: '青灰', color: '#697A82' },
 ]
 const sortNames = new Intl.Collator('zh-CN')
-const memos = ref<Memo[]>([])
-const categories = ref<Category[]>([])
+const today = useToday()
+const memos = shallowRef<Memo[]>([])
+const categories = shallowRef<Category[]>([])
 const drafts = ref<Record<string, Draft>>({})
 const filter = ref<'all' | 'none' | string>('all')
 const query = ref('')
 const dayFilter = ref<string>()
 const calendarMonth = ref<Date>()
+const weekOffset = ref(0)
 const searching = ref(false)
 const ready = ref(false)
 const workspace = ref<Workspace>('memos')
@@ -50,10 +55,16 @@ let timelineAtExit = 0
 const loadError = ref(false)
 const timeline = ref<HTMLElement>()
 const searchInput = ref<HTMLInputElement>()
+const resultHeading = ref<HTMLElement>()
 
 const editor = ref<Draft>()
 const editorId = ref('')
-const initialEditor = ref<Draft>()
+const initialEditor = ref<Draft & { createdAt?: number }>()
+const editorDate = computed(() => {
+  const createdAt = initialEditor.value?.createdAt
+  return createdAt === undefined ? dateOnDay(today.value) : new Date(createdAt)
+})
+const editorDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
 const composingText = ref('')
 const removedPhoto = shallowReactive<{ value?: { photo: Photo; index: number } }>({})
 const removingPhotos = shallowReactive(new Set<string>())
@@ -80,13 +91,14 @@ const pendingPhotos = shallowReactive(new Map<string, Photo>())
 let draftTimer: ReturnType<typeof setTimeout> | undefined
 let writes: Promise<boolean> = Promise.resolve(true)
 
+const calendar = ref<InstanceType<typeof MemoCalendar>>()
 const panel = ref<Panel>()
 const panelHistory: Panel[] = []
 const overlayKind = computed(() => panelKind(panel.value))
 const departingPanels = new Map<string, HTMLDialogElement>()
 let resumePanel: SurfaceFrame | undefined
 let drag: { id: number; x: number; y: number; delta: number; horizontal: boolean; surface: 'drawer' | 'photo' } | undefined
-let suppressDrawerClick = 0
+let suppressDrawerClick = false
 let dragFrame = 0
 const dialog = ref<HTMLDialogElement>()
 let panelTrigger: HTMLElement | null = null
@@ -116,15 +128,15 @@ const counts = computed(() => {
 })
 const activeCategory = computed(() => categories.value.find(category => category.id === filter.value))
 const editorCategory = computed(() => categories.value.find(category => category.id === editor.value?.categoryId))
-const readingScope = computed(() => JSON.stringify([filter.value, dayFilter.value ?? '', normalizedName(query.value)]))
+const searchTerm = computed(() => normalizedName(query.value))
+const readingScope = computed(() => JSON.stringify([filter.value, dayFilter.value ?? '', searchTerm.value]))
+const orderedMemos = computed(() => [...memos.value].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)))
 const matchingMemos = computed(() => {
-  const term = normalizedName(query.value)
-  return memos.value
-    .filter(memo => (
-      (filter.value === 'all' || (memo.categoryId ?? 'none') === filter.value) &&
-      (!term || normalizedName(memo.body).includes(term))
-    ))
-    .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id))
+  const term = searchTerm.value
+  if (!term && filter.value === 'all') return orderedMemos.value
+  return orderedMemos.value.filter(memo =>
+    (filter.value === 'all' || (memo.categoryId ?? 'none') === filter.value) &&
+    (!term || searchableBody(memo).includes(term)))
 })
 const memoDates = computed(() => new Map(memos.value.map(memo => [memo.id, localDay(new Date(memo.createdAt))])))
 const filtered = computed(() => {
@@ -144,6 +156,15 @@ const editorHasContent = computed(() => !!(composingText.value.trim() || editor.
 const isEditing = computed(() => editor.value?.id !== newDraftId)
 const listLabel = computed(() => activeCategory.value?.name ?? (filter.value === 'none' ? '未分类' : '全部备忘'))
 const calendarScope = computed(() => query.value.trim() ? listLabel.value + ' · 搜索结果' : filter.value !== 'all' ? listLabel.value : undefined)
+
+const scoped = computed(() => !!searchTerm.value || !!dayFilter.value || filter.value !== 'all')
+const draftStatus = computed(() => {
+  if (!editor.value || editorError.value) return ''
+  if (composingText.value) return '编辑中'
+  if (restored.value) return '已恢复草稿'
+  if (!editorDirty.value) return ''
+  return sameDraft(editor.value, drafts.value[editor.value.id]) ? '草稿已存本机' : '编辑中'
+})
 
 async function refresh() {
   if (ready.value && !loadError.value) return true
@@ -244,6 +265,7 @@ function closePanels() {
 
 function backPanel() {
   if (panelBusy.value) return
+  if (panel.value === 'calendar' && calendar.value?.backToDays()) return
   setPanel(panelHistory.pop())
 }
 
@@ -302,6 +324,22 @@ function switchWorkspace(next: Workspace, restore = true) {
   if (next === 'memos' && restore) scrollAfterRender(timelineAtExit)
 }
 
+function navigateWorkspace(next: Workspace) {
+  if (workspace.value !== next) {
+    switchWorkspace(next)
+    return
+  }
+  const scroller = next === 'memos' ? timeline.value : document.querySelector('.workspace-scroll')
+  const reduce = document.documentElement.hasAttribute('data-reduce-motion') ||
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  scroller?.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
+}
+
+watch(today, () => {
+  weekOffset.value = 0
+  if (panel.value !== 'calendar') calendarMonth.value = undefined
+})
+
 watch(readingScope, (scope, previous) => {
   const top = timeline.value?.getClientRects().length ? timeline.value.scrollTop : timelineAtExit
   if (top > 0) readingPositions.set(previous, top)
@@ -314,8 +352,9 @@ function applyFilter(value: string) {
   filter.value = value
 }
 
-function openCalendar(opener?: Event) {
-  if (dayFilter.value) calendarMonth.value = monthOf(dateOnDay(dayFilter.value))
+function openCalendar(opener: Event, month?: Date) {
+  if (month) calendarMonth.value = monthOf(month)
+  else if (dayFilter.value) calendarMonth.value = monthOf(dateOnDay(dayFilter.value))
   else calendarMonth.value ??= monthOf(new Date())
   goPanel('calendar', opener)
 }
@@ -329,6 +368,11 @@ function selectDay(day: string) {
   void nextTick(() => document.querySelector<HTMLElement>('.date-filter')?.focus({ preventScroll: true }))
 }
 
+function clearCategory() {
+  filter.value = 'all'
+  void nextTick(() => document.querySelector<HTMLElement>('[data-open-categories]')?.focus({ preventScroll: true }))
+}
+
 function clearDay() {
   dayFilter.value = undefined
   void nextTick(() => document.querySelector<HTMLElement>('[data-tab-memos]')?.focus({ preventScroll: true }))
@@ -338,6 +382,12 @@ async function openSearch() {
   searching.value = true
   await nextTick()
   searchInput.value?.focus({ preventScroll: true })
+}
+
+function finishSearch(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229 || !searchTerm.value) return
+  event.preventDefault()
+  resultHeading.value?.focus()
 }
 
 function resetQuery() {
@@ -596,6 +646,7 @@ function stepPhoto(delta: number) {
 function startDrag(event: PointerEvent, surface: 'drawer' | 'photo') {
   if (!event.isPrimary || event.button !== 0 || event.target === dialog.value) return
   if (surface === 'photo' && (viewer.value?.ids.length ?? 0) < 2) return
+  suppressDrawerClick = false
   drag = { id: event.pointerId, x: event.clientX, y: event.clientY, delta: 0, horizontal: false, surface }
 }
 
@@ -625,6 +676,7 @@ function moveDrag(event: PointerEvent) {
 
 function endDrag(event: PointerEvent) {
   if (!drag || drag.id !== event.pointerId) return
+  if (event.type === 'lostpointercapture' && event.target !== event.currentTarget) return
   const element = event.currentTarget as HTMLElement
   const { delta, surface, horizontal } = drag
   drag = undefined
@@ -632,7 +684,7 @@ function endDrag(event: PointerEvent) {
   element.classList.remove('is-dragging')
   const threshold = Math.min(64, element.clientWidth * .18)
   if (surface === 'drawer' && horizontal) {
-    suppressDrawerClick = performance.now() + 230
+    suppressDrawerClick = true
     if (event.type === 'pointerup' && delta < -threshold) {
       backPanel()
       return
@@ -645,7 +697,7 @@ function endDrag(event: PointerEvent) {
 }
 
 function prepareDrawerClick(event: MouseEvent) {
-  if (panel.value !== 'categories' || event.detail === 0 || performance.now() > suppressDrawerClick) return
+  if (panel.value !== 'categories' || event.detail === 0 || !suppressDrawerClick) return
   event.preventDefault()
   event.stopPropagation()
 }
@@ -784,14 +836,15 @@ async function readShortcut() {
 }
 
 function back(event?: Event) {
-  const handled = !!(panel.value || editor.value || workspace.value !== 'memos' || searching.value || dayFilter.value)
+  const handled = !!(panel.value || editor.value || workspace.value !== 'memos' || searching.value || dayFilter.value || filter.value !== 'all')
   if (!handled) return
   event?.preventDefault()
   if (panel.value) backPanel()
   else if (editor.value) void exitEditor()
   else if (workspace.value !== 'memos') switchWorkspace('memos')
   else if (searching.value) clearSearch()
-  else clearDay()
+  else if (dayFilter.value) clearDay()
+  else clearCategory()
 }
 
 function flushWhenHidden(event: Event) {
@@ -897,14 +950,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-show="!editor" class="app-shell" :aria-hidden="!!panel || undefined">
-    <div v-show="workspace === 'memos'" class="workspace-screen">
+    <div v-show="workspace === 'memos'" class="workspace-screen timeline-screen">
     <header class="topbar">
-      <button class="icon-button" aria-label="分类" :aria-expanded="panel === 'categories'" @click="goPanel('categories', $event)">
+      <button class="icon-button" data-open-categories aria-haspopup="dialog" aria-label="分类" :aria-expanded="panel === 'categories'" @click="goPanel('categories', $event)">
         <Menu :size="22" aria-hidden="true" />
       </button>
-      <div v-if="searching" class="memo-field search-field">
+      <div v-if="searching" class="memo-field search-field" role="search">
         <Search :size="17" aria-hidden="true" />
-        <input ref="searchInput" v-model="query" type="search" :aria-label="filter === 'all' ? '搜索备忘正文' : '搜索「' + listLabel + '」的备忘正文'" :placeholder="filter === 'all' ? '搜索备忘' : '在' + listLabel + '中搜索'" enterkeyhint="search">
+        <input ref="searchInput" v-model="query" type="search" :aria-label="filter === 'all' ? '搜索备忘正文' : '搜索「' + listLabel + '」的备忘正文'" :placeholder="filter === 'all' ? '搜索备忘' : '在' + listLabel + '中搜索'" enterkeyhint="search" @keydown.enter="finishSearch">
         <button v-if="query" type="button" class="icon-button search-clear" aria-label="清除搜索词" @pointerdown.prevent @click="resetQuery">
           <X :size="16" aria-hidden="true" />
         </button>
@@ -912,7 +965,6 @@ onBeforeUnmount(() => {
       <div v-else class="brand">
         <span class="brand-mark"><NotebookPen :size="20" aria-hidden="true" /></span>
         <h1>时笺</h1>
-        <span v-if="filter !== 'all'" class="current-category">{{ listLabel }}</span>
       </div>
       <button v-if="searching" class="icon-button" aria-label="关闭搜索" @click="clearSearch">
         <X :size="21" aria-hidden="true" />
@@ -922,35 +974,43 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
-    <div v-if="dayFilter" class="date-scope">
-      <button class="date-filter" @click="openCalendar" aria-label="更改正在查看的日期">
-        <CalendarDays :size="15" aria-hidden="true" /><span>{{ selectedDayLabel }}</span>
-      </button>
-      <button class="icon-button" aria-label="清除日期" @click="clearDay"><X :size="18" aria-hidden="true" /></button>
+    <div v-if="dayFilter || filter !== 'all'" class="scope-bar">
+      <div v-if="filter !== 'all'" class="scope-chip">
+        <button class="scope-value" @click="goPanel('categories', $event)" :aria-label="'更改分类：' + listLabel">
+          <span class="category-dot" :style="{ '--entry-color': activeCategory?.color }" aria-hidden="true"></span>{{ listLabel }}
+        </button>
+        <button class="scope-clear" aria-label="清除分类筛选" @click="clearCategory"><X :size="16" aria-hidden="true" /></button>
+      </div>
+      <div v-if="dayFilter" class="scope-chip date-scope">
+        <button class="scope-value date-filter" @click="openCalendar" aria-label="更改正在查看的日期">
+          <CalendarDays :size="15" aria-hidden="true" />{{ selectedDayLabel }}
+        </button>
+        <button class="scope-clear" aria-label="清除日期" @click="clearDay"><X :size="16" aria-hidden="true" /></button>
+      </div>
     </div>
     <main ref="timeline" class="timeline-scroll" aria-label="备忘时间线">
-      <div v-if="ready && !loadError" class="timeline-overview">
-        <section class="timeline-feature" aria-labelledby="timeline-title">
-          <div>
-            <h2 id="timeline-title">备忘时间线</h2>
-            <p>{{ searching && query.trim() ? '搜索结果' : listLabel }} <span aria-hidden="true">·</span> {{ filtered.length }} 条</p>
+      <div class="timeline-layout" :class="{ 'with-overview': ready && !loadError && !scoped }">
+        <TimelineOverview v-if="ready && !loadError && !scoped" v-model:offset="weekOffset" :today="today" :total="memos.length"
+          :counts="matchingDates" :expanded="panel === 'calendar'" @calendar="openCalendar" @select="selectDay" />
+        <div class="timeline-inner">
+          <div v-if="ready && scoped" class="result-heading">
+            <h2 ref="resultHeading" tabindex="-1">{{ searchTerm ? '搜索结果' : '筛选结果' }}<span>{{ filtered.length }} 条</span></h2>
+            <button class="week-calendar" aria-label="日历回看" aria-haspopup="dialog" :aria-expanded="panel === 'calendar'" @click="openCalendar">
+              <CalendarDays :size="17" aria-hidden="true" />日历回看
+            </button>
           </div>
-          <img :src="timelineNote" alt="" width="260" height="188">
-        </section>
-        <ActionTile :icon="CalendarDays" title="日历回看" detail="按日期查看备忘" tone="blue" aria-label="日历回看"
-          :aria-expanded="panel === 'calendar'" @click="openCalendar" />
-      </div>
-      <div class="timeline-inner">
-        <div v-if="loadError" class="empty" role="alert">
-          <h2>暂时无法打开本机备忘</h2>
-          <button class="text-button" @click="refresh">重试</button>
+          <div v-if="loadError" class="empty" role="alert">
+            <h2>暂时无法打开本机备忘</h2>
+            <button class="text-button" @click="refresh">重试</button>
+          </div>
+          <UiProgress v-else-if="!ready" label="正在打开备忘" />
+          <Timeline
+            v-else :memos="filtered" :term="searchTerm" :categories="categories" :show-category="showCategoryLabels && filter === 'all'"
+            :drafts="drafts" :today="today"
+            :empty="dayFilter ? 'day' : query.trim() ? 'search' : filter === 'all' ? 'all' : 'category'"
+            @edit="openEditor" @photo="openPhoto" @reset-search="resetQuery" @clear-day="clearDay" @calendar="openCalendar"
+          />
         </div>
-        <UiProgress v-else-if="!ready" label="正在打开备忘" />
-        <Timeline
-          v-else :memos="filtered" :categories="categories" :show-category="showCategoryLabels && filter === 'all'" :has-draft="!!drafts[newDraftId]"
-          :empty="dayFilter ? 'day' : query.trim() ? 'search' : filter === 'all' ? 'all' : 'category'"
-          @edit="openEditor" @photo="openPhoto" @reset-search="resetQuery" @clear-day="clearDay"
-        />
       </div>
     </main>
     </div>
@@ -981,7 +1041,7 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="compose-dock">
-      <WorkspaceNav :active="workspace" @navigate="switchWorkspace" />
+      <WorkspaceNav :active="workspace" @navigate="navigateWorkspace" />
       <button v-if="ready && !loadError" class="compose-button" type="button"
         :aria-label="drafts[newDraftId] ? '继续草稿' : '新建'" @click="openEditor()">
         <Pencil :size="21" aria-hidden="true" />
@@ -1005,25 +1065,32 @@ onBeforeUnmount(() => {
     <p v-if="editorError" class="form-error editor-error" role="alert">{{ editorError }}</p>
     <main class="editor-scroll">
       <div class="editor-inner">
-        <div class="editor-tools">
-          <button class="category-chip" :disabled="editorBlocked" @click="goPanel('choose', $event)">
-            <span class="category-dot" :style="{ '--entry-color': editorCategory?.color }" aria-hidden="true"></span>
-            <span>{{ editorCategory?.name ?? '未分类' }}</span>
-            <ChevronDown :size="16" aria-hidden="true" />
-          </button>
-          <input ref="photoInput" hidden type="file" accept="image/*" multiple :disabled="editorBlocked" @change="choosePhotos">
-          <button class="icon-button" aria-label="添加照片" :disabled="editorBlocked" @click="photoInput?.click()">
-            <ImagePlus :size="22" aria-hidden="true" />
-          </button>
-        </div>
-        <p v-if="restored" class="draft-hint">已恢复草稿</p>
-        <div class="editor-writing" :data-body="composingText || editor.body">
-          <textarea
-            ref="textarea" v-model="editor.body" data-memo-body rows="3" aria-label="备忘正文" placeholder="写点什么…"
-            :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
-            @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
-            @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"
-          ></textarea>
+        <div class="writing-paper">
+          <div class="paper-heading">
+            <time :datetime="localDay(editorDate)">{{ editorDateFormat.format(editorDate) }}</time>
+            <span v-if="draftStatus" class="draft-hint">
+              <component :is="draftStatus === '编辑中' ? FilePenLine : Check" :size="14" aria-hidden="true" />{{ draftStatus }}
+            </span>
+          </div>
+          <div class="editor-tools">
+            <button class="category-chip" :disabled="editorBlocked" @click="goPanel('choose', $event)">
+              <span class="category-dot" :style="{ '--entry-color': editorCategory?.color }" aria-hidden="true"></span>
+              <span>{{ editorCategory?.name ?? '未分类' }}</span>
+              <ChevronDown :size="16" aria-hidden="true" />
+            </button>
+            <input ref="photoInput" hidden type="file" accept="image/*" multiple :disabled="editorBlocked" @change="choosePhotos">
+            <button class="attach-photo" aria-label="添加照片" :disabled="editorBlocked" @click="photoInput?.click()">
+              <ImagePlus :size="18" aria-hidden="true" />添加照片
+            </button>
+          </div>
+          <div class="editor-writing" :data-body="composingText || editor.body">
+            <textarea
+              ref="textarea" v-model="editor.body" data-memo-body rows="3" aria-label="备忘正文" placeholder="写点什么…"
+              :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
+              @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
+              @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"
+            ></textarea>
+          </div>
         </div>
         <ul v-if="editor.photoIds.length" class="editor-photos" aria-label="已选照片">
           <li v-for="(id, index) in editor.photoIds" :key="id">
@@ -1070,6 +1137,8 @@ onBeforeUnmount(() => {
     @lostpointercapture="panel === 'categories' && endDrag($event)"
     @keydown.left="panel === 'photo' && stepPhoto(-1)" @keydown.right="panel === 'photo' && stepPhoto(1)"
   >
+    <SheetGrip v-if="panel === 'calendar' || panel === 'manage' || panel === 'choose' || panel === 'category-edit'"
+      :key="panel" :busy="panelBusy" @dismiss="panel === 'calendar' ? closePanels() : backPanel()" />
     <Transition name="replace" @before-leave="retirePanelContent">
     <div v-if="panel === 'categories'" class="panel-content drawer-content">
       <div class="panel-heading">
@@ -1097,9 +1166,9 @@ onBeforeUnmount(() => {
     </div>
 
     <MemoCalendar
-      v-else-if="panel === 'calendar' && calendarMonth" :month="calendarMonth" :selected="dayFilter"
+      v-else-if="panel === 'calendar' && calendarMonth" ref="calendar" :today="today" :month="calendarMonth" :selected="dayFilter"
       :counts="matchingDates" :scope="calendarScope" @month="calendarMonth = $event"
-      @select="selectDay" @close="backPanel"
+      @select="selectDay" @close="closePanels"
     />
 
     <div v-else-if="panel === 'choose'" class="panel-content">
