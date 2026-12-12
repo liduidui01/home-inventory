@@ -57,7 +57,7 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.19.2/家中物品-安装包-Android-arm64-v8a-v1.19.2.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.20.0/家中物品-安装包-Android-arm64-v8a-v1.20.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
 
@@ -72,6 +72,8 @@ npm --prefix web run build
 | K80 上 `shell input swipe` 报 `INJECT_EVENTS` | 由用户手动触摸，ADB 继续只读核对。部分选字手柄不会出现在 `uiautomator` 树中，可从 `dumpsys window` 的应用窗口归属及标题区域截图确认。 |
 | 在受限 WSL 中 ADB 无法监听本机端口，或 Windows 进程报 `UtilBindVsockAnyPort` | 按宿主流程仅为需要本机连接的命令申请运行授权。模拟器使用项目自己的 5039 服务，Windows 实机使用 5047。 |
 | API 26 模拟器里 WebView 已加载，但系统触摸迟迟没到页面 | 先查看 `dumpsys window windows` 的 `mCurrentFocus`。曾实际遇到 `Application Not Responding: com.android.systemui` 遮挡家中物品。在项目专用模拟器点系统弹窗的「Wait」，待焦点返回家中物品再重测。 |
+| Windows Chrome 预检偶发报 `Windows cannot yet reach the local browser-test server` | 本轮在多个本地任务同时运行时遇到一次，串行重跑同一测试通过。报错发生在 Windows 访问临时服务时，尚不能确定原因。先查服务状态并单独重跑，不能把预检失败当成页面断言结果。 |
+| Web 常用页面改用动态导入后，375 × 400 助手输入框或发送键不可达 | 按需加载会改变组件样式进入页面的顺序。保留助手与常用页面同步导入。用 `python3 test/v121_frontend.py` 验证短窗口，再用 `python3 test/ui_performance.py --items 5000 --web-assets public/app` 对照切页和首次进入耗时。 |
 | 浏览器测试过了日期后找不到固定场景的周期待办 | PHP 会从实际服务器日期推进已逾期的周期待办。回归从测试数据库读取完成后的 `due_date`，再打开实际的下次安排。 |
 | Chrome 虚拟时钟下，拖过待办却偶尔到不了指定位置 | 先对比行的 `offsetTop` 和 `getBoundingClientRect()`。虚拟时钟可能把前一次交换的视觉位置停在旧坐标。模拟拖动的目标用排序容器位置加行布局偏移。 |
 
@@ -94,7 +96,7 @@ household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm6
 
 ## Windows 安装包
 
-推荐使用 `dist/v1.19.2/家中物品-安装包-Windows-x64-v1.19.2.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
+推荐使用 `dist/v1.20.0/家中物品-安装包-Windows-x64-v1.20.0.msi`，双击后按中文向导安装，完成后从桌面或开始菜单打开“家中物品”独立窗口。默认只为当前用户安装，不需要手动解压。已有安装版退出应用后，可直接运行新安装包升级。
 
 安装版程序默认位于 `%LOCALAPPDATA%\Programs\HomeInventory`，家庭数据库、会话及浏览器缓存独立位于 `%LOCALAPPDATA%\HomeInventory\data`。更新、修复和卸载程序均保留家庭数据。卸载通过 Windows“设置 → 应用”进行，重新安装后可继续使用保留的数据。现有家庭数据备份仍为安装包之外的独立 JSON 文件，可在设置中恢复，安装包不含个人数据。
 
@@ -104,7 +106,7 @@ household_apk="$PWD/dist/v$household_version/家中物品-安装包-Android-arm6
 python3 scripts/build-windows.py --php-zip /path/to/php-x64.zip --vc-zip /path/to/vcredist-x64.zip --nuget-root /path/to/.nuget/packages --no-archive
 python3 scripts/build-windows-installer.py
 # 使用隔离身份和相同载荷演练，不改动本机已有真实安装
-python3 test/windows_installer.py dist/v1.12.3/家中物品-安装包-Windows-x64-v1.12.3.msi --isolated --upgrade-from dist/v1.12.2/家中物品-安装包-Windows-x64-v1.12.2.msi
+python3 test/windows_installer.py dist/v1.20.0/家中物品-安装包-Windows-x64-v1.20.0.msi --isolated --upgrade-from dist/v1.19.2/家中物品-安装包-Windows-x64-v1.19.2.msi
 ```
 
 安装包使用本机已有的 WiX Toolset 3.14，不下载或安装构建工具。安装测试使用临时目录、空数据和合成物品，检查快捷方式、独立窗口、修复、卸载保留数据及重新安装；检测到已有安装或同名快捷方式时会拒绝覆盖。升级检查从旧安装包的实际运行时读取数据库结构和导出格式，避免将结构 5 的旧版误判为结构 4 样本。

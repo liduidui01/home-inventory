@@ -8,7 +8,7 @@ import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-rou
 import {rememberInventoryView,recalledInventoryView,forgetInventoryView} from '../lib/inventory-view'
 import {reminderReturnPath,forgetReminderView} from '../lib/reminder-view'
 import {confirmAction as askConfirm} from '../lib/confirm'
-import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, Search, Trash2, SlidersHorizontal, X } from 'lucide-vue-next'
+import { Archive, Boxes, CalendarClock, PackageMinus, Package, Pill, Shirt, Bath, Wrench, Refrigerator, Utensils, History, MapPin, Minus, Pencil, Plus, RotateCcw, ChevronDown, Trash2, SlidersHorizontal, X } from 'lucide-vue-next'
 import { isAndroid } from '../platform'
 import {androidKnownUnits} from '../ai/android-answers'
 import { api,state,load,messageOf,daysText,ready } from '../store'
@@ -24,7 +24,10 @@ import AdaptiveViewChoice from '../components/AdaptiveViewChoice.vue'
 import IllustratedEmpty from '../components/IllustratedEmpty.vue'
 import storageArt from '../assets/storage-bin-line-art.webp'
 import { useSuccessMessage } from '../lib/feedback'
-import {itemSearchText,matchesText} from '../lib/search'
+import {useItemMatcher} from '../lib/item-matcher'
+import ItemGlyph from '../components/ItemGlyph.vue'
+import SearchBox from '../components/SearchBox.vue'
+import {vStateMotion} from '../lib/state-motion'
 import { photoUrl, preparePhoto, readPhoto } from '../lib/photos'
 import type { PhotoData } from '../lib/photos'
 import '../v150.css'
@@ -37,9 +40,24 @@ const showFilters=ref(false)
 const emptyFields=ref(new Set<string>())
 const emptyOption={empty:true}
 const filterLabels={location:'位置',category:'分类',state:'状态',brand:'品牌',tag:'标签'}
-function groupFilter(field:string,value:Ref<string>){return computed<string|typeof emptyOption>({get:()=>emptyFields.value.has(field)?emptyOption:value.value,set:next=>{const fields=new Set(emptyFields.value);if(typeof next==='string'){fields.delete(field);value.value=next}else{fields.add(field);value.value=''}emptyFields.value=fields}})}
+function groupFilter(field:string,value:Ref<string>){
+ return computed<string|typeof emptyOption>({
+  get:()=>emptyFields.value.has(field)?emptyOption:value.value,
+  set:next=>{
+   const empty=typeof next!=='string'
+   value.value=empty?'':next
+   if(emptyFields.value.has(field)===empty)return
+   const fields=new Set(emptyFields.value)
+   if(empty)fields.add(field)
+   else fields.delete(field)
+   emptyFields.value=fields
+  },
+ })
+}
 const mobileFilters=reactive({location:groupFilter('location',location),category:groupFilter('category',category),state:groupFilter('state',itemState),brand,tag})
 const filterDescription=computed(()=>[location.value,category.value,itemState.value,brand.value,tag.value,...[...emptyFields.value].map(field=>'未填写'+filterLabels[field as keyof typeof filterLabels])].filter(Boolean).join(' · '))
+const scopeNames:Record<string,string>={all:'全部物品',upcoming:'即将过期',expired:'已过期',due:'到期提醒',low:'库存不足',archive:'已移除物品'}
+const extraScope=computed(()=>filter.value==='upcoming'||filter.value==='expired')
 const activeFilters=computed(()=>Object.entries(mobileFilters).filter(([,value])=>value!==''))
 function clearFilter(field:string){(mobileFilters as Record<string,unknown>)[field]=''}
 const showForm=ref(false),editing=ref<Item>(),busy=ref(false),error=ref(''),formError=ref('')
@@ -50,9 +68,28 @@ interface SavedView {name:string;query:string;location:string;category:string;br
 const savedViews=ref<SavedView[]>([]),viewFamily=ref(''),showSaveView=ref(false),viewName=ref(''),viewError=ref(''),chosenView=ref('')
 onMounted(async()=>{try{viewFamily.value=(await getUiContext()).generation;const entries=JSON.parse(localStorage.getItem('inventory-views:'+viewFamily.value)||'[]');if(Array.isArray(entries))savedViews.value=entries.filter(v=>typeof v.name==='string'&&Array.isArray(v.emptyFields)).slice(0,20)}catch{/* Saved views do not block inventory. */}})
 function applySavedView(name:string){const view=savedViews.value.find(v=>v.name===name);if(!view)return;query.value=view.query;location.value=view.location;category.value=view.category;brand.value=view.brand;tag.value=view.tag;itemState.value=view.itemState;filter.value=view.filter;emptyFields.value=new Set(view.emptyFields);showFilters.value=false}
-async function saveView(){try{if(!viewFamily.value)viewFamily.value=(await getUiContext()).generation;const name=viewName.value.trim();if(!name)return;const view:SavedView={name,query:query.value,location:location.value,category:category.value,brand:brand.value,tag:tag.value,itemState:itemState.value,filter:filter.value,emptyFields:[...emptyFields.value]};const entries=[...savedViews.value.filter(v=>v.name!==name),view].slice(-20);localStorage.setItem('inventory-views:'+viewFamily.value,JSON.stringify(entries));savedViews.value=entries;chosenView.value=name;showSaveView.value=false;showFilters.value=false}catch{viewError.value='常用视图未能保存，请检查本机存储空间。'}}
+async function saveView(){
+ try{
+  if(!viewFamily.value)viewFamily.value=(await getUiContext()).generation
+  const name=viewName.value.trim()
+  if(!name)return
+  const {scope,fields}=pendingFilters.value
+  const value=(field:Field)=>typeof fields[field]==='string'?fields[field]:''
+  const view:SavedView={name,query:query.value,location:value('location'),category:value('category'),
+   brand:value('brand'),tag:value('tag'),itemState:value('state'),filter:scope,
+   emptyFields:filterFields.filter(field=>typeof fields[field]!=='string')}
+  const entries=[...savedViews.value.filter(v=>v.name!==name),view].slice(-20)
+  localStorage.setItem('inventory-views:'+viewFamily.value,JSON.stringify(entries))
+  savedViews.value=entries;chosenView.value=name;showSaveView.value=false;applyFilters()
+ }catch{viewError.value='常用视图未能保存，请检查本机存储空间。'}
+}
 function deleteView(){const entries=savedViews.value.filter(v=>v.name!==chosenView.value);try{localStorage.setItem('inventory-views:'+viewFamily.value,JSON.stringify(entries));savedViews.value=entries;chosenView.value=''}catch{error.value='常用视图未能删除'}}
-function requestSaveView(){viewName.value=filterDescription.value||query.value||'常用筛选';viewError.value='';showSaveView.value=true}
+function requestSaveView(){
+ const {fields,scope}=pendingFilters.value
+ const labels=filterFields.map(key=>typeof fields[key]==='string'?fields[key]:'未填写'+filterLabels[key])
+ viewName.value=[scope==='all'?'':scopeNames[scope],...labels].filter(Boolean).join(' · ')||query.value||'常用筛选'
+ viewError.value='';showSaveView.value=true
+}
 const detailId=computed(()=>Number(route.params.id||route.query.item||0)),detailItem=computed(()=>state.value.items.find(i=>i.id===detailId.value))
 const quantityTarget=ref<{item:Item;mode:'consume'|'restock'}>(),moveTarget=ref<{ids:number[];mode:'move'|'categorize'}>(),moveValue=ref(''),moveError=ref('')
 let listScroll=0
@@ -60,9 +97,31 @@ function detailRoute(item:Item){
  const {item:_item,add:_add,edit:_edit,from:_from,quantity:_quantity,...query}=route.query
  return {path:'/items/'+item.id,query}
 }
-function rememberListScroll(){listScroll=window.scrollY}
-function closeDetail(){const next={...route.query};delete next.item;delete next.edit;void router.push({path:'/items',query:next})}
-watch(detailId,async(value,old)=>{if(props.androidEditor)return;await nextTick();if(value&&value!==old){window.scrollTo({top:0});document.querySelector<HTMLElement>('.item-detail h2')?.focus({preventScroll:true})}else if(!value&&old)window.scrollTo({top:listScroll})})
+let listPath=''
+function rememberListScroll(){
+ if(!detailId.value){listScroll=window.scrollY;listPath=route.fullPath}
+}
+function closeDetail(){
+ const next={...route.query}
+ delete next.item;delete next.edit
+ if(listPath && router.options.history.state.back===listPath)router.back()
+ else void router.replace({path:'/items',query:next})
+}
+watch(detailId,async(value,old)=>{
+ if(props.androidEditor)return
+ await nextTick()
+ if(value&&value!==old){
+  const detail=document.querySelector<HTMLElement>('.item-detail')
+  if(detail)detail.scrollTop=0
+  if(!window.matchMedia('(min-width:1100px)').matches)window.scrollTo({top:0})
+  detail?.querySelector('h2')?.focus({preventScroll:true})
+ }else if(!value&&old&&listPath){
+  listPath=''
+  window.scrollTo({top:listScroll})
+  const link=document.querySelector<HTMLElement>(`[data-item-id="${old}"] .item-title-button`)
+  link?.focus({preventScroll:true})
+ }
+})
 const draft=useFormDraft('item',showForm,()=>({form:{...form,custom_values:{...form.custom_values}},photo:photoDraft.value}),payload=>{Object.assign(form,payload.form);photoDraft.value=payload.photo;if(payload.photo!==undefined)photoPreview.value=payload.photo?'data:'+payload.photo.mime+';base64,'+payload.photo.data:''})
 function newPurchase(item:Item,quantity=1){quantityTarget.value=undefined;openForm(undefined,{name:item.name,category:item.category,location:item.location,brand:item.brand,unit:item.unit,quantity,purchased_date:new Date().toLocaleDateString('sv-SE'),tagsText:item.tags.join('、')})}
 function startMove(ids:number[],mode:'move'|'categorize'='move'){moveTarget.value={ids,mode};moveValue.value='';moveError.value=''}
@@ -135,7 +194,6 @@ const inventory = computed(() => {
     if (item.archived_at) archived.push(item)
     else { active.push(item); if (item.attention) due++; if (item.low_stock) low++ }
   }
-  archived.sort((a,b)=>(b.archived_at||'').localeCompare(a.archived_at||'')||b.id-a.id)
   return {active, archived, due, low}
 })
 const stats = computed(() => [
@@ -157,9 +215,7 @@ const config = computed(() => categories.value.get(form.category))
 const fields = computed(() => config.value?.fields ?? ['expiry','purchase','price','brand','tags','state','note'])
 const customFields = computed(() => config.value?.custom_fields ?? [])
 const searchQuery = computed(() => query.value.trim().toLowerCase())
-// Build searchable strings once per inventory change, not once per item per keystroke.
-// This computed is lazy: normal browsing does not build the index at all.
-const searchIndex = computed(() => new Map(state.value.items.map(item => [item.id,itemSearchText(item)])))
+const match=useItemMatcher(()=>state.value.items,query)
 function compareTimes(a:string,b:string,archived=false){
   const sql=/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/
   if(sql.test(a)&&sql.test(b))return a.localeCompare(b)
@@ -169,24 +225,64 @@ function compareTimes(a:string,b:string,archived=false){
   return Number.isFinite(first)&&Number.isFinite(second)?first-second:a.localeCompare(b)
 }
 function archiveDate(value:string){return historyDate(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(value)?value.replace(' ','T')+'+08:00':value)}
-const filtered = computed(() => {
-  const source = filter.value === 'archive' ? inventory.value.archived : inventory.value.active
-  const needle = searchQuery.value
-  const result=source.filter(item =>
-    (filter.value !== 'upcoming' || (item.attention&&item.days_left!==null&&item.days_left>=0)) && (filter.value !== 'expired' || (item.days_left!==null&&item.days_left<0)) && (filter.value !== 'due' || item.attention) && (filter.value !== 'low' || item.low_stock)
-    && (!emptyFields.value.has('location')||!item.location) && (!emptyFields.value.has('category')||!item.category) && (!emptyFields.value.has('state')||!item.state)
-    && (!location.value || item.location === location.value) && (!category.value || item.category === category.value)
-    && (!brand.value || item.brand === brand.value) && (!itemState.value || item.state === itemState.value)
-    && (!tag.value || item.tags.includes(tag.value)) && (!needle || matchesText(searchIndex.value.get(item.id)||'',needle))
-  )
-  const direction=(filter.value==='archive'?archiveDirection.value:sortDirection.value)==='asc'?1:-1
+// Filtering an ordered inventory preserves its order and avoids a fresh sort on each keystroke.
+const archiveMode=computed(()=>filter.value==='archive')
+const ordered=computed(()=>{
+  const archive=archiveMode.value,updated=sortBy.value==='updated'
+  const result=archive?[...inventory.value.archived]:[...inventory.value.active]
+  const direction=(archiveMode.value?archiveDirection.value:sortDirection.value)==='asc'?1:-1
   result.sort((a,b)=>{
-    if(filter.value==='archive')return direction*(compareTimes(a.archived_at||'',b.archived_at||'',true)||a.id-b.id)
-    if(sortBy.value==='updated')return direction*(compareTimes(a.updated_at,b.updated_at)||a.id-b.id)
+    if(archive)return direction*(compareTimes(a.archived_at||'',b.archived_at||'',true)||a.id-b.id)
+    if(updated)return direction*(compareTimes(a.updated_at,b.updated_at)||a.id-b.id)
     if(!a.purchased_date!==!b.purchased_date)return a.purchased_date?-1:1
     return direction*((a.purchased_date||'').localeCompare(b.purchased_date||'')||a.id-b.id)
   })
   return result
+})
+type Field=keyof typeof filterLabels
+type Choice=string|typeof emptyOption
+type Criteria=Record<Field,Choice>
+const filterFields=Object.keys(filterLabels) as Field[]
+const pendingFilters=ref<{scope:string;fields:Criteria}>({scope:'all',fields:{...mobileFilters}})
+function editFilters(){
+ pendingFilters.value={scope:filter.value,fields:{...mobileFilters}}
+ showFilters.value=true
+}
+function clearPendingFilters(){
+ pendingFilters.value={scope:'all',fields:{location:'',category:'',state:'',brand:'',tag:''}}
+}
+function applyFilters(){
+ const {scope,fields}=pendingFilters.value
+ filter.value=scope
+ for(const field of filterFields){
+  if(field==='brand'||field==='tag')mobileFilters[field]=String(fields[field])
+  else mobileFilters[field]=fields[field]
+ }
+ showFilters.value=false
+}
+function matchesCriteria(item:Item,scope:string,fields:Criteria){
+ if(scope==='upcoming' && !(item.attention&&item.days_left!==null&&item.days_left>=0))return false
+ if(scope==='expired' && !(item.days_left!==null&&item.days_left<0))return false
+ if(scope==='due'&&!item.attention||scope==='low'&&!item.low_stock)return false
+ for(const field of filterFields){
+  const value=fields[field]
+  if(!value)continue
+  if(field==='tag'){if(!item.tags.includes(String(value)))return false}
+  else if(item[field] !== (typeof value==='string'?value:''))return false
+ }
+ return true
+}
+const filtered=computed(()=>{
+ const test=match.value,scope=filter.value,fields={...mobileFilters}
+ if((scope==='all'||scope==='archive')&&!activeFilters.value.length){
+  return query.value.trim()?ordered.value.filter(test):ordered.value
+ }
+ return ordered.value.filter(item=>matchesCriteria(item,scope,fields)&&test(item))
+})
+const pendingCount=computed(()=>{
+ const {scope,fields:pending}=pendingFilters.value,test=match.value,fields={...pending}
+ const source=scope==='archive'?inventory.value.archived:inventory.value.active
+ return source.filter(item=>matchesCriteria(item,scope,fields)&&test(item)).length
 })
 const categoryIcons:Record<string,Component> = {'食品':Utensils,'日用品':Bath,'衣物':Shirt,'药品':Pill,'工具':Wrench,'家电':Refrigerator}
 const page=ref(1),pageSize=60
@@ -225,7 +321,12 @@ async function closeForm(){
 }
 const outfitTags=['上身','下身','鞋子','配饰']
 function toggleOutfitTag(value:string){const tags=form.tagsText.split(/[、,，|]/).map(t=>t.trim()).filter(Boolean);form.tagsText=(tags.includes(value)?tags.filter(t=>t!==value):[...tags,value]).join('、')}
-let handledRoute=''
+let handledRoute='',listQuery=''
+function openRequestedForm(){
+ const source=state.value.items.find(i=>String(i.id)===route.query.from)
+ if(source)newPurchase(source,Number(route.query.quantity)||1)
+ else openForm()
+}
 async function canLeaveForm(){if(busy.value||photoBusy.value)return false;if(showForm.value&&(JSON.stringify(form)!==initial||photoDraft.value!==undefined)&&!await draft.flush())return askConfirm({title:'草稿未能保存',message:'本机存储暂时不可用，离开会丢失输入。',confirmText:'放弃修改',danger:true});return true}
 onBeforeRouteUpdate(async()=>{if(!showForm.value)return true;const session=formSession;if(!await canLeaveForm())return false;if(session===formSession){photoRequest++;showForm.value=false}return true})
 onBeforeRouteLeave(async(to,from)=>{
@@ -240,12 +341,23 @@ watch([()=>route.fullPath,()=>state.value.items,ready],async()=>{
   const scope=['archive','due','upcoming','expired','low'].includes(String(route.query.scope))?String(route.query.scope):'all'
   const token=JSON.stringify([route.query,route.params.id])
   if(token===handledRoute||!ready.value)return
+  // Only changing the add dialog must not re-apply the original URL over local filters.
+  if(!props.androidEditor&&!id){
+   const {add,from:_from,quantity:_quantity,...criteria}=route.query
+   const key=JSON.stringify(criteria)
+   if((listPath&&route.fullPath===listPath)||key===listQuery){
+    handledRoute=token
+    if(add==='1')openRequestedForm()
+    return
+   }
+   listQuery=key
+  }
   if(!props.androidEditor&&route.params.id&&!route.query.edit){handledRoute=token;return}
   handledRoute=token;emptyFields.value=new Set(['location','category','state'].includes(String(route.query.empty))?[String(route.query.empty)]:[]);query.value=term;location.value='';category.value='';brand.value='';tag.value='';itemState.value=''
   location.value=typeof route.query.location==='string'?route.query.location:'';category.value=typeof route.query.category==='string'?route.query.category:'';itemState.value=typeof route.query.state==='string'?route.query.state:''
   if(!id){
     filter.value=scope
-    if(route.query.add==='1'){const source=state.value.items.find(i=>String(i.id)===route.query.from);if(source)newPurchase(source,Number(route.query.quantity)||1);else openForm()}
+    if(route.query.add==='1')openRequestedForm()
     else {
       const remembered=recalledInventoryView(route.fullPath)
       if(remembered&&typeof router.options.history.state.forward==='string'){query.value=remembered.query;location.value=remembered.location;category.value=remembered.category;tag.value=remembered.tag;brand.value=remembered.brand;itemState.value=remembered.itemState;filter.value=remembered.filter;emptyFields.value=new Set(remembered.emptyFields);await nextTick();page.value=Math.min(remembered.page,pageCount.value)}
@@ -256,7 +368,7 @@ watch([()=>route.fullPath,()=>state.value.items,ready],async()=>{
   if(!item){if(props.androidEditor)void clearItemRoute();else error.value='这件物品已不存在，请重新搜索。';return}
   filter.value=item.archived_at?'archive':'all'
   // A precise result must remain reachable even when an earlier keyword differs.
-  if(searchQuery.value&&!matchesText(searchIndex.value.get(item.id)||'',searchQuery.value))query.value=''
+  if(!match.value(item))query.value=''
   if(props.androidEditor||route.query.edit==='1')openForm(item)
   await nextTick();const index=filtered.value.findIndex(i=>i.id===item.id);page.value=Math.floor(Math.max(0,index)/pageSize)+1
 },{immediate:true})
@@ -310,12 +422,10 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
  <p v-if="props.androidEditor&&error" class="android-note" role="alert">{{error}}</p>
  <div v-if="!props.androidEditor" class="inventory-workspace" :class="{'detail-open':detailId>0}"><div class="inventory-list-pane">
   <div class="toolbar inventory-toolbar inventory-search-bar">
-   <label class="search-field"><span class="sr-only">搜索物品</span><Search :size="19" aria-hidden="true"/>
-    <input v-model="query" name="item-search" type="search" autocomplete="off" placeholder="搜索名称、位置、标签或备注…"/>
-   </label>
-   <label v-if="!isAndroid" class="select-field"><span class="sr-only">位置</span><select v-model="location" name="location-filter"><option value="">所有位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label>
-   <label v-if="!isAndroid" class="select-field"><span class="sr-only">分类</span><select v-model="category" name="category-filter"><option value="">所有分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label>
-   <button class="button secondary mobile-filter-trigger" :aria-expanded="showFilters" @click="showFilters=true"><SlidersHorizontal :size="18" aria-hidden="true"/>筛选</button>
+   <SearchBox v-model="query" name="item-search" label="搜索物品" placeholder="搜索名称、位置或标签…"/>
+   <label v-if="!isAndroid" class="select-field"><span class="sr-only">位置</span><select v-model="mobileFilters.location" name="location-filter"><option value="">所有位置</option><option v-if="emptyFields.has('location')" :value="emptyOption">未填写位置</option><option v-for="m in options('location')" :key="m.id">{{m.value}}</option></select></label>
+   <label v-if="!isAndroid" class="select-field"><span class="sr-only">分类</span><select v-model="mobileFilters.category" name="category-filter"><option value="">所有分类</option><option v-if="emptyFields.has('category')" :value="emptyOption">未填写分类</option><option v-for="m in options('category')" :key="m.id">{{m.value}}</option></select></label>
+   <button class="button secondary mobile-filter-trigger" :aria-expanded="showFilters" @click="editFilters"><SlidersHorizontal :size="18" aria-hidden="true"/>筛选</button>
   </div>
   <div v-if="!isAndroid" class="summary-grid" role="group" aria-label="物品范围">
    <button v-for="s in stats" :key="s.key" class="summary-card" :class="[{selected:filter===s.key},`summary-${s.key}`]"
@@ -328,7 +438,7 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
     </select></label>
     <div class="inventory-display-actions">
       <AdaptiveViewChoice v-model="viewMode" :disabled="busy"/>
-      <button v-if="!isAndroid" class="button secondary inventory-select-trigger" :disabled="busy||!filtered.length" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button>
+      <button v-if="!isAndroid" class="button secondary inventory-select-trigger" :disabled="busy||(!selecting&&!filtered.length)" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button>
     </div>
     <div v-if="!isAndroid||filter==='archive'" class="inventory-extra-actions">
       <RouterLink v-if="!isAndroid" class="button secondary inventory-calendar-link" :to="{path:'/reminders',query:{view:'calendar'}}"><CalendarClock :size="17" aria-hidden="true"/>物品日历</RouterLink>
@@ -336,15 +446,88 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
     </div>
   </div>
   <section v-if="selecting" class="bulk-toolbar" aria-label="批量操作"><strong role="status" aria-live="polite">已选择 {{selected.size}} 件物品</strong><div class="bulk-selection-buttons"><button class="button secondary" :disabled="busy||!visibleItems.length" @click="selectPage">选择当前页</button><button class="button secondary" :disabled="busy||!filtered.length" @click="selectFiltered">选择全部筛选结果（{{filtered.length}}）</button><button class="button secondary" :disabled="busy||!selected.size" @click="selected=new Set()">取消选择</button></div><button class="button secondary" :disabled="busy||uiBusy||!selected.size" @click="startMove([...selected])">移动位置</button><button class="button secondary" :disabled="busy||uiBusy||!selected.size" @click="startMove([...selected],'categorize')">调整分类</button><button v-if="filter!=='archive'" class="button primary" :disabled="busy||!selected.size" @click="requestBatch('archive')">移除所选</button><button v-else class="button danger" :disabled="busy||!selected.size" @click="requestBatch('delete')">永久删除所选</button></section>
-  <div v-if="isAndroid" class="mobile-filter-status"><span>{{filter==='archive'?'已移除物品':filter==='upcoming'?'即将过期':filter==='expired'?'已过期':filter==='low'?'库存不足':filter==='due'?'到期提醒':'全部物品'}}<template v-if="filterDescription"> · {{filterDescription}}</template></span><button class="button secondary compact" :disabled="busy||!filtered.length" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button></div>
-  <Transition name="panel"><Modal v-if="showFilters" title="筛选和保存视图" @close="showFilters=false"><div class="mobile-filters form-grid"><label><span>范围</span><select v-model="filter"><option value="all">全部物品</option><option value="upcoming">即将过期</option><option value="expired">已过期</option><option value="due">到期提醒</option><option value="low">库存不足</option><option value="archive">已移除物品</option></select></label><label v-for="field in (['location','category','state','brand','tag'] as const)" :key="field"><span>{{filterLabels[field]}}</span><select :name="field+'-filter'" v-model="mobileFilters[field]"><option value="">全部</option><option v-if="['location','category','state'].includes(field)" :value="emptyOption">未填写{{filterLabels[field]}}</option><option v-for="m in options(field)" :key="m.id">{{m.value}}</option></select></label></div><RouterLink class="button secondary filter-calendar-link" :to="{path:'/reminders',query:{view:'calendar'}}" @click="showFilters=false"><CalendarClock :size="17" aria-hidden="true"/>物品日历</RouterLink><footer><button class="button secondary" @click="requestSaveView">保存视图</button><button class="button secondary" @click="resetFilters">清除筛选</button><button class="button primary" @click="showFilters=false">查看 {{filtered.length}} 条记录</button></footer></Modal></Transition>
-  <div v-if="activeFilters.length" class="active-filter-chips" aria-label="已选筛选条件"><button v-for="([field,value]) in activeFilters" :key="field" type="button" :aria-label="`清除${filterLabels[field as keyof typeof filterLabels]}筛选`" @click="clearFilter(field)"><span>{{filterLabels[field as keyof typeof filterLabels]}}：{{typeof value==='string'?value:'未填写'}}</span><X :size="14" aria-hidden="true"/></button><button type="button" class="clear-filters" @click="resetFilters">清除全部</button></div>
+  <div v-if="isAndroid" class="mobile-filter-status"><span>{{filter==='archive'?'已移除物品':filter==='upcoming'?'即将过期':filter==='expired'?'已过期':filter==='low'?'库存不足':filter==='due'?'到期提醒':'全部物品'}}<template v-if="filterDescription"> · {{filterDescription}}</template></span><button class="button secondary compact" :disabled="busy||(!selecting&&!filtered.length)" @click="selecting?leaveSelection():selecting=true">{{selecting?'退出选择':'批量选择'}}</button></div>
+  <Transition name="panel">
+   <Modal v-if="showFilters" title="筛选和保存视图" @close="showFilters=false">
+    <div class="mobile-filters form-grid">
+     <label><span>范围</span><select v-model="pendingFilters.scope">
+      <option v-for="(name,key) in scopeNames" :key="key" :value="key">{{name}}</option>
+     </select></label>
+     <label v-for="field in filterFields" :key="field"><span>{{filterLabels[field]}}</span>
+      <select :name="field+'-filter'" v-model="pendingFilters.fields[field]">
+       <option value="">全部</option>
+       <option v-if="['location','category','state'].includes(field)" :value="emptyOption">未填写{{filterLabels[field]}}</option>
+       <option v-for="m in options(field)" :key="m.id">{{m.value}}</option>
+      </select>
+     </label>
+    </div>
+    <RouterLink class="button secondary filter-calendar-link" :to="{path:'/reminders',query:{view:'calendar'}}" @click="showFilters=false"><CalendarClock :size="17" aria-hidden="true"/>物品日历</RouterLink>
+    <footer>
+     <button class="button secondary" @click="requestSaveView">保存视图</button>
+     <button class="button secondary" @click="clearPendingFilters">清除筛选</button>
+     <button class="button primary" @click="applyFilters">查看 {{pendingCount}} 条记录</button>
+    </footer>
+   </Modal>
+  </Transition>
+  <div v-if="activeFilters.length||extraScope" class="active-filter-chips" aria-label="已选筛选条件">
+   <button v-if="extraScope" type="button" aria-label="清除到期范围" @click="filter='all'">{{scopeNames[filter]}}<X :size="14" aria-hidden="true"/></button><button v-for="([field,value]) in activeFilters" :key="field" type="button" :aria-label="`清除${filterLabels[field as keyof typeof filterLabels]}筛选`" @click="clearFilter(field)"><span>{{filterLabels[field as keyof typeof filterLabels]}}：{{typeof value==='string'?value:'未填写'}}</span><X :size="14" aria-hidden="true"/></button><button type="button" class="clear-filters" @click="resetFilters">清除全部</button></div>
   <div v-if="savedViews.length" class="saved-views"><label class="select-field"><span class="sr-only">常用视图</span><select name="saved-view" v-model="chosenView" @change="applySavedView(chosenView)"><option value="">常用视图</option><option v-for="view in savedViews" :key="view.name" :value="view.name">{{view.name}}</option></select></label><button v-if="chosenView" class="icon-button subtle" aria-label="删除所选常用视图" @click="deleteView"><Trash2 :size="17" aria-hidden="true"/></button></div>
   <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
   <section v-if="filter==='archive'" class="archive-heading"><span class="archive-emblem"><Archive :size="24" aria-hidden="true"/></span><div><h2>已移除的物品</h2><p>暂时收起，记录还在。需要时可恢复到家中物品。</p></div><strong>{{inventory.archived.length}} <small>条移除</small></strong></section>
   <p class="list-count" role="status" aria-live="polite">{{filtered.length}} 条记录<span v-if="filter==='archive'"> · 已移除</span><span v-if="searchQuery"> · 搜索“{{query.trim()}}”</span></p>
-  <section v-if="filtered.length&&viewMode==='card'" class="item-grid" :class="{'archive-list':filter==='archive'}" :aria-label="filter==='archive'?'已移除物品清单':'物品清单'"><article v-for="item in visibleItems" :key="item.id" v-memo="[item,busy,dailyCostCategories.has(item.category),selecting,selected.has(item.id)]" class="item-card" :class="{'item-selected':selected.has(item.id),'item-with-photo':Boolean(item.photo_hash),'item-selectable':selecting}" :data-item-id="item.id"><label v-if="selecting" class="item-select"><input type="checkbox" :checked="selected.has(item.id)" :disabled="busy" :aria-label="`选择${item.name}`" @change="toggleSelection(item.id)"/><span>选择物品</span></label><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name"/><div class="item-card-top"><span class="item-kind" :class="{'category-empty':!item.category||item.category==='未分类'}"><component :is="categoryIcons[item.category] || Package" :size="15" aria-hidden="true"/>{{item.category||'未分类'}}</span><span v-if="!item.archived_at&&item.attention" class="status-badge" :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span></div><span v-if="item.archived_at" class="archived-stamp">已移除 · {{item.archived_at.slice(0,16).replace('T',' ')}}</span><h2 :title="item.name"><RouterLink class="item-title-button" :aria-label="`查看${item.name}详情`" :to="detailRoute(item)" @click="rememberListScroll">{{item.name}}</RouterLink></h2><p class="item-location"><MapPin :size="16" aria-hidden="true"/>{{item.location||'未填写位置'}}</p><p class="item-quantity"><strong>{{item.quantity}}</strong> {{item.unit}} <span v-if="item.low_stock&&!item.archived_at" class="low-stock">需要补充</span></p><p v-if="item.due_date&&!item.archived_at" class="item-expiry">{{item.due_date}} 到期</p><p v-if="item.purchased_date" class="item-expiry">购买于 {{item.purchased_date}}</p><div v-if="item.tags.length||item.brand||item.state||item.season" class="tag-row"><span v-if="item.state">{{item.state}}</span><span v-if="item.brand">{{item.brand}}</span><span v-if="item.season">{{item.season}}</span><span v-for="t in item.tags" :key="t">#{{t}}</span></div><p v-if="item.daily_cost!==null&&dailyCostCategories.has(item.category)" class="muted small">购买总价 ¥{{item.price}} · 日均 ¥{{item.daily_cost}}</p><details v-if="item.note" class="item-note"><summary>备注与来源</summary><p>{{item.note}}</p></details><div class="item-actions"><template v-if="!item.archived_at"><button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)"><Pencil :size="16" aria-hidden="true"/>编辑</button><button class="button secondary compact" :disabled="busy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button><button class="button secondary compact" :disabled="busy||uiBusy" :aria-label="`补货${item.name}`" @click="quantityTarget={item,mode:'restock'}">补货</button><button class="icon-button subtle" :disabled="busy" :aria-label="`移除${item.name}`" title="移除" @click="requestAction(item,'archive')"><Archive :size="17" aria-hidden="true"/></button></template><template v-else><button class="button secondary" :disabled="busy" @click="quickAction(item,'restore')"><RotateCcw :size="16" aria-hidden="true"/>恢复</button><button class="icon-button" :disabled="busy" :aria-label="`永久删除${item.name}`" @click="requestAction(item,'delete')"><Trash2 :size="17" aria-hidden="true"/></button></template><button class="icon-button subtle" :aria-label="`查看${item.name}的历史`" title="变更历史" @click="showHistory(item)"><History :size="17" aria-hidden="true"/></button></div></article></section>
-  <section v-else-if="filtered.length" class="compact-inventory" :aria-label="filter==='archive'?'已移除物品清单':'物品清单'"><article v-for="item in visibleItems" :key="item.id" class="compact-item" :class="{'item-selected':selected.has(item.id)}" :data-item-id="item.id"><div class="compact-item-head"><label v-if="selecting" class="compact-select"><input type="checkbox" :checked="selected.has(item.id)" :disabled="busy" :aria-label="`选择${item.name}`" @change="toggleSelection(item.id)"/></label><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name"/><span v-else class="compact-photo-placeholder"><component :is="categoryIcons[item.category]||Package" :size="23" aria-hidden="true"/></span><div class="compact-item-title"><h2><RouterLink class="item-title-button" :aria-label="`查看${item.name}详情`" :to="detailRoute(item)" @click="rememberListScroll">{{item.name}}</RouterLink></h2><template v-if="isAndroid"><small>{{item.category||'未分类'}} · {{item.quantity}} {{item.unit}}</small><small>{{item.location||'未填写位置'}}</small></template><small v-else>{{item.location||'未填写位置'}} · {{item.category||'未分类'}}</small><small v-if="isAndroid&&(item.due_date||item.purchased_date)">{{item.due_date?'到期 '+item.due_date:'购买 '+item.purchased_date}}</small><span v-if="isAndroid&&item.attention&&!item.archived_at" class="status-badge" :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span><small v-if="item.archived_at"><template v-if="item.archived_at"> · 已移除</template></small></div><span class="compact-quantity"><strong>{{item.quantity}}</strong> {{item.unit}}<small v-if="item.low_stock&&!item.archived_at">需要补充</small></span></div><div v-if="!item.archived_at" class="compact-quick-actions"><button class="button secondary compact" :disabled="busy||uiBusy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button><button class="button secondary compact" :disabled="busy||uiBusy" :aria-label="`补货${item.name}`" @click="quantityTarget={item,mode:'restock'}"><Plus :size="16" aria-hidden="true"/>补货</button></div><details class="compact-details"><summary>更多信息与操作<span v-if="item.attention&&!item.archived_at"> · {{daysText(item.days_left)}}</span></summary><div class="compact-detail-grid"><p v-if="item.due_date">到期：{{item.due_date}} · {{item.reminder_time}} 提醒</p><p v-if="item.purchased_date">购买：{{item.purchased_date}}</p><p v-if="item.archived_at">移除日期：{{archiveDate(item.archived_at)}}</p><p v-if="item.min_quantity!==null">库存下限：{{item.min_quantity}} {{item.unit}}</p><p v-if="item.price!==null">购买总价：¥{{item.price}}</p><p v-if="item.daily_cost!==null&&dailyCostCategories.has(item.category)">日均：¥{{item.daily_cost}}</p><p v-if="item.shelf_life_days!==null">保质期：{{item.shelf_life_days}} 天</p><p v-if="item.brand">品牌：{{item.brand}}</p><p v-if="item.state">状态：{{item.state}}</p><p v-if="item.season">季节：{{item.season}}</p></div><div v-if="item.tags.length" class="tag-row"><span v-for="t in item.tags" :key="t">#{{t}}</span></div><p v-if="item.note" class="compact-note">{{item.note}}</p><div class="item-actions"><button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)">编辑</button><template v-if="!item.archived_at"><button class="button secondary compact" :disabled="busy||item.quantity<=0" @click="startConsume(item)">用掉</button><button class="button secondary compact" :disabled="busy||uiBusy" @click="quantityTarget={item,mode:'restock'}">补货</button><button class="button secondary compact" :disabled="busy" @click="requestAction(item,'archive')">移除</button></template><template v-else><button class="button secondary compact" :disabled="busy" @click="quickAction(item,'restore')">恢复</button><button class="button danger-quiet compact" :disabled="busy" @click="requestAction(item,'delete')">永久删除</button></template><button class="button secondary compact" @click="showHistory(item)">变更历史</button></div></details></article></section>
+  <section v-if="filtered.length&&viewMode==='card'" v-state-motion.local.subtle="filter+':'+page+':'+sortChoice" class="item-grid" :class="{'archive-list':filter==='archive'}" :aria-label="filter==='archive'?'已移除物品清单':'物品清单'"><article v-for="item in visibleItems" :key="item.id" v-memo="[item,busy,uiBusy,dailyCostCategories.has(item.category),selecting,selected.has(item.id),route.fullPath]" class="item-card" :class="{'item-selected':selected.has(item.id),'item-with-photo':Boolean(item.photo_hash),'item-selectable':selecting}" :data-item-id="item.id"><label v-if="selecting" class="item-select"><input type="checkbox" :checked="selected.has(item.id)" :disabled="busy" :aria-label="`选择${item.name}`" @change="toggleSelection(item.id)"/><span>选择物品</span></label><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name"/><div class="item-card-top"><span class="item-kind" :class="{'category-empty':!item.category||item.category==='未分类'}"><component :is="categoryIcons[item.category] || Package" :size="15" aria-hidden="true"/>{{item.category||'未分类'}}</span><span v-if="!item.archived_at&&item.attention" class="status-badge" :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span></div><span v-if="item.archived_at" class="archived-stamp">已移除 · {{item.archived_at.slice(0,16).replace('T',' ')}}</span><h2 :title="item.name"><RouterLink class="item-title-button" :aria-label="`查看${item.name}详情`" :to="detailRoute(item)" @click="rememberListScroll">{{item.name}}</RouterLink></h2><p class="item-location"><MapPin :size="16" aria-hidden="true"/>{{item.location||'未填写位置'}}</p><p class="item-quantity"><strong>{{item.quantity}}</strong> {{item.unit}} <span v-if="item.low_stock&&!item.archived_at" class="low-stock">需要补充</span></p><p v-if="item.due_date&&!item.archived_at" class="item-expiry">{{item.due_date}} 到期</p><p v-if="item.purchased_date" class="item-expiry">购买于 {{item.purchased_date}}</p><div v-if="item.tags.length||item.brand||item.state||item.season" class="tag-row"><span v-if="item.state">{{item.state}}</span><span v-if="item.brand">{{item.brand}}</span><span v-if="item.season">{{item.season}}</span><span v-for="t in item.tags" :key="t">#{{t}}</span></div><p v-if="item.daily_cost!==null&&dailyCostCategories.has(item.category)" class="muted small">购买总价 ¥{{item.price}} · 日均 ¥{{item.daily_cost}}</p><details v-if="item.note" class="item-note"><summary>备注与来源</summary><p>{{item.note}}</p></details><div class="item-actions"><template v-if="!item.archived_at"><button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)"><Pencil :size="16" aria-hidden="true"/>编辑</button><button class="button secondary compact" :disabled="busy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button><button class="button secondary compact" :disabled="busy||uiBusy" :aria-label="`补货${item.name}`" @click="quantityTarget={item,mode:'restock'}">补货</button><button class="icon-button subtle" :disabled="busy" :aria-label="`移除${item.name}`" title="移除" @click="requestAction(item,'archive')"><Archive :size="17" aria-hidden="true"/></button></template><template v-else><button class="button secondary" :disabled="busy" @click="quickAction(item,'restore')"><RotateCcw :size="16" aria-hidden="true"/>恢复</button><button class="icon-button" :disabled="busy" :aria-label="`永久删除${item.name}`" @click="requestAction(item,'delete')"><Trash2 :size="17" aria-hidden="true"/></button></template><button class="icon-button subtle" :aria-label="`查看${item.name}的历史`" title="变更历史" @click="showHistory(item)"><History :size="17" aria-hidden="true"/></button></div></article></section>
+  <section v-else-if="filtered.length" v-state-motion.local.subtle="filter+':'+page+':'+sortChoice" class="compact-inventory" :aria-label="filter==='archive'?'已移除物品清单':'物品清单'">
+   <article v-for="item in visibleItems" :key="item.id" class="compact-item"
+    v-memo="[item,detailId===item.id,busy,uiBusy,selecting,selected.has(item.id),dailyCostCategories.has(item.category),route.fullPath]" :class="{'item-selected':selected.has(item.id),'is-current':detailId===item.id,'is-archived':item.archived_at}" :data-item-id="item.id">
+    <div class="compact-item-head">
+     <label v-if="selecting" class="compact-select"><input type="checkbox" :checked="selected.has(item.id)" :disabled="busy" :aria-label="`选择${item.name}`" @change="toggleSelection(item.id)"/></label>
+     <ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name"/>
+     <ItemGlyph v-else :category="item.category"/>
+     <div class="compact-item-title">
+      <h2><RouterLink class="item-title-button" :aria-label="`查看${item.name}详情`" :to="detailRoute(item)" @click="rememberListScroll">{{item.name}}</RouterLink></h2>
+      <small>{{item.location||'未填写位置'}} · {{item.category||'未分类'}}</small>
+      <span v-if="item.attention&&!item.archived_at" class="stock-expiry status-badge"
+       :class="item.days_left!==null&&item.days_left<0?'status-overdue':'status-today'">{{daysText(item.days_left)}}</span>
+      <small v-if="item.archived_at">已移除</small>
+     </div>
+     <span class="compact-quantity"><strong>{{item.quantity}}</strong> {{item.unit}}<small v-if="item.low_stock&&!item.archived_at">需要补充</small></span>
+    </div>
+    <div v-if="!item.archived_at" class="compact-quick-actions">
+     <button class="button secondary compact" :disabled="busy||uiBusy||item.quantity<=0" :aria-label="`用掉${item.name}`" @click="startConsume(item)"><Minus :size="16" aria-hidden="true"/>用掉</button>
+     <button class="button secondary compact" :disabled="busy||uiBusy" :aria-label="`补货${item.name}`" @click="quantityTarget={item,mode:'restock'}"><Plus :size="16" aria-hidden="true"/>补货</button>
+    </div>
+    <details class="compact-details">
+     <summary :aria-label="'更多信息与操作：'+item.name" title="更多信息与操作"><span>更多</span><ChevronDown :size="19" aria-hidden="true"/></summary>
+     <div class="compact-detail-grid">
+      <p v-if="item.due_date">到期：{{item.due_date}} · {{item.reminder_time}} 提醒</p>
+      <p v-if="item.purchased_date">购买：{{item.purchased_date}}</p>
+      <p v-if="item.archived_at">移除日期：{{archiveDate(item.archived_at)}}</p>
+      <p v-if="item.min_quantity!==null">库存下限：{{item.min_quantity}} {{item.unit}}</p>
+      <p v-if="item.price!==null">购买总价：¥{{item.price}}</p>
+      <p v-if="item.daily_cost!==null&&dailyCostCategories.has(item.category)">日均：¥{{item.daily_cost}}</p>
+      <p v-if="item.shelf_life_days!==null">保质期：{{item.shelf_life_days}} 天</p>
+      <p v-if="item.brand">品牌：{{item.brand}}</p>
+      <p v-if="item.state">状态：{{item.state}}</p>
+      <p v-if="item.season">季节：{{item.season}}</p>
+     </div>
+     <div v-if="item.tags.length" class="tag-row">
+      <span v-for="t in item.tags" :key="t">#{{t}}</span>
+     </div>
+     <p v-if="item.note" class="compact-note">{{item.note}}</p>
+     <div class="item-actions">
+      <button class="button secondary compact" :disabled="busy" :aria-label="`编辑${item.name}`" @click="openForm(item)">编辑</button>
+      <template v-if="!item.archived_at">
+       <button class="button secondary compact" :disabled="busy" @click="requestAction(item,'archive')">移除</button>
+      </template>
+      <template v-else>
+       <button class="button secondary compact" :disabled="busy" @click="quickAction(item,'restore')">恢复</button>
+       <button class="button danger-quiet compact" :disabled="busy" @click="requestAction(item,'delete')">永久删除</button>
+      </template>
+      <button class="button secondary compact" @click="showHistory(item)">变更历史</button>
+     </div>
+    </details>
+   </article>
+   </section>
   <div v-else-if="filter==='archive'" class="empty-state archive-empty"><span class="empty-icon"><Archive :size="26" aria-hidden="true"/></span><h2>{{inventory.archived.length?'没有符合条件的移除':'这里还没有已移除物品'}}</h2><p>{{inventory.archived.length?'试试其他关键词或清除筛选。':'暂时不用的物品可以移除，之后仍能恢复和查看记录。'}}</p><button class="button secondary" @click="resetFilters">返回家中物品</button></div>
   <div v-else-if="state.items.length" class="empty-state"><span class="empty-icon"><Boxes :size="26" aria-hidden="true"/></span><h2>没有符合条件的物品</h2><p>试试其他名称、位置或分类，也可以清除筛选查看全部物品。</p><button class="button secondary" @click="resetFilters">清除筛选</button></div>
   <IllustratedEmpty v-else :art="storageArt" title="先登记家里的一件物品" description="从常用的物品开始，写下名称、位置和数量就够了。">
@@ -376,7 +559,7 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
 .inventory-display-actions,.inventory-extra-actions{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
 .inventory-extra-actions{margin-left:auto}
 .inventory-toolbar .button{min-height:44px;white-space:normal;overflow-wrap:anywhere}
- .inventory-search-bar{align-items:center;gap:8px}
+ .inventory-search-bar{align-items:center;gap:8px;margin-top:0}
  .inventory-search-bar .search-field{flex:1 1 220px;min-width:0;min-height:44px}
  .inventory-search-bar .select-field{flex:0 1 136px;min-width:0;margin:0}
  .inventory-search-bar .select-field select{width:100%}
@@ -389,13 +572,19 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
   .toolbar.inventory-search-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;margin:0 0 10px}
   .toolbar.inventory-search-bar>.select-field{display:none}
   .toolbar.inventory-search-bar>.button{min-height:44px;padding:7px 9px;white-space:nowrap;font-size:13px}
-  .inventory-workspace .summary-card{display:flex;flex-direction:row;justify-content:center;min-height:46px!important;gap:4px;padding:5px 3px}
-  .inventory-workspace .summary-card strong{font-size:15px}
-  .inventory-workspace .summary-label{font-size:11px}
+  .inventory-workspace .summary-card{justify-content:center;padding:5px 2px}
   .inventory-toolbar[aria-label]{display:flex;align-items:center;gap:6px;margin:8px 0;flex-wrap:wrap}
   .inventory-sort-field{width:auto;flex:1 1 108px}
   .inventory-display-actions{flex:1 1 auto;flex-wrap:nowrap;align-items:stretch;justify-content:flex-end;gap:5px}
-  .inventory-display-actions :deep(.inventory-view-choice select){font-size:13px;padding-left:28px;padding-right:18px}
+  .inventory-display-actions :deep(.inventory-view-choice select){font-size:13px;padding:8px 23px 8px 32px;min-height:44px}
+  .inventory-display-actions :deep(.view-choice-icon){left:9px}
+  .inventory-display-actions :deep(.view-choice-arrow){right:5px}
+  .inventory-sort-field select{font-size:13px;padding-inline:9px}
+  .inventory-display-actions{min-width:176px}
+  .inventory-workspace .summary-grid{gap:5px}
+  .inventory-workspace .summary-card{flex-direction:column;gap:3px;min-height:58px!important}
+  .inventory-workspace .summary-label{font-size:12px}
+  .inventory-workspace .summary-card strong{font-size:18px}
   .inventory-display-actions .inventory-select-trigger{white-space:nowrap;flex-shrink:0}
   .inventory-display-actions .button{font-size:13px;padding:8px}
   .inventory-calendar-link{display:none}
@@ -406,4 +595,77 @@ function resetFilters(){emptyFields.value=new Set();forgetInventoryView(route.fu
 @media(max-width:420px){.item-pagination>div{width:100%;justify-content:space-between}}
 </style>
 
-<style scoped>.compact-quick-actions{display:flex;gap:8px;margin-top:10px}.compact-quick-actions .button{min-width:84px}</style>
+<style scoped>
+.compact-inventory {
+ container-type: inline-size;
+ border: 1px solid var(--line);
+ box-shadow: var(--shadow-soft);
+}
+.compact-item {
+ position: relative;
+ display: grid;
+ grid-template-columns: minmax(0, 1fr) auto;
+ align-items: center;
+ gap: 0 18px;
+ padding: 12px 18px;
+ min-height: 82px;
+ transition: background-color var(--motion-fast);
+}
+@media(min-width: 900px) {
+ .compact-item { content-visibility: auto; contain-intrinsic-block-size: auto 57px; }
+}
+.compact-item.is-current { box-shadow: inset 4px 0 var(--accent); background: var(--accent-soft); }
+.compact-item-head { min-height: 54px; }
+.compact-item-title { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
+.compact-item-title h2 { font-size: 16px; grid-column: 1; }
+.compact-item-title small { grid-column: 1; font-size: 13px; }
+.compact-item-title .item-title-button { min-height: auto; line-height: 1.55; }
+.compact-item-title .item-title-button::before { content: ""; position: absolute; inset: 0; }
+.compact-item-title { position: relative; }
+.stock-expiry { grid-column: 2; grid-row: 1/3; margin-left: 8px; }
+.compact-quantity { min-width: 65px; max-width: 25%; white-space: normal; overflow-wrap: anywhere; }
+.compact-quantity small { font-weight: 650; }
+.compact-quick-actions { display: flex; gap: 8px; }
+.compact-quick-actions .button { min-width: 80px; }
+.compact-quick-actions .button:last-child { color: var(--accent-strong); background: var(--accent-soft); border-color: transparent; }
+.compact-quick-actions .button:last-child:hover { border-color: var(--accent); }
+.compact-quick-actions,.is-archived .compact-item-head { margin-right: 40px; }
+.is-archived .compact-item-head { grid-column: 1/-1; }
+.compact-details { grid-column: 1/-1; min-width: 0; }
+.compact-details > summary {
+ position: absolute; right: 8px; top: 18px;
+ display: flex; align-items: center; justify-content: center;
+ width: 44px; min-height: 44px; padding: 0; border-radius: 24px;
+ list-style: none; font-size: 13px;
+}
+.compact-details > summary::-webkit-details-marker { display: none; }
+.compact-details > summary:hover { color: var(--accent-strong); background: var(--surface-muted); }
+.compact-details > summary svg { transition: transform var(--motion-local) var(--motion-ease); }
+.compact-details > summary span { display: none; }
+.compact-details[open] > summary svg { transform: rotate(180deg); }
+.compact-details[open] { margin-top: 10px; padding: 12px; border-radius: var(--field-radius); background: var(--surface-muted); overflow-wrap: anywhere; }
+.compact-detail-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,190px),1fr)); }
+/* A stacked fallback also covers pre-container-query WebViews. */
+@supports not (container-type: inline-size) {
+ .compact-item { display:block; padding:12px; }
+ .compact-item-head { margin-right:40px; }
+ .compact-item-title { display:block; }
+ .compact-quick-actions { margin:6px 0 0; justify-content:flex-end; }
+}
+@container (max-width: 630px) {
+ .compact-item { grid-template-columns: minmax(0,1fr); padding: 12px; --glyph-size: 40px; }
+ .compact-item-head { gap: 9px; }
+ .compact-item-title { display: block; }
+ .compact-item-title h2 { font-size: 15px; }
+ .compact-item-title small { font-size: 12px; }
+ .stock-expiry { margin: 4px 0 0; }
+ .compact-quick-actions { margin: 8px 0 0; justify-content: flex-end; gap: 6px; }
+ .compact-quick-actions .button { min-width: 74px; }
+ .compact-item:not(.is-archived) .compact-details { position: relative; }
+ .compact-item:not(.is-archived) .compact-details > summary {
+  top: -44px; left: -4px; width: 70px; margin: 0;
+ }
+ .compact-item:not(.is-archived) summary span { display: inline; }
+ .compact-item:not(.is-archived) .compact-details[open] > summary { top: -54px; }
+}
+</style>

@@ -43,7 +43,7 @@ import {confirmAction} from '../lib/confirm'
 import homeOrganizer from '../assets/home-tray-line-art.webp'
 import setupArt from '../assets/home-shelf-line-art.webp'
 import welcomeArt from '../assets/assistant-basket.webp'
-import pantryCover from '../assets/pantry-cover.svg'
+import LocalFinder from '../components/LocalFinder.vue'
 import attachmentArt from '../assets/assistant-attachments.webp'
 
 const props=withDefaults(defineProps<{mode?:AiMode;androidWorkspace?:boolean}>(),{mode:'daily'})
@@ -253,7 +253,7 @@ function requestComposerFocus(){wantsComposerFocus.value=true}
 watch([wantsComposerFocus,loading,canSend],async([requested,isLoading,enabled])=>{
  if(!requested||isLoading)return
  await nextTick()
- const target=enabled?composer.value:pageElement.value?.querySelector<HTMLElement>('[data-assistant-connect],.ai-model-toggle')
+ const target=enabled?composer.value:pageElement.value?.querySelector<HTMLElement>('[data-assistant-connect],.ai-model-toggle,[name=local-search]')
  if(target){target.focus({preventScroll:true});wantsComposerFocus.value=false}
 },{flush:'post'})
 let initialized=false
@@ -414,6 +414,7 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
  <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
   <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
+  <LocalFinder v-else-if="!isAndroid&&support&&!support.available" :message="support.message"/>
   <div v-else-if="support&&!support.available" class="ai-availability" role="status">
    <AlertCircle v-if="isAndroid" :size="23" aria-hidden="true"/>
    <div>
@@ -421,7 +422,7 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
     <RouterLink class="button primary" to="/items">打开物品</RouterLink>
     <RouterLink class="button secondary" to="/settings?section=data">文件导入<ArrowUpRight :size="16" aria-hidden="true"/></RouterLink>
    </div>
-   <img class="ai-availability-image" :src="isAndroid?homeOrganizer:pantryCover" width="960" height="640" alt="" decoding="async"/>
+   <img class="ai-availability-image" :src="homeOrganizer" width="960" height="640" alt="" decoding="async"/>
   </div>
   <div v-if="!loading&&support?.available" class="ai-workspace">
    <aside v-if="!androidChat" ref="historyPanel" id="ai-history-panel" class="ai-history" :class="{'is-open':historyOpen}" aria-label="本机对话" @keydown.esc.stop="closeHistory">

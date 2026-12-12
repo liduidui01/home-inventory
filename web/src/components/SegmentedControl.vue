@@ -10,13 +10,14 @@ const index = computed(() => props.options.findIndex(option => option.value === 
 
 function move(event: KeyboardEvent) {
   const offset = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-  if (!offset) return
+  if ((!offset && event.key !== 'Home' && event.key !== 'End') || event.altKey || event.metaKey || event.ctrlKey) return
   const group = event.currentTarget as HTMLElement
   const buttons = Array.from(group.querySelectorAll('button'))
   const current = buttons.indexOf(event.target as HTMLButtonElement)
   if (current < 0) return
   event.preventDefault()
-  const next = (current + buttons.length + offset) % buttons.length
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    (current + buttons.length + offset) % buttons.length
   model.value = props.options[next]!.value
   buttons[next]?.focus()
 }

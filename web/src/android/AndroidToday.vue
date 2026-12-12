@@ -7,9 +7,11 @@ import {monthCells,monthMove,validDate} from '../lib/calendar'
 import {confirmAction} from '../lib/confirm'
 import {getUiContext,runUiAction,uiBusy,uiError,uiPending,uiMessage,uiReceipt,undoUiAction} from '../lib/ui-actions'
 import Modal from '../components/Modal.vue'
+import {vCalendarSwipe} from '../lib/calendar-swipe'
 import {vStateMotion} from '../lib/state-motion'
 import {changeCompletion,compareReminders,moveReminder,type CompletionRecord} from '../lib/reminders'
 import {useTaskReorder} from '../lib/task-reorder'
+import ItemGlyph from '../components/ItemGlyph.vue'
 import QuantitySheet from '../components/QuantitySheet.vue'
 import ReminderCompletionEditor from '../components/ReminderCompletionEditor.vue'
 import reminderArt from '../assets/reminder-clock-line-art.webp'
@@ -328,7 +330,8 @@ function purchase(amount:number){
    </div>
    <div v-if="!calendarOpen" class="android-week-line">
     <button type="button" class="android-icon" aria-label="上一周" @click="moveWeek(-1)"><ChevronLeft :size="17"/></button>
-    <div v-state-motion.local="week[0]" class="android-week">
+    <div v-calendar-swipe="moveWeek" v-state-motion.local="week[0]" class="android-week date-swipe"
+     :style="{'--chosen-day':week.indexOf(selected)}">
      <button v-for="date in week" :key="date" type="button" :class="{chosen:date===selected,today:date===today}" :aria-pressed="date===selected" :aria-label="date+' '+weekday(date)" @click="pickDate(date)">
       <small>{{weekday(date).slice(1)}}</small><b>{{Number(date.slice(8))}}</b><i :class="{marked:marked.has(date)}" aria-hidden="true"/>
      </button>
@@ -345,7 +348,7 @@ function purchase(amount:number){
      <label>年份 <input v-model.number="yearInput" type="number" min="1" max="9999" inputmode="numeric"/></label>
      <div><button v-for="n in 12" :key="n" type="button" class="android-pill" :disabled="!Number.isInteger(yearInput)||yearInput<1||yearInput>9999" @click="jumpMonth(n)">{{n}} 月</button></div>
     </div>
-    <div v-else v-state-motion.local="month" class="android-month-grid motion-reveal">
+    <div v-else v-calendar-swipe="changeMonth" v-state-motion.local="month" class="android-month-grid date-swipe motion-reveal">
      <span v-for="header in headers" :key="header" class="weekday">{{header}}</span>
      <template v-for="(date,index) in monthDays" :key="date||'blank-'+index">
       <button v-if="date" type="button" :class="{chosen:date===selected,today:date===today}" :aria-pressed="date===selected" :aria-label="date+(marked.has(date)?' 有记录':'')" @click="pickDate(date);calendarOpen=false">
@@ -389,6 +392,7 @@ function purchase(amount:number){
      <section v-if="group.attention.length" class="android-group">
       <h3>库存提醒</h3>
       <div v-for="item in group.attention" :key="item.id" class="android-row">
+       <ItemGlyph :category="item.category" style="--glyph-size:36px"/>
        <RouterLink :to="itemLink(item.id)" class="android-row-copy"><strong>{{item.name}}</strong><small>{{[dueLabel(item,group.date),item.location,'剩 '+item.quantity+' '+item.unit].filter(Boolean).join(' · ')}}</small></RouterLink>
        <button v-if="group.date===today&&item.low_stock" type="button" class="android-pill" :disabled="uiBusy||!!uiPending" @click="quantity=item">补货</button>
        <ChevronRight v-else :size="16" aria-hidden="true"/>

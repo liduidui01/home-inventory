@@ -93,13 +93,6 @@ const setup = `
   if (path.startsWith('/api/v1/items/') && path.endsWith('/history')) return json([]);
   return json({ error: '此操作需要完整应用。' }, 404);
  };
- const showPreviewLabel = new MutationObserver(() => {
-  const note = document.querySelector('.demo-note');
-  if (!note) return;
-  note.textContent = '本地预览 · 只读演示数据';
-  showPreviewLabel.disconnect();
- });
- showPreviewLabel.observe(document.documentElement, { childList: true, subtree: true });
 })();
 `
 

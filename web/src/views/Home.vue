@@ -1,15 +1,20 @@
 <script setup lang="ts">
+import {hasAssistantHost} from '../platform'
 import { computed, ref, onMounted } from 'vue'
-import { MessageSquareText, MapPin, ChevronRight, Package, Pencil, Tags, Layers3 } from 'lucide-vue-next'
+import { CalendarDays, MessageSquareText, MapPin, ChevronRight, Package, Pencil, Tags, Layers3 } from 'lucide-vue-next'
 import { state, currentMember } from '../store'
-import ItemPhoto from '../components/ItemPhoto.vue'
+import RecentItems from '../components/RecentItems.vue'
 import PageControls from '../components/PageControls.vue'
 import InventoryTile from '../components/InventoryTile.vue'
-import HouseholdIcon from '../components/HouseholdIcon.vue'
+import CottageBanner from '../components/CottageBanner.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import {familyDrafts} from '../lib/drafts'
 import {getUiContext} from '../lib/ui-actions'
-import homeOrganizer from '../assets/pantry-cover.svg'
+import { vStateMotion } from '../lib/state-motion'
+const todayLabel=computed(()=>{
+ const date=state.value.today?new Date(state.value.today+'T12:00:00'):new Date()
+ return date.toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})
+})
 const groupBy=ref<'location'|'category'|'state'>('location')
 const groupPage=ref(1),drafts=ref<Awaited<ReturnType<typeof familyDrafts>>>([])
 const recent=computed(()=>active.value.slice(0,5))
@@ -44,14 +49,11 @@ const groups=computed(()=>{
 </script>
 <template>
  <section class="mobile-home">
-  <header class="home-welcome">
-   <div class="home-welcome-copy">
-    <p>{{new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric',weekday:'long'})}} · {{currentMember}}</p>
-    <h2>在库 <b>{{active.length}}</b> 条物品</h2>
-    <RouterLink class="overview-link button primary" to="/items">查看物品<ChevronRight :size="16" aria-hidden="true"/></RouterLink>
-   </div>
-   <img :src="homeOrganizer" alt="" width="960" height="640" decoding="async"/>
-  </header>
+  <CottageBanner>
+   <p><CalendarDays :size="16" aria-hidden="true"/>{{todayLabel}} · {{currentMember}}</p>
+   <h2>在库 <b>{{active.length}}</b> 条物品</h2>
+   <RouterLink class="overview-link button primary" to="/items">查看物品<ChevronRight :size="17" aria-hidden="true"/></RouterLink>
+  </CottageBanner>
   <section class="home-shortcuts" aria-label="需要留意的物品">
    <InventoryTile v-for="s in shortcuts" :key="s.scope" :data-scope="s.scope" :icon="s.icon"
     :label="s.label" :tone="s.tone" :count="s.count" :to="{path:'/items',query:{scope:s.scope}}"/>
@@ -60,14 +62,21 @@ const groups=computed(()=>{
   <section class="overview-panel overview-tasks">
    <div class="overview-heading"><h2>近期家庭待办</h2><RouterLink to="/reminders">全部待办<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div>
    <RouterLink v-for="task in tasks" :key="task.id" class="overview-task" :to="{path:'/reminders',query:{focus:task.id}}">
-    <HouseholdIcon name="expiry" :size="20"/><span><strong>{{task.name}}</strong><small>{{(task.days_left??0)<0?'已逾期':task.days_left===0?'今天':'接下来'}} · {{task.due_date}}</small></span><ChevronRight :size="17" aria-hidden="true"/>
+    <time :datetime="task.due_date" :data-tone="(task.days_left??0)<0?'red':task.days_left===0?'yellow':'blue'">
+     <small>{{Number(task.due_date.slice(5,7))}} 月</small>{{Number(task.due_date.slice(8))}}
+    </time>
+    <span><strong>{{task.name}}</strong><small>{{(task.days_left??0)<0?'已逾期 '+Math.abs(task.days_left!)+' 天':task.days_left===0?'今天':task.days_left===1?'明天':task.days_left+' 天后'}}<template v-if="task.reminder_time"> · {{task.reminder_time}}</template></small></span>
+    <ChevronRight :size="17" aria-hidden="true"/>
    </RouterLink>
    <p v-if="!tasks.length" class="overview-empty">近期没有待处理的家庭待办。</p>
-   <RouterLink class="overview-assistant" :to="{path:'/assistant',query:{prompt:'帮我看看最近有哪些到期物品、库存不足和家庭待办需要处理。'}}">
+   <RouterLink v-if="hasAssistantHost" class="overview-assistant" :to="{path:'/assistant',query:{prompt:'帮我看看最近有哪些到期物品、库存不足和家庭待办需要处理。'}}">
     <MessageSquareText :size="18" aria-hidden="true"/>用助手梳理近期待办<ChevronRight :size="16" aria-hidden="true"/>
    </RouterLink>
+   <RouterLink v-else class="overview-assistant" to="/reminders?view=calendar">
+    <CalendarDays :size="18" aria-hidden="true"/>在日历中查看待办<ChevronRight :size="16" aria-hidden="true"/>
+   </RouterLink>
   </section>
-  <section v-if="recent.length" class="overview-recent"><div class="overview-heading"><h2>最近的物品</h2><RouterLink to="/items">查看全部<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div><div class="recent-grid"><RouterLink v-for="item in recent" :key="item.id" class="recent-item" :to="'/items/'+item.id"><span class="recent-image"><ItemPhoto v-if="item.photo_hash" :id="item.id" :hash="item.photo_hash" :name="item.name" thumbnail/><HouseholdIcon v-else name="items" :size="20"/></span><strong>{{item.name}}</strong><small>{{item.location||'未填写位置'}}</small><span class="recent-quantity">{{item.quantity}} {{item.unit}}</span></RouterLink></div></section>
+  <section v-if="recent.length" class="overview-recent"><div class="overview-heading"><h2>最近的物品</h2><RouterLink to="/items">查看全部<ChevronRight :size="16" aria-hidden="true"/></RouterLink></div><RecentItems :items="recent"/></section>
   </div>
   <section v-if="drafts.length" class="overview-panel overview-drafts"><div class="overview-heading"><h2>从上次继续</h2><span class="muted small">草稿仅保存在这台设备</span></div><RouterLink v-for="entry in drafts" :key="entry.key" class="overview-task" :to="draftPath(entry.kind,entry.target)"><Pencil :size="18" aria-hidden="true"/><span><strong>{{entry.title}}</strong><small>尚未保存到家庭数据</small></span><ChevronRight :size="17" aria-hidden="true"/></RouterLink></section>
   <div class="home-group-heading">
@@ -75,7 +84,7 @@ const groups=computed(()=>{
    <RouterLink :to="{path:'/settings',query:{section:'storage',kind:groupBy}}">管理{{kinds[groupBy]}}<ChevronRight :size="16" aria-hidden="true"/></RouterLink>
   </div>
   <SegmentedControl :model-value="groupBy" :options="groupsBy" label="按收纳资料分组" @update:model-value="selectGrouping"/>
-  <section v-if="groups.length" class="home-groups" :aria-label="`按${kinds[groupBy]}浏览物品`">
+  <section v-if="groups.length" v-state-motion.local.subtle="groupBy" class="home-groups" :aria-label="`按${kinds[groupBy]}浏览物品`">
    <RouterLink v-for="group in groups.slice((groupPage-1)*12,groupPage*12)" :key="group.value" class="home-group-link"
     :to="{path:'/items',query:{[groupBy]:group.value,empty:group.value?'':groupBy}}">
     <component :is="groupIcons[groupBy]" :size="18" aria-hidden="true"/>
@@ -90,29 +99,16 @@ const groups=computed(()=>{
 
 <style scoped>
 .mobile-home { max-width: 1200px; margin-inline: auto; }
-.home-welcome {
- display: grid;
- grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
- align-items: center;
- overflow: hidden;
- margin-bottom: 18px;
- border: 1px solid var(--cover-border);
- border-radius: var(--radius-feature);
- background: var(--cover-surface);
+.home-welcome p {
+ display: flex; gap: 7px; align-items: center;
+ margin: 0 0 8px; font-weight: 650; font-size: 14px;
 }
-.home-welcome-copy { min-width: 0; padding: clamp(20px, 4vw, 44px); }
-.home-welcome p { margin: 0 0 8px; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-.home-welcome h2 {
- margin: 0 0 20px;
- font-size: clamp(24px, 3.4vw, 45px);
- line-height: 1.2;
- letter-spacing: -.035em;
- overflow-wrap: anywhere;
-}
-.home-welcome h2 b { color: var(--accent); font-variant-numeric: tabular-nums; }
-.home-welcome img { display: block; width: 100%; height: clamp(180px, 23vw, 274px); object-fit: contain; }
-.home-shortcuts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; }
-.overview-columns { display: grid; gap: 18px; margin-block: 24px; }
+.home-welcome p svg { flex: none; }
+.home-welcome h2 { margin: 0 0 18px; font-size: clamp(28px,3.25vw,43px); line-height: 1.2; }
+.home-welcome h2 b { color: var(--accent); font-size: 1.28em; font-weight: 900; font-variant-numeric: tabular-nums; }
+.home-welcome .overview-link { padding-inline: 20px 14px; }
+.home-shortcuts { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; margin-top: 18px; }
+.overview-columns { display: grid; gap: 18px; margin-block: 18px; }
 .overview-panel, .overview-recent {
  min-width: 0;
  padding: 6px clamp(14px, 2vw, 22px) 10px;
@@ -135,7 +131,7 @@ const groups=computed(()=>{
  text-decoration: none;
 }
 .overview-heading > a:hover, .home-group-heading > a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.overview-task, .recent-item, .home-group-link {
+.overview-task, .home-group-link {
  display: flex;
  align-items: center;
  gap: 10px;
@@ -146,12 +142,21 @@ const groups=computed(()=>{
  color: var(--ink);
  text-decoration: none;
 }
-.overview-task:hover, .recent-item:hover, .home-group-link:hover { background: var(--surface-muted); border-radius: var(--radius-small); }
+.overview-task:hover, .home-group-link:hover { background: var(--surface-muted); border-radius: var(--radius-small); }
 .overview-task > span, .home-group-link > span { flex: 1; min-width: 0; }
 .overview-task > svg, .home-group-link > svg, .overview-assistant > svg { flex-shrink: 0; color: var(--muted); }
-.overview-task > svg:first-child { color: var(--yellow-ink); }
+.overview-task { min-height: 78px; padding-inline: 3px; gap: 13px; }
+.overview-task time {
+ display: grid; place-items: center; flex: none; width: 46px; height: 50px;
+ padding: 5px; line-height: 1; border-radius: 13px; background: var(--tone-surface);
+ color: var(--tone-ink); font-weight: 900; font-size: 21px;
+}
+.overview-task time small { color: inherit; font-size: 12px; font-weight: 700; }
+.overview-tasks { display: flex; flex-direction: column; }
+.overview-tasks .overview-assistant { margin-top: auto; }
+.overview-tasks > :nth-last-child(2) { margin-bottom: 12px; }
 .overview-task strong, .home-group-link strong { display: block; font-weight: 700; overflow-wrap: anywhere; }
-.overview-task small, .home-group-link small, .recent-item small, .overview-empty { color: var(--muted); font-size: 13px; }
+.overview-task small, .home-group-link small, .overview-empty { color: var(--muted); font-size: 13px; }
 .overview-empty { margin: 0; padding: 14px 4px; border-top: 1px solid var(--line); }
 .overview-assistant {
  display: flex;
@@ -170,21 +175,6 @@ const groups=computed(()=>{
 .overview-assistant:hover { outline: 1px solid var(--accent); }
 .overview-assistant > svg { color: inherit; }
 .overview-assistant > svg:last-child { margin-left: auto; }
-.recent-item { display: grid; grid-template-columns: 40px minmax(0,1fr) minmax(0,1fr) auto; font-size: 14px; }
-.recent-image {
- display: grid;
- place-items: center;
- width: 40px;
- aspect-ratio: 1;
- overflow: hidden;
- border-radius: var(--radius-small);
- background: var(--blue-soft);
- color: var(--blue-ink);
-}
-.recent-image :deep(.item-photo) { width: 100%; height: 100%; margin: 0; border-radius: 0; }
-.recent-image > svg { width: 20px; height: 20px; }
-.recent-item strong, .recent-item small { min-width: 0; overflow-wrap: anywhere; }
-.recent-quantity { justify-self: end; font-variant-numeric: tabular-nums; }
 .home-group-heading { margin-top: 20px; }
 .home-groups { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-block: 12px; }
 .home-group-link {
@@ -197,20 +187,15 @@ const groups=computed(()=>{
 .home-group-link > small { flex-shrink: 0; }
 .home-group-link > span small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (min-width: 1040px) {
- .overview-columns.has-recent { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: start; }
+ .overview-columns.has-recent { grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); align-items: stretch; }
 }
 @media (max-width: 767px) {
- .home-welcome { grid-template-columns: minmax(0, 1.12fr) minmax(0, .88fr); }
- .home-welcome-copy { padding: 16px 0 16px 16px; }
- .home-welcome h2 { margin-bottom: 12px; }
- .home-welcome p { font-size: 12px; }
- .home-welcome img { height: auto; transform: scale(1.18); }
+ .home-welcome h2 { font-size: clamp(19px,5.8vw,29px); margin-bottom: 12px; }
+ .home-welcome p { font-size: 12px; display: block; }
+ .home-welcome p svg { display: none; }
+ .home-welcome .overview-link { font-size: 13px; padding-inline: 14px 9px; }
  .home-shortcuts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
  .overview-columns { margin-block: 16px; gap: 12px; }
- .recent-item { grid-template-columns: 40px minmax(0,1fr) auto; gap: 2px 10px; }
- .recent-image { grid-row: 1/3; }
- .recent-item small { grid-column: 2; grid-row: 2; }
- .recent-quantity { grid-column: 3; grid-row: 1/3; }
  .home-groups { grid-template-columns: minmax(0,1fr); }
 }
 </style>

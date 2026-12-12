@@ -171,3 +171,13 @@
 .task-reorder-preview.task-reorder-landing { transition:transform 190ms cubic-bezier(.22,.8,.21,1); }
 @media(prefers-reduced-motion:reduce){.task-reorder-move,.task-reorder-preview.task-reorder-landing{transition:none}}
 [data-reduced-motion=true] .task-reorder-move,[data-reduced-motion=true] .task-reorder-landing{transition:none}
+
+/* Only translate the dates. The page and the day below them remain anchored. */
+.date-swipe { touch-action: pan-y pinch-zoom; }
+@media (prefers-reduced-motion: no-preference) {
+ :root:not([data-reduced-motion=true]) .date-swipe {
+  transform: translateX(var(--date-offset,0px));
+  transition: transform var(--motion-fast) var(--motion-ease);
+ }
+ :root:not([data-reduced-motion=true]) .date-swipe.date-dragging { transition: none; }
+}

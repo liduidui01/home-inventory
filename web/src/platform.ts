@@ -15,6 +15,7 @@ interface HouseholdNative {
 export interface NotificationStatus {enabled:boolean;permission:'granted'|'denied'|'prompt';exact:boolean}
 const native=registerPlugin<HouseholdNative>('Household')
 export const isAndroid=Capacitor.getPlatform()==='android'
+export const hasAssistantHost=isAndroid||!!(window as Window & {CefSharp?:unknown}).CefSharp
 export async function platformFetch(input:string,init:RequestInit={}):Promise<Response>{
  if(!isAndroid)return fetch(input,init)
  if(init.signal?.aborted)throw new DOMException('已取消','AbortError')

@@ -37,17 +37,19 @@ dist/
   v1.18.3/
   v1.19.0/
   v1.19.1/
-  v1.19.2/                 当前 Windows 与安卓
+  v1.19.2/
+  v1.20.0/                 当前 Windows 与安卓
 ```
 
 ## 当前下载入口
 
-当前正式安装包为 Windows 和安卓 v1.19.2，均预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[离线说明](../dist/v1.19.2/使用说明-v1.19.2.html)。
+当前正式安装包为 Windows 和安卓 v1.20.0，均预置 Cherry 和 HX。查看[简明用户指南](USER-GUIDE.md)或[离线说明](../dist/v1.20.0/使用说明-v1.20.0.html)。
 
-- [Windows x64 安装包](../dist/v1.19.2/家中物品-安装包-Windows-x64-v1.19.2.msi)
-- [安卓 ARM64 安装包](../dist/v1.19.2/家中物品-安装包-Android-arm64-v8a-v1.19.2.apk)
-- [v1.19.2 标签源码](../dist/v1.19.2/家中物品-源码-v1.19.2.zip)
-- [v1.19.2 SHA-256 校验清单](../dist/v1.19.2/SHA256SUMS-v1.19.2.txt)
+- [Windows x64 安装包](../dist/v1.20.0/家中物品-安装包-Windows-x64-v1.20.0.msi)
+- [安卓 ARM64 安装包](../dist/v1.20.0/家中物品-安装包-Android-arm64-v8a-v1.20.0.apk)
+- [离线只读预览](../dist/v1.20.0/家中物品-界面预览-v1.20.0.html) · [本版说明](V1.20.0.md)
+- [v1.20.0 标签源码](../dist/v1.20.0/家中物品-源码-v1.20.0.zip)
+- [v1.20.0 SHA-256 校验清单](../dist/v1.20.0/SHA256SUMS-v1.20.0.txt)
 
 ## 已删除的旧Grocy包
 

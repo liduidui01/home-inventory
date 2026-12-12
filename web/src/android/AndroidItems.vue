@@ -4,7 +4,9 @@ import {useRoute,useRouter} from 'vue-router'
 import {ArrowDown,ArrowUp,CalendarClock,Check,ChevronRight,GitCommitVertical,LayoutList,MapPin,Search,Settings2,SlidersHorizontal,X} from 'lucide-vue-next'
 import {api,load,loadError,messageOf,reloadAfterExternalChange,state} from '../store'
 import {validDate} from '../lib/calendar'
-import {matchesItem,matchesText} from '../lib/search'
+import ItemGlyph from '../components/ItemGlyph.vue'
+import {useItemMatcher} from '../lib/item-matcher'
+import {matchesText} from '../lib/search'
 import {getUiContext,runUiAction,uiBusy,uiPending,uiMessage,uiReceipt,undoUiAction,uiError} from '../lib/ui-actions'
 import ItemPhoto from '../components/ItemPhoto.vue'
 import Modal from '../components/Modal.vue'
@@ -136,30 +138,43 @@ const options=computed(()=>{
   .filter(option=>matchesText(option.label,filterQuery.value))
 })
 const selectedOption=computed(()=>filterDraft.value[filterKind.value])
-function hitsScope(row:Item){
- if(scope.value==='archive')return !!row.archived_at
+function hitsScope(row:Item,range:Scope){
+ if(range==='archive')return !!row.archived_at
  if(row.archived_at)return false
- if(scope.value==='low')return row.low_stock
- if(scope.value==='due')return row.attention
- if(scope.value==='upcoming')return row.attention&&row.days_left!==null&&row.days_left>=0
- if(scope.value==='expired')return row.days_left!==null&&row.days_left<0
+ if(range==='low')return row.low_stock
+ if(range==='due')return row.attention
+ if(range==='upcoming')return row.attention&&row.days_left!==null&&row.days_left>=0
+ if(range==='expired')return row.days_left!==null&&row.days_left<0
  return true
 }
 function updatedTime(value:string){
  const date=value.includes('T')?value:value.replace(' ','T')+'Z'
  return new Date(date).getTime()||0
 }
-const matched=computed(()=>state.value.items.filter(row=>hitsScope(row)&&(!category.value||row.category===category.value)&&
- (!location.value||row.location===location.value)&&(!legacy.value.state||row.state===legacy.value.state)&&
- (!(legacy.value.empty==='location'||legacy.value.empty==='category'||legacy.value.empty==='state')||!row[legacy.value.empty])&&matchesItem(row,query.value))
- .sort((a,b)=>{
-  const sortingMode=sorting.value[mode.value]
-  if(sortingMode==='modified')return updatedTime(b.updated_at)-updatedTime(a.updated_at)||b.id-a.id
-  const left=validDate(a.purchased_date)?a.purchased_date:''
-  const right=validDate(b.purchased_date)?b.purchased_date:''
-  if(!left||!right)return Number(!!right)-Number(!!left)||b.id-a.id
-  return (sortingMode==='oldest'?left.localeCompare(right):right.localeCompare(left))||b.id-a.id
- }))
+const match=useItemMatcher(()=>state.value.items,query)
+const sortedRows=computed(()=>{
+ const order=sorting.value[mode.value]
+ // Parse each timestamp once per snapshot or change of sort order.
+ return state.value.items.map(row=>({
+  row,
+  key:order==='modified'?updatedTime(row.updated_at):validDate(row.purchased_date)?Number(row.purchased_date.replace(/-/g,'')):0,
+ })).sort((a,b)=>{
+  if(order!=='modified'&&(!a.key||!b.key))return Number(!!b.key)-Number(!!a.key)||b.row.id-a.row.id
+  return (order==='oldest'?a.key-b.key:b.key-a.key)||b.row.id-a.row.id
+ }).map(entry=>entry.row)
+})
+function inventoryFilter(range:Scope,group:string,place:string,clearLegacy=false){
+ const test=match.value
+ const {state,empty}=clearLegacy?{state:'',empty:''}:legacy.value
+ return (row:Item)=>hitsScope(row,range)&&(!group||row.category===group)&&(!place||row.location===place)&&
+  (!state||row.state===state)&&(!(empty==='location'||empty==='category'||empty==='state')||!row[empty])&&test(row)
+}
+const matched=computed(()=>sortedRows.value.filter(inventoryFilter(scope.value,category.value,location.value)))
+const pendingCount=computed(()=>{
+ const draft=filterDraft.value
+ const test=inventoryFilter(draft.scope,draft.category,draft.location,draft.clearLegacy)
+ return state.value.items.reduce((count,row)=>test(row)?count+1:count,0)
+})
 const monthGroups=computed(()=>{
  const months=new Map<string,Map<string,Item[]>>()
  for(const row of matched.value.slice(0,limit.value)){
@@ -290,7 +305,7 @@ function modified(row:Item){
    </div>
   </header>
   <div v-if="showSearch" class="android-search motion-reveal">
-   <Search :size="18" aria-hidden="true"/><input ref="searchBox" v-model="query" type="search" placeholder="搜索名称、位置或分类" aria-label="搜索物品" @input="cleanRoute(['q'])"/>
+   <Search :size="18" aria-hidden="true"/><input ref="searchBox" v-model="query" type="search" placeholder="搜索名称、位置或分类" aria-label="搜索物品" enterkeyhint="search" @keydown.enter="!$event.isComposing&&searchBox?.blur()" @input="cleanRoute(['q'])"/>
    <button v-if="query" class="android-icon" type="button" aria-label="清除搜索" @click="clearSearch"><X :size="18" aria-hidden="true"/></button>
   </div>
   <div class="android-inventory-meta">
@@ -310,8 +325,9 @@ function modified(row:Item){
      <div class="android-day-content">
       <RouterLink v-for="row in day.rows" :key="row.id" :to="link(row)" class="android-row android-stock-row">
        <ItemPhoto v-if="row.photo_hash" class="android-thumb" :id="row.id" :hash="row.photo_hash" :name="row.name" thumbnail/>
+       <ItemGlyph v-else :category="row.category"/>
        <div class="android-row-copy"><strong>{{row.name}}</strong><small>{{[row.location,row.category,due(row)].filter(Boolean).join(' · ')}}</small></div>
-       <span class="android-stock-amount">{{row.quantity}} {{row.unit}} <ChevronRight :size="15" aria-hidden="true"/></span>
+       <span class="android-stock-amount"><span>{{row.quantity}} {{row.unit}}<small v-if="row.low_stock&&!row.archived_at">需要补充</small></span> <ChevronRight :size="15" aria-hidden="true"/></span>
       </RouterLink>
      </div>
     </article>
@@ -320,8 +336,9 @@ function modified(row:Item){
   <div v-else class="android-feed">
    <RouterLink v-for="row in matched.slice(0,limit)" :key="row.id" :to="link(row)" class="android-row android-stock-row">
     <ItemPhoto v-if="row.photo_hash" class="android-thumb" :id="row.id" :hash="row.photo_hash" :name="row.name" thumbnail/>
+       <ItemGlyph v-else :category="row.category"/>
     <div class="android-row-copy"><strong>{{row.name}}</strong><small>{{[row.location,modified(row),due(row)].filter(Boolean).join(' · ')}}</small></div>
-    <span class="android-stock-amount">{{row.quantity}} {{row.unit}} <ChevronRight :size="15" aria-hidden="true"/></span>
+    <span class="android-stock-amount"><span>{{row.quantity}} {{row.unit}}<small v-if="row.low_stock&&!row.archived_at">需要补充</small></span> <ChevronRight :size="15" aria-hidden="true"/></span>
    </RouterLink>
   </div>
   <button v-if="limit<matched.length" class="android-pill android-more" type="button" @click="limit+=30">加载更多物品</button>
@@ -346,7 +363,7 @@ function modified(row:Item){
    </div>
    <footer><button type="button" class="button secondary" @click="chooser=undefined">取消</button><button type="button" class="button primary" @click="applyView">确定</button></footer>
   </Modal></Transition>
-  <Transition name="panel"><Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" title="筛选物品" :show-pending="false" @close="chooser=undefined">
+  <Transition name="panel"><Modal v-if="active&&chooser==='filters'" class="android-filter-sheet" :title="'筛选物品 · '+pendingCount+' 件'" :show-pending="false" @close="chooser=undefined">
    <div class="android-filter-tabs" aria-label="筛选类型"><button v-for="(label,key) in filters" :key="key" type="button" class="android-pill" :aria-pressed="filterKind===key" @click="filterKind=key;filterQuery=''">{{label}}</button></div>
    <label v-if="filterKind!=='scope'" class="android-search"><Search :size="17" aria-hidden="true"/><input v-model="filterQuery" type="search" :aria-label="'查找'+filters[filterKind]" :placeholder="'查找'+filters[filterKind]"/></label>
    <div v-state-motion.local="filterKind" class="android-filter-options" role="group" :aria-label="filters[filterKind]">

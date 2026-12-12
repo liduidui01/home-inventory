@@ -2,10 +2,11 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {confirmAction} from '../lib/confirm'
-import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot,Search } from 'lucide-vue-next'
+import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot } from 'lucide-vue-next'
 import { api,state,load,messageOf,download,today,DownloadCancelled } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
+import SearchBox from '../components/SearchBox.vue'
 import Modal from '../components/Modal.vue'
 import AppSelect from '../components/AppSelect.vue'
 import {isAndroid} from '../platform'
@@ -146,7 +147,7 @@ async function restore(event:Event){
    :aria-current="section===group.id?'page':undefined" :disabled="navigationBusy"
    @click="selectSection(group.id)">
    <component :is="group.icon" :size="19" aria-hidden="true"/>
-   <span><strong>{{group.label}}</strong><small>{{androidWorkspace&&group.id==='data'?'导出与备份':group.description}}</small></span>
+   <span><strong>{{group.label.slice(0,2)}}<span :class="{'group-suffix':group.id!=='ai'}">{{group.label.slice(2)}}</span></strong><small>{{androidWorkspace&&group.id==='data'?'导出与备份':group.description}}</small></span>
   </button>
  </nav>
  <section class="settings-content" v-state-motion.local="section" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">
@@ -157,7 +158,7 @@ async function restore(event:Event){
   <p v-if="message" class="action-message action-success" role="status">{{message}}</p>
   <p v-if="navigationBusy" class="settings-progress muted small" role="status">正在处理，请完成后再切换设置分组。</p>
   <div v-if="!androidWorkspace&&visited.has('storage')" v-show="section==='storage'" class="settings-group" data-settings-group="storage">
-<section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">管理登记时可选的位置、分类等资料。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="section-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><label class="search-field metadata-search"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索收纳选项</span><input v-model="metadataQuery" name="metadata-search" type="search" :placeholder="'搜索'+metadataLabels[kind]"/></label><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small" role="status">{{metadataQuery.trim()?'没有匹配的'+metadataLabels[kind]:'还没有'+metadataLabels[kind]}}</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
+<section id="storage-settings" class="panel"><div class="section-heading"><div><h2>收纳选项与分类字段</h2><p class="muted small">管理登记时可选的位置、分类等资料。</p></div><button class="button secondary" :disabled="busy" @click="open()"><Plus :size="17" aria-hidden="true"/>添加{{metadataLabels[kind]}}</button></div><div class="section-tabs" role="group" aria-label="收纳资料类型"><button v-for="(label,key) in metadataLabels" :key="key" :aria-pressed="kind===key" @click="kind=key">{{label}}</button></div><SearchBox class="metadata-search" v-model="metadataQuery" name="metadata-search" label="搜索收纳选项" :placeholder="'搜索'+metadataLabels[kind]"/><ul class="metadata-list"><li v-for="m in metadataRows" :key="m.id"><div><strong>{{m.value}}</strong><small v-if="m.kind==='category'">{{m.fields.map(f=>fieldLabels[f]).concat(m.custom_fields.map(f=>f.label)).join('、')||'只显示基本信息'}}</small></div><button class="icon-button subtle" :aria-label="'编辑'+m.value" :disabled="busy" @click="open(m)"><Pencil :size="17" aria-hidden="true"/></button><button class="icon-button subtle" :aria-label="'删除选项'+m.value" :disabled="busy" @click="removeMeta(m)"><Trash2 :size="17" aria-hidden="true"/></button></li></ul><p v-if="!rows.length" class="muted small" role="status">{{metadataQuery.trim()?'没有匹配的'+metadataLabels[kind]:'还没有'+metadataLabels[kind]}}</p><PageControls v-model:page="metadataPage" :total="rows.length" :page-size="pageSize" :disabled="busy" :label="metadataLabels[kind]"/></section>
 <section id="unit-settings" class="panel"><div class="section-heading"><div><h2>常用单位</h2><p class="muted small">登记物品时可以选择，也可以直接填写。移除常用单位不会改变已有物品，不进行自动换算。</p></div></div><div class="unit-chips"><span v-for="(unit,index) in units" :key="unit">{{unit}}<button type="button" class="icon-button subtle" :aria-label="'移除常用单位'+unit" :disabled="busy" @click="units.splice(index,1)"><Trash2 :size="15" aria-hidden="true"/></button></span></div><form class="unit-form" @submit.prevent="addUnit"><label class="standalone-field"><span>新增单位</span><input v-model.trim="unitName" name="new-unit" maxlength="50" placeholder="例如：克、毫升、米" :disabled="busy"/></label><button class="button secondary" :disabled="busy||!unitName">添加单位</button></form><p v-if="unitError" class="field-error" role="alert">{{unitError}}</p><button class="button secondary" :disabled="busy" @click="saveUnits">保存常用单位</button></section>
   </div>
   <div v-if="visited.has('family')" v-show="section==='family'" class="settings-group" data-settings-group="family">
@@ -223,7 +224,7 @@ async function restore(event:Event){
 .settings-group-nav{display:grid;gap:4px;position:sticky;top:24px;min-width:0}
 .settings-group-nav button{display:flex;align-items:center;gap:12px;min-height:60px;min-width:0;padding:12px;text-align:left;border:0;border-radius:10px;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
 .settings-group-nav button[aria-current=page]{color:var(--green);background:var(--green-soft)}
-.settings-group-nav button:hover:not(:disabled){background:var(--surface-muted);color:var(--green)}
+.settings-group-nav button:hover:not(:disabled):not([aria-current]){background:var(--surface-muted);color:var(--green)}
 .settings-group-nav button>svg{flex-shrink:0}.settings-group-nav strong{display:block;font-size:14px;line-height:1.6}.settings-group-nav small{display:block;font-size:12px;line-height:1.7;margin-top:2px;color:var(--muted)}
 .settings-group-nav button:disabled{cursor:wait;opacity:.65}
 .settings-content{min-width:0;width:100%;max-width:980px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:24px;box-shadow:var(--shadow-soft)}.settings-group-heading{margin:0 0 20px}.settings-group-heading h2{font-size:21px;line-height:1.5;margin:0 0 4px}.settings-group-heading p{margin:0}.settings-progress{margin:0 0 16px}
@@ -240,6 +241,16 @@ async function restore(event:Event){
 .unit-chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}.unit-chips>span{display:inline-flex;align-items:center;gap:4px;background:var(--surface-muted);border:1px solid var(--line);border-radius:8px;padding-left:12px;font-size:14px;overflow-wrap:anywhere;max-width:100%}.unit-chips .icon-button{min-width:44px;min-height:44px}.unit-form{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px}.unit-form .standalone-field{margin:0;min-width:0;flex:1}.unit-form .button{min-height:44px}
 @media(max-width:850px){.settings-shell{grid-template-columns:minmax(0,1fr);gap:12px}.settings-version{grid-column:1}.settings-group-nav{position:static;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px;padding:2px;border:1px solid var(--line);border-radius:var(--control-radius);background:var(--surface)}.settings-group-nav button{justify-content:center;text-align:center;min-height:48px;padding:10px 6px;gap:6px}.settings-group-nav button>svg,.settings-group-nav small{display:none}.settings-group-nav strong{font-size:13px}.settings-content{max-width:none}}
 @media(max-width:550px){.settings-content{padding:16px}.settings-content :deep(.form-grid){grid-template-columns:minmax(0,1fr)}.settings-group-nav{grid-template-columns:repeat(5,minmax(0,1fr))}.settings-group-nav button{padding:5px 3px}.settings-group-nav strong{font-size:12px;text-wrap:balance}.settings-group-nav button{min-height:44px}.settings-group-heading{margin-bottom:12px}.settings-content :deep(.section-heading){display:flex;align-items:flex-start}.settings-content :deep(.section-heading .button){align-self:flex-start}.settings-data-action{align-items:flex-start;flex-direction:column;gap:12px}.settings-data-action .button{width:100%}.unit-form{align-items:stretch}.unit-form .standalone-field{flex-basis:100%}.settings-content :deep(.family-member-list button){white-space:normal}}
+@media(max-width: 550px) {
+ .settings-shell:not(.android-settings) .group-suffix { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+ .settings-shell:not(.android-settings) .settings-group-nav { border-radius:20px; gap:0; padding:5px 2px; }
+ .settings-shell:not(.android-settings) .settings-group-nav button {
+  flex-direction:column; gap:3px; padding:4px 0; justify-content:flex-start;
+ }
+ .settings-shell:not(.android-settings) .settings-group-nav button svg { display:block; }
+ .settings-shell:not(.android-settings) .settings-group-nav button strong { line-height:1.3; }
+ .settings-content :deep(.section-tabs) { justify-content:space-between; width:100%; }
+}
 </style>
 
 <style scoped>

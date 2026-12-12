@@ -1,6 +1,6 @@
 <script lang="ts">
 export type HouseholdIconName =
-  | 'assistant' | 'home' | 'items' | 'reminders' | 'lists' | 'settings'
+  | 'assistant' | 'search' | 'home' | 'items' | 'reminders' | 'lists' | 'settings'
   | 'expiry' | 'expired' | 'low' | 'archive'
 </script>
 
@@ -15,6 +15,11 @@ withDefaults(defineProps<{ name: HouseholdIconName; size?: number }>(), { size: 
       <path d="M3 7.5A4.5 4.5 0 0 1 7.5 3h9A4.5 4.5 0 0 1 21 7.5v5a4.5 4.5 0 0 1-4.5 4.5H9l-5.5 3v-5.5A4.5 4.5 0 0 1 3 12.5Z"
         fill="currentColor" fill-opacity=".16"/>
       <path d="M7.5 10h.1m4.4 0h.1m4.4 0h.1" stroke-width="2.5"/>
+    </g>
+    <g v-else-if="name === 'search'">
+      <circle cx="10" cy="10" r="7" fill="currentColor" fill-opacity=".16"/>
+      <path d="m15 15 6 6" stroke-width="2.8"/>
+      <path d="M6.7 10A3.3 3.3 0 0 1 10 6.7"/>
     </g>
     <g v-else-if="name === 'home'">
       <path d="m2.8 10 8-6.7a1.8 1.8 0 0 1 2.4 0l8 6.7H19v7.8a2.2 2.2 0 0 1-2.2 2.2H7.2A2.2 2.2 0 0 1 5 17.8V10Z"

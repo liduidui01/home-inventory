@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {hasAssistantHost} from '../platform'
 import DateTimeField from "../components/DateTimeField.vue"
 import ReminderScheduleFields from "../components/ReminderScheduleFields.vue"
 import {changeCompletion,compareReminders,moveReminder,reminderForm,type CompletionRecord} from "../lib/reminders"
@@ -11,11 +12,13 @@ import {localDateText,validDate} from '../lib/calendar'
 import RestockControl from '../components/RestockControl.vue'
 import ItemCalendar from '../components/ItemCalendar.vue'
 import {confirmAction} from '../lib/confirm'
-import { ArrowDown,ArrowUp,Check,Ellipsis,Pencil,RefreshCw,Trash2,Search,MessageSquareText } from 'lucide-vue-next'
+import { ArrowDown,ArrowUp,Check,Ellipsis,Pencil,RefreshCw,Trash2,MessageSquareText } from 'lucide-vue-next'
 import { api,state,load,messageOf,daysText,dateText,businessRevision } from '../store'
 import type { Reminder } from '../types'
 import Modal from '../components/Modal.vue'
 import PageControls from '../components/PageControls.vue'
+import ItemGlyph from '../components/ItemGlyph.vue'
+import SearchBox from '../components/SearchBox.vue'
 import SegmentedControl from '../components/SegmentedControl.vue'
 import IllustratedEmpty from '../components/IllustratedEmpty.vue'
 import reminderArt from '../assets/reminder-clock-line-art.webp'
@@ -261,22 +264,24 @@ async function remove(task:Reminder){
  <div class="reminder-workbar">
   <SegmentedControl :model-value="calendarView?'calendar':'inbox'" :options="displayOptions"
    label="待办展示方式" @update:model-value="changeView($event==='calendar')"/>
-  <RouterLink class="utility-link" :to="{path:'/assistant',query:{prompt:'根据家里的到期物品、低库存和家庭事项，帮我安排接下来的待办。'}}">
+  <RouterLink v-if="hasAssistantHost" class="utility-link" :to="{path:'/assistant',query:{prompt:'根据家里的到期物品、低库存和家庭事项，帮我安排接下来的待办。'}}">
    <MessageSquareText :size="17" aria-hidden="true"/>让助手安排
   </RouterLink>
  </div>
  <ItemCalendar v-if="calendarView" @select-date="selectCalendarDate" @edit-reminder="editCalendarReminder"/>
  <template v-else>
   <div class="reminder-filters">
-   <label class="search-field"><Search :size="18" aria-hidden="true"/><span class="sr-only">搜索待办</span>
-    <input v-model="query" name="reminder-search" type="search" placeholder="搜索物品或待办…" autocomplete="off"/>
-   </label>
+   <SearchBox v-model="query" name="reminder-search" label="搜索待办" placeholder="搜索物品或待办…"/>
    <SegmentedControl :model-value="completed?'completed':typeFilter" :options="reminderTypes"
     label="待办类型" @update:model-value="selectType"/>
   </div>
 <p v-if="error" class="action-message action-error" role="alert">{{error}}</p><p v-if="message" class="action-message action-success" role="status">{{message}}</p>
-<section v-if="!completed&&(typeFilter==='due'||(typeFilter==='all'&&due.length))" class="panel reminder-section"><div class="section-heading"><h2>物品到期<span class="section-count">{{due.length}}</span></h2><RouterLink to="/items">管理物品</RouterLink></div><article v-for="i in dueRows" :key="i.id" class="reminder-row reminder-item-row"><div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · {{dateText(i.due_date)}} · {{i.quantity}} {{i.unit}}</p></div><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink><span class="status-badge" :class="i.days_left!==null&&i.days_left<0?'status-overdue':'status-today'">{{daysText(i.days_left)}}</span></article><p v-if="!due.length" class="muted small">目前没有到提醒时间的物品。</p><PageControls v-model:page="duePage" :total="due.length" :page-size="pageSize" :disabled="busy" label="到期物品"/></section>
-<section v-if="!completed&&(typeFilter==='low'||(typeFilter==='all'&&low.length))" class="panel reminder-section"><div class="section-heading"><h2>需要补充<span class="section-count">{{low.length}}</span></h2><RouterLink to="/items">查看物品</RouterLink></div><article v-for="i in lowRows" :key="i.id" class="reminder-row reminder-item-row"><div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · 剩余 {{i.quantity}} {{i.unit}} · 库存下限 {{i.min_quantity}}</p></div><RestockControl :id="i.id" :name="i.name" :unit="i.unit" @done="message=$event"/><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink></article><p v-if="!low.length" class="muted small">没有低于库存下限的物品，可在登记时设置下限。</p><PageControls v-model:page="lowPage" :total="low.length" :page-size="pageSize" :disabled="busy" label="补充物品"/></section>
+<section v-if="!completed&&(typeFilter==='due'||(typeFilter==='all'&&due.length))" class="panel reminder-section"><div class="section-heading"><h2>物品到期<span class="section-count">{{due.length}}</span></h2><RouterLink to="/items">管理物品</RouterLink></div><article v-for="i in dueRows" :key="i.id" class="reminder-row reminder-item-row">
+ <ItemGlyph :category="i.category"/>
+ <div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · {{dateText(i.due_date)}} · {{i.quantity}} {{i.unit}}</p></div><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink><span class="status-badge" :class="i.days_left!==null&&i.days_left<0?'status-overdue':'status-today'">{{daysText(i.days_left)}}</span></article><p v-if="!due.length" class="muted small">目前没有到提醒时间的物品。</p><PageControls v-model:page="duePage" :total="due.length" :page-size="pageSize" :disabled="busy" label="到期物品"/></section>
+<section v-if="!completed&&(typeFilter==='low'||(typeFilter==='all'&&low.length))" class="panel reminder-section"><div class="section-heading"><h2>需要补充<span class="section-count">{{low.length}}</span></h2><RouterLink to="/items">查看物品</RouterLink></div><article v-for="i in lowRows" :key="i.id" class="reminder-row reminder-item-row">
+ <ItemGlyph :category="i.category"/>
+ <div class="reminder-main"><h3>{{i.name}}</h3><p>{{i.location||'未填写位置'}} · 剩余 {{i.quantity}} {{i.unit}} · 库存下限 {{i.min_quantity}}</p></div><RestockControl :id="i.id" :name="i.name" :unit="i.unit" @done="message=$event"/><RouterLink class="button secondary compact reminder-item-link" :to="{path:'/items',query:{item:String(i.id),source:'reminders'}}" :aria-label="`查看／编辑${i.name}`">查看／编辑</RouterLink></article><p v-if="!low.length" class="muted small">没有低于库存下限的物品，可在登记时设置下限。</p><PageControls v-model:page="lowPage" :total="low.length" :page-size="pageSize" :disabled="busy" label="补充物品"/></section>
 <section v-if="typeFilter==='reminders'||(typeFilter==='all'&&reminderRows.length)" class="panel reminder-section">
  <div class="section-heading"><h2>{{completed?'已完成待办':'家庭待办'}}<span class="section-count">{{entries.length}}</span></h2></div>
  <p v-if="completed&&historyError" class="field-error" role="alert">{{historyError}} <button type="button" class="button secondary compact" @click="loadHistory">重试</button></p>
@@ -351,7 +356,20 @@ async function remove(task:Reminder){
 .reminder-menu{display:flex;flex-wrap:wrap;gap:8px}
 .task-when{display:inline-block;margin-right:8px;padding:2px 7px;border-radius:6px;background:var(--surface-muted);color:var(--muted);font-size:12px;font-weight:400}
 .reminder-item-link{min-height:44px;flex-shrink:0;text-decoration:none}
-@media(max-width:480px){.reminder-item-row{flex-wrap:wrap;gap:10px}.reminder-item-row .reminder-main{flex-basis:100%}.reminder-item-link{margin-right:auto}}
+.reminder-section { border:1px solid var(--line); margin-top:14px; padding-block:12px 6px; }
+.reminder-section .section-heading { margin-bottom:4px; min-height:44px; align-items:center; }
+.reminder-section .section-heading a { display:inline-flex; align-items:center; min-height:44px; padding:0; font-weight:650; }
+.reminder-row { padding-block:12px; }
+.reminder-main h3 { margin:0; }
+.reminder-main p { font-size:13px; overflow-wrap:anywhere; }
+.reminder-item-link { margin-left:auto; }
+@media(max-width:540px) {
+ .reminder-item-row { flex-wrap:wrap; gap:8px; --glyph-size:39px; }
+ .reminder-item-row .reminder-main { flex-basis:calc(100% - 50px); }
+ .reminder-item-link { margin-left:0; margin-right:auto; }
+ .reminder-filters .segmented-control { width:100%; }
+ .reminder-filters .segmented-control button { padding-inline:2px; }
+}
 </style>
 
 <style scoped>
