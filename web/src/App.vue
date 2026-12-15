@@ -133,7 +133,7 @@ const categoryError = ref('')
 const categoryBeingDeleted = computed(() => categories.value.find(category => category.id === categoryForm.value?.id))
 const panelBusy = ref(false)
 const viewer = ref<{ ids: string[]; index: number }>()
-const notice = shallowReactive<{ text: string; action?: string; view?: () => void }>({ text: '' })
+const notice = shallowReactive<{ text: string; duration: number; action?: string; view?: () => void }>({ text: '', duration: 2700 })
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let shortcutPending = false
 let shortcutRunning = false
@@ -219,10 +219,11 @@ function pauseNoticeDismiss() {
 
 function scheduleNoticeDismiss() {
   clearTimeout(noticeTimer)
-  noticeTimer = setTimeout(() => { notice.text = ''; notice.view = undefined }, notice.view ? 6500 : 2700)
+  noticeTimer = setTimeout(() => { notice.text = ''; notice.view = undefined }, notice.duration)
 }
 
-function announce(message: string, view?: () => void, action = '查看') {
+function announce(message: string, view?: () => void, action = '查看', duration = view ? 6500 : 2700) {
+  notice.duration = duration
   notice.action = action
   notice.text = message
   notice.view = view
@@ -763,7 +764,7 @@ async function fileMemo(memo: Memo, id: string | null, undo = false) {
       announce('已归档', async () => {
         const restore = jumped && dayFilter.value === today.value && !searching.value && filter.value === 'all'
         if (await fileMemo(result.memo, null, true) && restore) showList('none')
-      }, '撤销')
+      }, '撤销', 2000)
     } else announce(undo ? '已撤销归档' : '已更新分类')
     return true
   } catch {

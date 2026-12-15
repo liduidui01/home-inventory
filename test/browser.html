@@ -229,7 +229,12 @@ async function richChecks() {
   one('.quick-sort').click()
   await wait(() => button('归档'))
   click('归档')
-  await wait(() => inDay() && one('.entry-category'))
+  await wait(() => inDay() && one('.entry-category') && button('撤销'))
+  const archiveStart = performance.now()
+  await wait(() => !button('撤销'), 'archive notice dismissal')
+  const archiveDuration = performance.now() - archiveStart
+  check(archiveDuration >= 1850 && archiveDuration < 2350,
+    'archive undo lasts two seconds (' + Math.round(archiveDuration) + ' ms)')
   await swipe(-180, 4)
   check((await readStore('memos'))[0].categoryId === 'archive', 'filed notes ignore swipe gestures')
   one('.view-tabs button').click()
@@ -264,6 +269,7 @@ async function richChecks() {
   one('.entry-text').click()
   await more('删除备忘')
   await wait(() => one('.confirmation'))
+  await nextFrame()
   click('删除备忘', one('.confirmation'))
   await wait(() => !one('.tiptap') && !one('.entry'))
   check(!(await readStore('photos')).length, 'deleting the last rich memo reclaims its photo')
@@ -559,6 +565,7 @@ async function run() {
   one('.entry-text').click()
   await more('删除备忘')
   await wait(() => one('dialog[open] .confirmation .danger-button'))
+  await nextFrame()
   click('删除备忘', one('.confirmation'))
   await wait(() => !one('.tiptap'))
   check(!(await readStore('memos')).length && !(await readStore('photos')).length,
@@ -658,6 +665,7 @@ async function failureChecks() {
   one('.entry-text').click()
   await more('删除备忘')
   await wait(() => one('dialog[open] .confirmation .danger-button'))
+  await nextFrame()
   click('删除备忘', one('.confirmation'))
   await wait(() => !one('.tiptap') && all('.entry').length === savedCount)
 }
