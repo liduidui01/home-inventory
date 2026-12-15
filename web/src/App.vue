@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
+import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef, watch } from 'vue'
 import {
-  ArrowLeft, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, FilePenLine, ImagePlus, NotebookPen,
+  Archive, Ellipsis, ArrowLeft, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, CirclePlus, FilePenLine, ImagePlus, NotebookPen,
   Layers, Menu, Pencil, Search, SlidersHorizontal, Trash2, X,
 } from 'lucide-vue-next'
 import { version } from '../package.json'
@@ -21,13 +21,13 @@ import { isAndroid, memoHost } from './host'
 import { copyPhoto } from './photos'
 import { readSurfaceFrame, retireSurface, setSurfaceFrame, type SurfaceFrame } from './motion'
 import {
-  commitMemo, deleteCategory, deleteMemo, discardDraft, makeId, newDraftId,
+  archiveId, moveMemo, commitMemo, deleteCategory, deleteMemo, discardDraft, makeId, newDraftId,
   normalizedName, readPhoto, readTimeline, writeCategory, writeDraft,
   type Category, type Draft, type Memo, type Photo,
 } from './store'
 
 type Workspace = 'memos' | 'mine'
-type Panel = 'categories' | 'choose' | 'manage' | 'category-edit' | 'category-delete' | 'memo-delete' | 'discard' | 'photo' | 'calendar'
+type Panel = 'more' | 'categories' | 'choose' | 'manage' | 'category-edit' | 'category-delete' | 'memo-delete' | 'discard' | 'photo' | 'calendar'
 const palette = [
   { name: '苔绿', color: '#497A64' },
   { name: '海蓝', color: '#507D9C' },
@@ -47,6 +47,23 @@ const dayFilter = ref<string>()
 const calendarMonth = ref<Date>()
 const weekOffset = ref(0)
 const searching = ref(false)
+const searchAll = ref(true)
+const globalSearch = computed(() => searching.value && searchAll.value)
+const visibleDay = computed(() => globalSearch.value ? undefined : dayFilter.value)
+const visibleFilter = computed(() => globalSearch.value ? 'all' : filter.value)
+const inbox = computed(() => visibleFilter.value === 'none' && !visibleDay.value)
+const filing = ref(false)
+const quickMemo = shallowRef<Memo>()
+const archiveLabel = computed(() => categories.value.some(c => normalizedName(c.name) === '归档') ? '归档（系统）' : '归档')
+const systemArchive = computed<Category>(() => ({ id: archiveId, name: archiveLabel.value, color: '#697A82' }))
+const archiveAndCategories = computed(() => [systemArchive.value, ...sortedCategories.value])
+const choosingId = computed(() => editor.value?.categoryId ?? quickMemo.value?.categoryId ?? null)
+let priorDayFilter = 'all'
+const weekFor = (day: string) => {
+  const now = dateOnDay(today.value)
+  const days = Math.round((dateOnDay(day).getTime() - now.getTime()) / 86400000)
+  return Math.floor((days + now.getDay()) / 7)
+}
 const ready = ref(false)
 const workspace = ref<Workspace>('memos')
 const categoryLabelsKey = 'shijian.timeline.category-labels'
@@ -64,7 +81,7 @@ const editorDate = computed(() => {
   const createdAt = initialEditor.value?.createdAt
   return createdAt === undefined ? dateOnDay(today.value) : new Date(createdAt)
 })
-const editorDateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })
+const editorDateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
 const composingText = ref('')
 const removedPhoto = shallowReactive<{ value?: { photo: Photo; index: number } }>({})
 const removingPhotos = shallowReactive(new Set<string>())
@@ -86,6 +103,14 @@ const editorShell = ref<HTMLElement>()
 let departingEditor: HTMLElement | undefined
 let resumeEditor: SurfaceFrame | undefined
 const textarea = ref<HTMLTextAreaElement>()
+type RichView = typeof import('./RichEditor.vue')['default']
+const richView = shallowRef<RichView>()
+const rich = ref<InstanceType<RichView>>()
+const plainMode = ref(false)
+const readOnlyFallback = computed(() => plainMode.value && !!editor.value?.document)
+const composing = ref(false)
+const historyPhotos = new Map<string, Photo>()
+void import('./RichEditor.vue').then(module => { richView.value = module.default }).catch(fallbackEditor)
 const photoInput = ref<HTMLInputElement>()
 const pendingPhotos = shallowReactive(new Map<string, Photo>())
 let draftTimer: ReturnType<typeof setTimeout> | undefined
@@ -108,7 +133,7 @@ const categoryError = ref('')
 const categoryBeingDeleted = computed(() => categories.value.find(category => category.id === categoryForm.value?.id))
 const panelBusy = ref(false)
 const viewer = ref<{ ids: string[]; index: number }>()
-const notice = shallowReactive<{ text: string; view?: () => void }>({ text: '' })
+const notice = shallowReactive<{ text: string; action?: string; view?: () => void }>({ text: '' })
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 let shortcutPending = false
 let shortcutRunning = false
@@ -126,41 +151,39 @@ const counts = computed(() => {
   }
   return totals
 })
-const activeCategory = computed(() => categories.value.find(category => category.id === filter.value))
-const editorCategory = computed(() => categories.value.find(category => category.id === editor.value?.categoryId))
+const activeCategory = computed(() => archiveAndCategories.value.find(category => category.id === visibleFilter.value))
+const editorCategory = computed(() => archiveAndCategories.value.find(category => category.id === editor.value?.categoryId))
 const searchTerm = computed(() => normalizedName(query.value))
-const readingScope = computed(() => JSON.stringify([filter.value, dayFilter.value ?? '', searchTerm.value]))
+const readingScope = computed(() => JSON.stringify([visibleFilter.value, visibleDay.value ?? '', searchTerm.value]))
 const orderedMemos = computed(() => [...memos.value].sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id)))
-const matchingMemos = computed(() => {
+function matching(scope: string) {
   const term = searchTerm.value
-  if (!term && filter.value === 'all') return orderedMemos.value
+  if (!term && scope === 'all') return orderedMemos.value
   return orderedMemos.value.filter(memo =>
-    (filter.value === 'all' || (memo.categoryId ?? 'none') === filter.value) &&
+    (scope === 'all' || (memo.categoryId ?? 'none') === scope) &&
     (!term || searchableBody(memo).includes(term)))
-})
+}
+const matchingMemos = computed(() => matching(visibleFilter.value))
 const memoDates = computed(() => new Map(memos.value.map(memo => [memo.id, localDay(new Date(memo.createdAt))])))
 const filtered = computed(() => {
-  const day = dayFilter.value
+  const day = visibleDay.value
   return day ? matchingMemos.value.filter(memo => memoDates.value.get(memo.id) === day) : matchingMemos.value
 })
 const matchingDates = computed(() => {
   const counts = new Map<string, number>()
-  for (const memo of matchingMemos.value) {
+  for (const memo of inbox.value ? matching('all') : matchingMemos.value) {
     const day = memoDates.value.get(memo.id)
     if (day) counts.set(day, (counts.get(day) ?? 0) + 1)
   }
   return counts
 })
-const selectedDayLabel = computed(() => dayFilter.value ? dayLabel.format(dateOnDay(dayFilter.value)) : '')
-const editorHasContent = computed(() => !!(composingText.value.trim() || editor.value?.body.trim() || editor.value?.photoIds.length))
+const editorHasContent = computed(() => !!(composing.value || composingText.value.trim() || editor.value?.body.trim() || editor.value?.photoIds.length))
 const isEditing = computed(() => editor.value?.id !== newDraftId)
-const listLabel = computed(() => activeCategory.value?.name ?? (filter.value === 'none' ? '未分类' : '全部备忘'))
-const calendarScope = computed(() => query.value.trim() ? listLabel.value + ' · 搜索结果' : filter.value !== 'all' ? listLabel.value : undefined)
-
-const scoped = computed(() => !!searchTerm.value || !!dayFilter.value || filter.value !== 'all')
+const listLabel = computed(() => activeCategory.value?.name ?? (inbox.value ? '未分类' : '全部备忘'))
+const calendarScope = computed(() => [activeCategory.value?.name, searchTerm.value && '搜索结果'].filter(Boolean).join(' · '))
 const draftStatus = computed(() => {
   if (!editor.value || editorError.value) return ''
-  if (composingText.value) return '编辑中'
+  if (composing.value || composingText.value) return '编辑中'
   if (restored.value) return '已恢复草稿'
   if (!editorDirty.value) return ''
   return sameDraft(editor.value, drafts.value[editor.value.id]) ? '草稿已存本机' : '编辑中'
@@ -177,6 +200,10 @@ async function refresh() {
     for (const draft of snapshot.drafts) cachedDrafts[draft.id] = draft
     drafts.value = cachedDrafts
     loadError.value = false
+    if (!ready.value) {
+      if (counts.value.get('none')) filter.value = 'none'
+      else dayFilter.value = today.value
+    }
     ready.value = true
     void openShortcut()
     return true
@@ -195,7 +222,8 @@ function scheduleNoticeDismiss() {
   noticeTimer = setTimeout(() => { notice.text = ''; notice.view = undefined }, notice.view ? 6500 : 2700)
 }
 
-function announce(message: string, view?: () => void) {
+function announce(message: string, view?: () => void, action = '查看') {
+  notice.action = action
   notice.text = message
   notice.view = view
   scheduleNoticeDismiss()
@@ -214,7 +242,7 @@ async function revealMemo(memo: Memo) {
     await nextTick()
     const row = timeline.value?.querySelector<HTMLElement>('[data-memo="' + memo.id + '"]')
     row?.scrollIntoView({ block: 'nearest' })
-    row?.querySelector('button')?.focus({ preventScroll: true })
+    row?.querySelector<HTMLElement>('.entry-text')?.focus({ preventScroll: true })
     clearTimeout(noticeTimer)
     notice.text = ''
     notice.view = undefined
@@ -259,6 +287,7 @@ function goPanel(next: Panel, opener?: Event) {
 }
 
 function closePanels() {
+  quickMemo.value = undefined
   panelHistory.length = 0
   setPanel()
 }
@@ -266,6 +295,7 @@ function closePanels() {
 function backPanel() {
   if (panelBusy.value) return
   if (panel.value === 'calendar' && calendar.value?.backToDays()) return
+  if (panel.value === 'choose') quickMemo.value = undefined
   setPanel(panelHistory.pop())
 }
 
@@ -335,8 +365,9 @@ function navigateWorkspace(next: Workspace) {
   scroller?.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' })
 }
 
-watch(today, () => {
-  weekOffset.value = 0
+watch(today, (current, previous) => {
+  if (dayFilter.value === previous) dayFilter.value = current
+  weekOffset.value = dayFilter.value ? weekFor(dayFilter.value) : 0
   if (panel.value !== 'calendar') calendarMonth.value = undefined
 })
 
@@ -349,7 +380,20 @@ watch(readingScope, (scope, previous) => {
 
 function applyFilter(value: string) {
   closePanels()
+  if (searching.value) searchAll.value = false
+  if (value === 'none') dayFilter.value = undefined
   filter.value = value
+}
+
+function showList(mode: 'none' | 'day' | 'all') {
+  if (mode === 'day') {
+    if (filter.value !== 'none') filter.value = 'all'
+    selectDay(today.value)
+    return
+  }
+  dayFilter.value = undefined
+  weekOffset.value = 0
+  applyFilter(mode)
 }
 
 function openCalendar(opener: Event, month?: Date) {
@@ -360,12 +404,17 @@ function openCalendar(opener: Event, month?: Date) {
 }
 
 function selectDay(day: string) {
+  const sameDay = dayFilter.value === day
   calendarMonth.value = monthOf(dateOnDay(day))
   closePanels()
-  const changedDate = dayFilter.value !== day
+  if (globalSearch.value) filter.value = 'all'
+  if (searching.value) searchAll.value = false
+  if (!dayFilter.value) priorDayFilter = filter.value
+  if (filter.value === 'none') filter.value = 'all'
   dayFilter.value = day
-  switchWorkspace('memos', !changedDate)
-  void nextTick(() => document.querySelector<HTMLElement>('.date-filter')?.focus({ preventScroll: true }))
+  weekOffset.value = weekFor(day)
+  switchWorkspace('memos', sameDay)
+  void nextTick(() => document.querySelector<HTMLElement>('.week-day[aria-pressed=true]')?.focus({ preventScroll: true }))
 }
 
 function clearCategory() {
@@ -374,11 +423,15 @@ function clearCategory() {
 }
 
 function clearDay() {
+  if (inbox.value) { showList('day'); return }
   dayFilter.value = undefined
+  if (priorDayFilter === 'none' && filter.value === 'all' && counts.value.get('none')) filter.value = 'none'
+  priorDayFilter = 'all'
   void nextTick(() => document.querySelector<HTMLElement>('[data-tab-memos]')?.focus({ preventScroll: true }))
 }
 
 async function openSearch() {
+  searchAll.value = true
   searching.value = true
   await nextTick()
   searchInput.value?.focus({ preventScroll: true })
@@ -401,20 +454,22 @@ function clearSearch() {
   void nextTick(() => document.querySelector<HTMLElement>('[data-open-search]')?.focus())
 }
 
-function openEditor(memo?: Memo, fromShortcut = false) {
-  if (editor.value || !ready.value || loadError.value) return
+function openEditor(memo?: Memo) {
+  if (filing.value || editor.value || !ready.value || loadError.value) return
   resumeEditor = departingEditor?.isConnected ? readSurfaceFrame(departingEditor) : undefined
   editorReadingTop = workspace.value === 'memos' ? timeline.value?.scrollTop ?? 0 : timelineAtExit
   editorTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
   closePanels()
   const key = memo?.id ?? newDraftId
+  if (richView.value) plainMode.value = false
   const savedDraft = drafts.value[key]
-  const categoryId = fromShortcut || workspace.value !== 'memos' ? null : activeCategory.value?.id ?? null
+  const categoryId = null
   initialEditor.value = memo ?? { id: key, body: '', categoryId, photoIds: [] }
   const contents = savedDraft ?? initialEditor.value
   editor.value = {
     id: key,
     body: contents.body,
+    document: contents.document,
     categoryId: contents.categoryId,
     photoIds: [...contents.photoIds],
   }
@@ -424,21 +479,52 @@ function openEditor(memo?: Memo, fromShortcut = false) {
   restored.value = !!savedDraft
   editorError.value = ''
   photoNotice.value = ''
+  composing.value = false
   pendingPhotos.clear()
+  historyPhotos.clear()
   if (memo) void nextTick(() => editorShell.value?.querySelector('h1')?.focus({ preventScroll: true }))
-  else void focusEditor()
+  else if (plainMode.value) void focusEditor()
 }
 
 async function focusEditor() {
   await nextTick()
+  rich.value?.focus()
   textarea.value?.focus({ preventScroll: true })
   if (isAndroid) {
     try { await memoHost.showKeyboard() } catch { /* The editor remains available to tap. */ }
   }
 }
 
+function fallbackEditor() {
+  plainMode.value = true
+  if (editor.value?.id === newDraftId && !readOnlyFallback.value) void focusEditor()
+}
+
+function updateDocument(doc: NonNullable<Draft['document']>, body: string, ids: string[]) {
+  const current = editor.value
+  if (!current) return
+  for (const id of ids) {
+    const photo = historyPhotos.get(id)
+    if (photo && !current.photoIds.includes(id)) pendingPhotos.set(id, photo)
+  }
+  current.document = markRaw(doc)
+  current.body = body
+  current.photoIds = ids
+  changed()
+}
+
+async function finishInput() {
+  // Let the editor consume the last DOM mutation before blur disconnects its observer.
+  await Promise.resolve()
+  textarea.value?.blur()
+  rich.value?.finishInput()
+  await nextTick()
+  rich.value?.sync()
+}
+
 function sameDraft(draft: Draft, saved?: Draft) {
-  return !!saved && draft.body === saved.body && draft.categoryId === saved.categoryId &&
+  return !!saved && draft.body === saved.body &&
+    (draft.document === saved.document || JSON.stringify(draft.document) === JSON.stringify(saved.document)) && draft.categoryId === saved.categoryId &&
     draft.photoIds.length === saved.photoIds.length && draft.photoIds.every((id, i) => id === saved.photoIds[i])
 }
 
@@ -458,21 +544,39 @@ function bodyInput(event: Event) {
   changed()
 }
 
+function snapshotDraft(draft: Draft): Draft {
+  return {
+    ...draft, photoIds: [...draft.photoIds],
+    document: draft.document ? JSON.parse(JSON.stringify(draft.document)) : undefined,
+  }
+}
+
 function persistEditor(): Promise<boolean> {
   clearTimeout(draftTimer)
   const current = editor.value
-  if (!current) return Promise.resolve(true)
-  const snapshot: Draft = { ...current, photoIds: [...current.photoIds] }
+  if (!current || composing.value || readOnlyFallback.value) return Promise.resolve(true)
+  const snapshot = snapshotDraft(current)
   const dirty = editorDirty.value
-  const additions = snapshot.photoIds
-    .map(id => pendingPhotos.get(id))
-    .filter((photo): photo is Photo => !!photo)
   writes = writes.then(async () => {
     try {
       const previous = drafts.value[snapshot.id]
+      // A draft-only image may be reclaimed by this transaction. Keep the blob until the
+      // editor closes so keyboard deletion, undo and redo all share the same photo history.
+      for (const id of previous?.photoIds ?? []) {
+        if (snapshot.photoIds.includes(id) || historyPhotos.has(id) || initialEditor.value?.photoIds.includes(id)) continue
+        const photo = await readPhoto(id)
+        if (photo) historyPhotos.set(id, photo)
+      }
+      const additions = snapshot.photoIds
+        .filter(id => !previous?.photoIds.includes(id))
+        .map(id => pendingPhotos.get(id) ?? historyPhotos.get(id))
+        .filter((photo): photo is Photo => !!photo)
       if (dirty && (!sameDraft(snapshot, previous) || additions.length)) {
         await writeDraft(snapshot, additions)
-        for (const photo of additions) pendingPhotos.delete(photo.id)
+        for (const photo of additions) {
+          historyPhotos.set(photo.id, photo)
+          pendingPhotos.delete(photo.id)
+        }
         drafts.value[snapshot.id] = snapshot
       } else if (!dirty && previous) {
         await discardDraft(snapshot.id)
@@ -510,6 +614,7 @@ function finishEditor() {
   composingText.value = ''
   removedPhoto.value = undefined
   pendingPhotos.clear()
+  historyPhotos.clear()
   const trigger = editorTrigger
   const top = editorReadingTop
   editorTrigger = null
@@ -522,10 +627,9 @@ function finishEditor() {
 
 async function exitEditor() {
   if (editorBlocked.value) return false
-  textarea.value?.blur()
   leavingEditor.value = true
   try {
-    await nextTick()
+    await finishInput()
     if (!await persistEditor()) return false
     finishEditor()
     return true
@@ -536,21 +640,23 @@ async function exitEditor() {
 
 async function save() {
   if (!editor.value || !editorHasContent.value || editorBlocked.value) return
-  // A direct Save can commit the text currently shown by the keyboard.
+  if (readOnlyFallback.value) return
   const displayed = textarea.value?.value
   if (displayed !== undefined) editor.value.body = displayed
-  textarea.value?.blur()
-  composingText.value = ''
-  if (!editor.value.body.trim() && !editor.value.photoIds.length) return
   saving.value = true
   try {
+    await finishInput()
+    composingText.value = ''
+    if (!editor.value.body.trim() && !editor.value.photoIds.length) return
     if (!await persistEditor()) return
     const wasNew = editor.value.id === newDraftId
-    const memo = await commitMemo({ ...editor.value, photoIds: [...editor.value.photoIds] }, editorId.value)
+    const wasPending = !wasNew && !initialEditor.value?.categoryId
+    const memo = await commitMemo(snapshotDraft(editor.value), editorId.value)
     delete drafts.value[editor.value.id]
     memos.value = [...memos.value.filter(item => item.id !== memo.id), memo]
     finishEditor()
-    const categoryName = categories.value.find(category => category.id === memo.categoryId)?.name
+    if (wasPending && memo.categoryId) afterFiling()
+    const categoryName = archiveAndCategories.value.find(category => category.id === memo.categoryId)?.name
     const hidden = workspace.value !== 'memos' || !filtered.value.some(item => item.id === memo.id)
     const readingHistory = wasNew && editorReadingTop > 160
     announce(
@@ -573,17 +679,22 @@ async function choosePhotos(event: Event) {
   processingPhotos.value = true
   photoNotice.value = ''
   let failed = 0
+  const ids: string[] = []
   try {
     for (const file of files) {
       try {
         const photo = await copyPhoto(file)
         pendingPhotos.set(photo.id, photo)
-        target.photoIds.push(photo.id)
+        ids.push(photo.id)
       } catch {
         failed++
       }
     }
-    if (failed < files.length) await persistEditor()
+    if (ids.length) {
+      if (rich.value) rich.value.insertPhotos(ids)
+      else target.photoIds.push(...ids)
+      await persistEditor()
+    }
     if (failed) photoNotice.value = failed + ' 张照片无法读取。可以重新选择。'
   } finally {
     processingPhotos.value = false
@@ -603,7 +714,7 @@ async function removePhoto(id: string) {
     if (index < 0) return
     removedPhoto.value = photo ? { photo, index } : undefined
     current.photoIds.splice(index, 1)
-    pendingPhotos.delete(id)
+    if (photo) historyPhotos.set(id, photo)
     changed()
   } catch {
     photoNotice.value = '暂时无法移除照片。请再试一次。'
@@ -628,7 +739,45 @@ function openPhoto(ids: string[], index: number, opener: Event) {
   goPanel('photo', opener)
 }
 
+function classify(memo: Memo, event: MouseEvent) {
+  if (filing.value || editor.value) return
+  quickMemo.value = memo
+  goPanel('choose', event)
+}
+
+function afterFiling() {
+  if (!inbox.value || searching.value || counts.value.get('none')) return false
+  showList('day')
+  return true
+}
+
+async function fileMemo(memo: Memo, id: string | null, undo = false) {
+  if (filing.value || editor.value || id === memo.categoryId) return
+  filing.value = true
+  try {
+    const result = await moveMemo(memo.id, memo.categoryId, id)
+    memos.value = memos.value.map(item => item.id === memo.id ? result.memo : item)
+    if (result.draft) drafts.value[memo.id] = result.draft
+    const jumped = afterFiling()
+    if (id === archiveId) {
+      announce('已归档', async () => {
+        const restore = jumped && dayFilter.value === today.value && !searching.value && filter.value === 'all'
+        if (await fileMemo(result.memo, null, true) && restore) showList('none')
+      }, '撤销')
+    } else announce(undo ? '已撤销归档' : '已更新分类')
+    return true
+  } catch {
+    announce('分类未更改，请重试')
+    return false
+  } finally { filing.value = false }
+}
+
 function selectCategory(id: string | null) {
+  if (quickMemo.value) {
+    void fileMemo(quickMemo.value, id)
+    closePanels()
+    return
+  }
   if (!editor.value || editorBlocked.value) return
   if (editor.value.categoryId !== id) {
     editor.value.categoryId = id
@@ -810,7 +959,7 @@ async function confirmDiscard() {
 }
 
 async function openShortcut() {
-  if (!shortcutPending || shortcutRunning || !ready.value || loadError.value || editorBlocked.value || panelBusy.value) return
+  if (!shortcutPending || shortcutRunning || !ready.value || loadError.value || editorBlocked.value || panelBusy.value || filing.value) return
   shortcutPending = false
   shortcutRunning = true
   try {
@@ -818,7 +967,7 @@ async function openShortcut() {
       closePanels()
       await focusEditor()
     } else if (!editor.value || await exitEditor()) {
-      openEditor(undefined, true)
+      openEditor()
     }
   } finally {
     shortcutRunning = false
@@ -836,15 +985,16 @@ async function readShortcut() {
 }
 
 function back(event?: Event) {
-  const handled = !!(panel.value || editor.value || workspace.value !== 'memos' || searching.value || dayFilter.value || filter.value !== 'all')
+  const atHome = inbox.value || (filter.value === 'all' && (!dayFilter.value || dayFilter.value === today.value && !counts.value.get('none')))
+  const handled = !!(panel.value || editor.value || workspace.value !== 'memos' || searching.value || !atHome)
   if (!handled) return
   event?.preventDefault()
   if (panel.value) backPanel()
-  else if (editor.value) void exitEditor()
+  else if (editor.value) { if (!rich.value?.closeTools()) void exitEditor() }
   else if (workspace.value !== 'memos') switchWorkspace('memos')
   else if (searching.value) clearSearch()
-  else if (dayFilter.value) clearDay()
-  else clearCategory()
+  else if (activeCategory.value) clearCategory()
+  else clearDay()
 }
 
 function flushWhenHidden(event: Event) {
@@ -929,7 +1079,7 @@ watch(showCategoryLabels, enabled => {
   try { localStorage.setItem(categoryLabelsKey, enabled ? 'on' : 'off') } catch { /* Keep the setting for this session. */ }
 })
 
-watch([editorBlocked, panelBusy], () => { void openShortcut() })
+watch([editorBlocked, panelBusy, filing], () => { void openShortcut() })
 
 onBeforeUnmount(() => {
   clearTimeout(draftTimer)
@@ -957,7 +1107,7 @@ onBeforeUnmount(() => {
       </button>
       <div v-if="searching" class="memo-field search-field" role="search">
         <Search :size="17" aria-hidden="true" />
-        <input ref="searchInput" v-model="query" type="search" :aria-label="filter === 'all' ? '搜索备忘正文' : '搜索「' + listLabel + '」的备忘正文'" :placeholder="filter === 'all' ? '搜索备忘' : '在' + listLabel + '中搜索'" enterkeyhint="search" @keydown.enter="finishSearch">
+        <input ref="searchInput" v-model="query" type="search" :aria-label="globalSearch ? '搜索全部备忘' : '搜索当前范围'" :placeholder="globalSearch ? '搜索全部备忘' : '搜索当前范围'" enterkeyhint="search" @keydown.enter="finishSearch">
         <button v-if="query" type="button" class="icon-button search-clear" aria-label="清除搜索词" @pointerdown.prevent @click="resetQuery">
           <X :size="16" aria-hidden="true" />
         </button>
@@ -974,30 +1124,39 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
-    <div v-if="dayFilter || filter !== 'all'" class="scope-bar">
-      <div v-if="filter !== 'all'" class="scope-chip">
+    <div v-if="ready && !loadError" class="view-tabs" role="group" :aria-label="searching ? '搜索范围' : '查看备忘'">
+      <template v-if="searching">
+        <button :aria-pressed="searchAll" @click="searchAll = true">全部</button>
+        <button :aria-pressed="!searchAll" @click="searchAll = false">当前范围</button>
+      </template>
+      <template v-else>
+        <button :aria-pressed="inbox" @click="showList('none')">未分类<small v-if="counts.get('none')">{{ counts.get('none') }}</small></button>
+        <button :aria-pressed="!!dayFilter" @click="showList('day')">按日</button>
+        <button :aria-pressed="!dayFilter && filter === 'all'" @click="showList('all')">全部</button>
+      </template>
+    </div>
+    <div v-if="activeCategory" class="scope-bar">
+      <div class="scope-chip">
         <button class="scope-value" @click="goPanel('categories', $event)" :aria-label="'更改分类：' + listLabel">
           <span class="category-dot" :style="{ '--entry-color': activeCategory?.color }" aria-hidden="true"></span>{{ listLabel }}
         </button>
         <button class="scope-clear" aria-label="清除分类筛选" @click="clearCategory"><X :size="16" aria-hidden="true" /></button>
       </div>
-      <div v-if="dayFilter" class="scope-chip date-scope">
-        <button class="scope-value date-filter" @click="openCalendar" aria-label="更改正在查看的日期">
-          <CalendarDays :size="15" aria-hidden="true" />{{ selectedDayLabel }}
-        </button>
-        <button class="scope-clear" aria-label="清除日期" @click="clearDay"><X :size="16" aria-hidden="true" /></button>
-      </div>
     </div>
     <main ref="timeline" class="timeline-scroll" aria-label="备忘时间线">
-      <div class="timeline-layout" :class="{ 'with-overview': ready && !loadError && !scoped }">
-        <TimelineOverview v-if="ready && !loadError && !scoped" v-model:offset="weekOffset" :today="today" :total="memos.length"
+      <div class="timeline-layout" :class="{ 'with-overview': ready && !loadError && !searching }">
+        <TimelineOverview v-if="ready && !loadError && !searching" v-model:offset="weekOffset" :today="today" :selected="visibleDay"
           :counts="matchingDates" :expanded="panel === 'calendar'" @calendar="openCalendar" @select="selectDay" />
         <div class="timeline-inner">
-          <div v-if="ready && scoped" class="result-heading">
-            <h2 ref="resultHeading" tabindex="-1">{{ searchTerm ? '搜索结果' : '筛选结果' }}<span>{{ filtered.length }} 条</span></h2>
+          <div v-if="ready && searching" class="result-heading">
+            <h2 ref="resultHeading" tabindex="-1">{{ visibleDay ? dayLabel.format(dateOnDay(visibleDay)) : globalSearch ? '搜索结果' : listLabel }}<span>{{ filtered.length }} 条</span></h2>
             <button class="week-calendar" aria-label="日历回看" aria-haspopup="dialog" :aria-expanded="panel === 'calendar'" @click="openCalendar">
               <CalendarDays :size="17" aria-hidden="true" />日历回看
             </button>
+          </div>
+          <div v-else-if="visibleDay && weekOffset !== weekFor(visibleDay)" class="result-heading">
+            <h2>{{ dayLabel.format(dateOnDay(visibleDay)) }}<span>{{ filtered.length }} 条</span></h2>
+            <button class="week-calendar" @click="weekOffset = weekFor(visibleDay)">回到所选日</button>
           </div>
           <div v-if="loadError" class="empty" role="alert">
             <h2>暂时无法打开本机备忘</h2>
@@ -1005,9 +1164,10 @@ onBeforeUnmount(() => {
           </div>
           <UiProgress v-else-if="!ready" label="正在打开备忘" />
           <Timeline
-            v-else :memos="filtered" :term="searchTerm" :categories="categories" :show-category="showCategoryLabels && filter === 'all'"
+            v-else :single-day="!!visibleDay" :inbox="inbox" :memos="filtered" :term="searchTerm" :categories="categories" :show-category="showCategoryLabels && visibleFilter === 'all'"
             :drafts="drafts" :today="today"
-            :empty="dayFilter ? 'day' : query.trim() ? 'search' : filter === 'all' ? 'all' : 'category'"
+            :empty="searchTerm ? 'search' : !memos.length && !activeCategory && (!visibleDay || visibleDay === today) ? 'all' : visibleDay ? 'day' : visibleFilter === 'all' ? 'all' : 'category'"
+            @archive="fileMemo($event, archiveId)" @classify="classify"
             @edit="openEditor" @photo="openPhoto" @reset-search="resetQuery" @clear-day="clearDay" @calendar="openCalendar"
           />
         </div>
@@ -1057,36 +1217,44 @@ onBeforeUnmount(() => {
       <button class="icon-button" :aria-label="workspace === 'mine' ? '返回我的' : '返回时间线'" :disabled="editorBlocked" @click="exitEditor">
         <ArrowLeft :size="23" aria-hidden="true" />
       </button>
-      <h1 tabindex="-1">{{ isEditing ? '编辑备忘' : '新建备忘' }}</h1>
-      <button class="save-button" :disabled="!editorHasContent || editorBlocked" @click="save">
+      <h1 tabindex="-1"><time :datetime="localDay(editorDate)">{{ editorDate.getFullYear() === dateOnDay(today).getFullYear() ? '' : editorDate.getFullYear() + '年' }}{{ editorDateFormat.format(editorDate).replace('周', ' 周') }}</time></h1>
+      <button v-if="(isEditing || editorDirty) && !readOnlyFallback" class="icon-button" aria-label="更多操作" :disabled="editorBlocked" @click="goPanel('more', $event)">
+        <Ellipsis :size="21" aria-hidden="true" />
+      </button>
+      <button class="save-button" :disabled="!editorHasContent || editorBlocked || readOnlyFallback || (!plainMode && !rich)" @click="save">
         {{ saving ? '保存中' : '保存' }}
       </button>
     </header>
     <p v-if="editorError" class="form-error editor-error" role="alert">{{ editorError }}</p>
-    <main class="editor-scroll">
+    <div class="editor-tools">
+      <button class="category-chip" :disabled="editorBlocked || readOnlyFallback" @click="goPanel('choose', $event)">
+        <span class="category-dot" :style="{ '--entry-color': editorCategory?.color }" aria-hidden="true"></span>
+        <span>{{ editorCategory?.name ?? '未分类' }}</span>
+        <ChevronDown :size="16" aria-hidden="true" />
+      </button>
+      <span v-if="draftStatus" class="draft-hint">
+        <component :is="draftStatus === '编辑中' ? FilePenLine : Check" :size="14" aria-hidden="true" />{{ draftStatus }}
+      </span>
+      <input ref="photoInput" hidden type="file" accept="image/*" multiple :disabled="editorBlocked || readOnlyFallback" @change="choosePhotos">
+      <button v-if="plainMode && !readOnlyFallback" class="attach-photo" aria-label="添加照片" :disabled="editorBlocked" @click="photoInput?.click()">
+        <ImagePlus :size="18" aria-hidden="true" />添加照片
+      </button>
+    </div>
+    <UiProgress v-if="processingPhotos" label="正在保存照片…" />
+    <p v-if="photoNotice" class="form-error editor-error" role="alert">{{ photoNotice }}</p>
+    <component v-if="richView && !plainMode" :is="richView" ref="rich" :draft="editor" :local="pendingPhotos"
+      :locked="editorLocked" :blocked="editorBlocked" @change="updateDocument" @composition="composing = $event"
+      @photo="(id: string, event: MouseEvent) => openPhoto(editor!.photoIds, editor!.photoIds.indexOf(id), event)"
+      @pick="photoInput?.click()" @ready="!isEditing && focusEditor()" @save="save" @failed="fallbackEditor" />
+    <UiProgress v-else-if="!plainMode" label="正在打开编辑器" />
+    <main v-else class="editor-scroll">
       <div class="editor-inner">
+        <p role="status">{{ readOnlyFallback ? '暂时无法打开图文编辑器，原稿已保留，仅供阅读。' : '图文编辑器暂不可用，已切换到纯文字输入。' }}</p>
         <div class="writing-paper">
-          <div class="paper-heading">
-            <time :datetime="localDay(editorDate)">{{ editorDateFormat.format(editorDate) }}</time>
-            <span v-if="draftStatus" class="draft-hint">
-              <component :is="draftStatus === '编辑中' ? FilePenLine : Check" :size="14" aria-hidden="true" />{{ draftStatus }}
-            </span>
-          </div>
-          <div class="editor-tools">
-            <button class="category-chip" :disabled="editorBlocked" @click="goPanel('choose', $event)">
-              <span class="category-dot" :style="{ '--entry-color': editorCategory?.color }" aria-hidden="true"></span>
-              <span>{{ editorCategory?.name ?? '未分类' }}</span>
-              <ChevronDown :size="16" aria-hidden="true" />
-            </button>
-            <input ref="photoInput" hidden type="file" accept="image/*" multiple :disabled="editorBlocked" @change="choosePhotos">
-            <button class="attach-photo" aria-label="添加照片" :disabled="editorBlocked" @click="photoInput?.click()">
-              <ImagePlus :size="18" aria-hidden="true" />添加照片
-            </button>
-          </div>
           <div class="editor-writing" :data-body="composingText || editor.body">
             <textarea
               ref="textarea" v-model="editor.body" data-memo-body rows="3" aria-label="备忘正文" placeholder="写点什么…"
-              :readonly="editorLocked" @input="bodyInput" @compositionend="composingText = ''; changed()"
+              :readonly="editorLocked || readOnlyFallback" @input="bodyInput" @compositionend="composingText = ''; changed()"
               @keydown.ctrl.enter.prevent="event => { if (!event.isComposing) save() }"
               @keydown.meta.enter.prevent="event => { if (!event.isComposing) save() }"
             ></textarea>
@@ -1098,7 +1266,7 @@ onBeforeUnmount(() => {
               <PhotoView :id="id" :local="pendingPhotos.get(id)?.thumbnail" label="" />
             </button>
             <button
-              class="photo-remove" :aria-busy="removingPhotos.has(id) || undefined" :aria-label="'移除第 ' + (index + 1) + ' 张照片'" :disabled="editorBlocked"
+              v-if="!readOnlyFallback" class="photo-remove" :aria-busy="removingPhotos.has(id) || undefined" :aria-label="'移除第 ' + (index + 1) + ' 张照片'" :disabled="editorBlocked"
               @click="removePhoto(id)"
             ><X :size="18" aria-hidden="true" /></button>
           </li>
@@ -1106,14 +1274,6 @@ onBeforeUnmount(() => {
         <div v-if="removedPhoto.value" class="photo-undo" aria-live="polite">
           <span>已移除照片</span>
           <button class="text-button" :disabled="editorBlocked" @click="undoRemovePhoto">撤销移除</button>
-        </div>
-        <UiProgress v-if="processingPhotos" label="正在保存照片…" />
-        <p v-if="photoNotice" class="form-error" role="alert">{{ photoNotice }}</p>
-        <div v-if="isEditing || editorDirty" class="editor-actions">
-          <button v-if="editorDirty" class="text-button" :disabled="editorBlocked" @click="goPanel('discard', $event)">放弃草稿</button>
-          <button v-if="isEditing" class="text-button destructive" :disabled="editorBlocked" @click="goPanel('memo-delete', $event)">
-            <Trash2 :size="17" aria-hidden="true" />删除备忘
-          </button>
         </div>
       </div>
     </main>
@@ -1146,15 +1306,18 @@ onBeforeUnmount(() => {
         <button class="icon-button" aria-label="关闭分类" data-dialog-focus @click="backPanel"><X :size="22" aria-hidden="true" /></button>
       </div>
       <div class="drawer-list">
-        <button class="category-row" :aria-pressed="filter === 'all'" @click="applyFilter('all')">
+        <button class="category-row" :aria-pressed="visibleFilter === 'all'" @click="applyFilter('all')">
           <Layers :size="19" aria-hidden="true" /><span>全部备忘</span><span class="row-count">{{ memos.length }}</span>
         </button>
-        <button class="category-row" :aria-pressed="filter === 'none'" @click="applyFilter('none')">
+        <button class="category-row" :aria-pressed="visibleFilter === 'none'" @click="applyFilter('none')">
           <span class="category-dot" aria-hidden="true"></span><span>未分类</span><span class="row-count">{{ counts.get('none') ?? 0 }}</span>
+        </button>
+        <button class="category-row" :aria-pressed="visibleFilter === archiveId" @click="applyFilter(archiveId)">
+          <Archive :size="19" aria-hidden="true" /><span>{{ archiveLabel }}</span><span class="row-count">{{ counts.get(archiveId) ?? 0 }}</span>
         </button>
         <button
           v-for="category in sortedCategories" :key="category.id" class="category-row"
-          :aria-pressed="filter === category.id" @click="applyFilter(category.id)"
+          :aria-pressed="visibleFilter === category.id" @click="applyFilter(category.id)"
         >
           <span class="category-dot" :style="{ '--entry-color': category.color }" aria-hidden="true"></span>
           <span>{{ category.name }}</span><span class="row-count">{{ counts.get(category.id) ?? 0 }}</span>
@@ -1166,26 +1329,38 @@ onBeforeUnmount(() => {
     </div>
 
     <MemoCalendar
-      v-else-if="panel === 'calendar' && calendarMonth" ref="calendar" :today="today" :month="calendarMonth" :selected="dayFilter"
+      v-else-if="panel === 'calendar' && calendarMonth" ref="calendar" :today="today" :month="calendarMonth" :selected="visibleDay"
       :counts="matchingDates" :scope="calendarScope" @month="calendarMonth = $event"
       @select="selectDay" @close="closePanels"
     />
+
+    <div v-else-if="panel === 'more'" class="panel-content">
+      <div class="panel-heading"><h2 id="panel-title-more">更多操作</h2>
+        <button class="icon-button" aria-label="关闭更多操作" data-dialog-focus @click="backPanel"><X :size="21" /></button>
+      </div>
+      <button v-if="editorDirty" class="category-row" @click="goPanel('discard')"><X :size="18" />放弃草稿</button>
+      <button v-if="isEditing" class="category-row destructive" @click="goPanel('memo-delete')"><Trash2 :size="18" />删除备忘</button>
+    </div>
 
     <div v-else-if="panel === 'choose'" class="panel-content">
       <div class="panel-heading">
         <h2 id="panel-title-choose">选择分类</h2>
         <button class="icon-button" aria-label="关闭选择分类" data-dialog-focus @click="backPanel"><X :size="22" aria-hidden="true" /></button>
       </div>
-      <button class="category-row" :aria-pressed="!editor?.categoryId" @click="selectCategory(null)">
+      <button class="category-row" :aria-pressed="!choosingId" @click="selectCategory(null)">
         <span class="category-dot" aria-hidden="true"></span><span>未分类</span>
-        <Check v-if="!editor?.categoryId" :size="19" aria-hidden="true" />
+        <Check v-if="!choosingId" :size="19" aria-hidden="true" />
+      </button>
+      <button class="category-row" :aria-pressed="choosingId === archiveId" @click="selectCategory(archiveId)">
+        <Archive :size="18" aria-hidden="true" /><span>{{ archiveLabel }}</span>
+        <Check v-if="choosingId === archiveId" :size="19" aria-hidden="true" />
       </button>
       <button
         v-for="category in sortedCategories" :key="category.id" class="category-row"
-        :aria-pressed="editor?.categoryId === category.id" @click="selectCategory(category.id)"
+        :aria-pressed="choosingId === category.id" @click="selectCategory(category.id)"
       >
         <span class="category-dot" :style="{ '--entry-color': category.color }" aria-hidden="true"></span><span>{{ category.name }}</span>
-        <Check v-if="editor?.categoryId === category.id" :size="19" aria-hidden="true" />
+        <Check v-if="choosingId === category.id" :size="19" aria-hidden="true" />
       </button>
       <button class="text-button panel-add" @click="editCategory()"><CirclePlus :size="20" aria-hidden="true" />新建分类</button>
     </div>
@@ -1273,10 +1448,10 @@ onBeforeUnmount(() => {
   </dialog>
   </Transition>
   <Transition name="feedback">
-    <div v-if="notice.text" class="notice" :aria-hidden="!!panel || undefined" @focusin="pauseNoticeDismiss" @focusout="scheduleNoticeDismiss">
+    <div v-if="notice.text && !editor" class="notice" :aria-hidden="!!panel || undefined" @focusin="pauseNoticeDismiss" @focusout="scheduleNoticeDismiss">
       <span class="notice-icon" aria-hidden="true"><Check :size="16" /></span>
       <span role="status">{{ notice.text }}</span>
-      <button v-if="notice.view" type="button" @click="notice.view">查看</button>
+      <button v-if="notice.view" type="button" @click="notice.view">{{ notice.action }}</button>
     </div>
   </Transition>
 </template>

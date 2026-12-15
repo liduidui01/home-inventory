@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Camera, ChevronDown, NotebookPen, SearchX } from 'lucide-vue-next'
+import { Archive, Camera, ChevronDown, FolderPlus, NotebookPen, SearchX } from 'lucide-vue-next'
 import emptyNote from './assets/empty-note.webp'
 import { dateOnDay, localDay } from './calendar'
 import { searchExcerpt } from './search'
 import PhotoView from './PhotoView.vue'
-import { newDraftId, type Category, type Draft, type Memo } from './store'
+import { useArchiveSwipe } from './useArchiveSwipe'
+import { summarize } from './document'
+import { archiveId, newDraftId, type Category, type Draft, type Memo } from './store'
 
 const props = defineProps<{
   memos: Memo[]
+  singleDay: boolean
+  inbox: boolean
   term: string
   categories: Category[]
   empty: 'search' | 'category' | 'all' | 'day'
@@ -20,11 +24,21 @@ const draftIds = computed(() => new Set(Object.keys(props.drafts)))
 const hasDraft = computed(() => draftIds.value.has(newDraftId))
 const emit = defineEmits<{
   edit: [memo: Memo]
+  archive: [memo: Memo]
+  classify: [memo: Memo, event: MouseEvent]
   calendar: [opener: MouseEvent, month: Date]
   photo: [ids: string[], index: number, opener: MouseEvent]
   resetSearch: []
   clearDay: []
 }>()
+
+const swipe = useArchiveSwipe(memo => emit('archive', memo))
+const previews = new WeakMap<Memo, string>()
+function preview(memo: Memo) {
+  if (!memo.document) return memo.body.trim()
+  if (!previews.has(memo)) previews.set(memo, summarize(memo.document, true).body.trim())
+  return previews.get(memo)
+}
 
 interface Day {
   key: string
@@ -87,13 +101,14 @@ function openMemo(memo: Memo, event: MouseEvent) {
       <SearchX v-if="empty === 'search'" :size="27" aria-hidden="true" />
       <NotebookPen v-else :size="27" aria-hidden="true" />
     </span>
-    <h2>{{ empty === 'search' ? '没有找到备忘' : empty === 'category' ? '此分类还没有备忘' : empty === 'day' ? '这天没有符合条件的备忘' : '还没有备忘' }}</h2>
+    <h2>{{ empty === 'search' ? '没有找到备忘' : empty === 'category' ? (inbox ? '已整理完' : '此分类还没有备忘') : empty === 'day' ? '这天没有备忘' : '还没有备忘' }}</h2>
     <button v-if="empty === 'search'" class="text-button" @click="emit('resetSearch')">清除搜索</button>
+    <button v-else-if="empty === 'category' && inbox" class="text-button" @click="emit('clearDay')">看今天</button>
     <button v-else-if="empty === 'day'" class="text-button" @click="emit('clearDay')">回到时间线</button>
     <p v-else>{{ hasDraft ? '可以从右下角继续草稿。' : '点右下角，记下第一条。' }}</p>
   </div>
-  <section v-for="month in months" :key="month.key" class="month" :aria-labelledby="'month-' + month.key">
-    <h2 :id="'month-' + month.key" class="month-title">
+  <section v-for="month in months" :key="month.key" class="month" :class="{ 'single-day': singleDay }" :aria-labelledby="singleDay ? undefined : 'month-' + month.key">
+    <h2 v-if="!singleDay" :id="'month-' + month.key" class="month-title">
       <button class="month-link" aria-haspopup="dialog" :aria-label="'查看' + month.label + '日历'"
         @click="emit('calendar', $event, dateOnDay(month.days[0].key))">
         {{ month.label }}<ChevronDown :size="16" aria-hidden="true" />
@@ -101,23 +116,30 @@ function openMemo(memo: Memo, event: MouseEvent) {
       <span class="month-count">{{ month.count }} 条</span>
     </h2>
     <div v-for="day in month.days" :key="day.key" class="day">
-      <div class="day-label" :aria-current="day.key === today ? 'date' : undefined">
+      <div v-if="!singleDay" class="day-label" :aria-current="day.key === today ? 'date' : undefined">
         <strong>{{ day.number }}</strong>
         <span>{{ day.key === today ? '今天' : day.weekday }}</span>
       </div>
-      <ul class="day-entries">
+      <ul class="day-entries" @touchmove="swipe.touchmove">
         <li
           v-for="{ memo, excerpt } in day.entries" :key="memo.id" class="entry" :data-memo="memo.id"
+          @pointerdown="swipe.start($event, memo)" @pointermove="swipe.move" @pointerup="swipe.end"
+          @pointercancel="swipe.end" @lostpointercapture="swipe.end" @click.capture="swipe.click"
           :style="{ '--entry-color': categoryFor(memo)?.color }"
         >
+          <div class="entry-clip">
+          <div v-if="!memo.categoryId" class="archive-underlay" aria-hidden="true"><Archive :size="18" />归档</div>
+          <div class="entry-face" :class="{ sortable: !memo.categoryId }">
+          <button v-if="!memo.categoryId" class="quick-sort" aria-label="选择备忘分类" aria-haspopup="dialog"
+            @click="emit('classify', memo, $event)"><FolderPlus :size="15" />分类</button>
           <button class="entry-text" @click="openMemo(memo, $event)">
             <span class="entry-meta">
               <time :datetime="new Date(memo.createdAt).toISOString()">{{ time.format(memo.createdAt) }}</time>
               <span v-if="draftIds.has(memo.id)" class="entry-draft">有草稿</span>
-              <span v-if="showCategory" class="entry-category">{{ categoryFor(memo)?.name ?? '未分类' }}</span>
+              <span v-if="memo.categoryId && showCategory" class="entry-category">{{ memo.categoryId === archiveId ? '已归档' : categoryFor(memo)?.name }}</span>
             </span>
             <span v-if="excerpt" class="entry-body" data-memo-body>{{ excerpt.before }}<mark>{{ excerpt.match }}</mark>{{ excerpt.after }}</span>
-            <span v-else-if="memo.body.trim()" class="entry-body" data-memo-body>{{ memo.body.trim() }}</span>
+            <span v-else-if="memo.body.trim()" class="entry-body" data-memo-body>{{ preview(memo) }}</span>
             <span v-else class="entry-body entry-photo-only">
               <Camera :size="15" aria-hidden="true" />{{ memo.photoIds.length }} 张照片
             </span>
@@ -132,6 +154,8 @@ function openMemo(memo: Memo, event: MouseEvent) {
                 +{{ memo.photoIds.length - 3 }}
               </span>
             </button>
+          </div>
+          </div>
           </div>
         </li>
       </ul>

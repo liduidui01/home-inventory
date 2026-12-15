@@ -1,3 +1,5 @@
+import type { JSONContent } from '@tiptap/core'
+
 export interface Category {
   id: string
   name: string
@@ -7,6 +9,7 @@ export interface Category {
 export interface Draft {
   id: string
   body: string
+  document?: JSONContent
   categoryId: string | null
   photoIds: string[]
 }
@@ -22,6 +25,8 @@ export interface Photo {
 }
 
 export const newDraftId = 'new'
+// User category ids are generated as hex strings. This id never enters the editable store.
+export const archiveId = 'archive'
 
 let database: Promise<IDBDatabase> | undefined
 
@@ -124,7 +129,8 @@ export function writeDraft(draft: Draft, additions: Photo[]) {
 export function commitMemo(draft: Draft, memoId: string) {
   return transaction(['memos', 'categories', 'drafts', 'photos'], 'readwrite', async tx => {
     const [previous, written] = await preparePhotoChange(tx, draft.id)
-    const categoryExists = draft.categoryId && await result(tx.objectStore('categories').get(draft.categoryId))
+    const categoryExists = draft.categoryId === archiveId ||
+      (draft.categoryId && await result(tx.objectStore('categories').get(draft.categoryId)))
     const memo: Memo = {
       ...draft,
       id: memoId,
@@ -139,6 +145,24 @@ export function commitMemo(draft: Draft, memoId: string) {
       memo.photoIds,
     )
     return memo
+  })
+}
+
+/** Change only the filing information, never publish the editing draft. */
+export function moveMemo(id: string, from: string | null, to: string | null) {
+  return transaction(['memos', 'categories', 'drafts'], 'readwrite', async tx => {
+    const [memo, draft] = await preparePhotoChange(tx, id)
+    if (!memo || memo.categoryId !== from) throw new Error('备忘已更改')
+    if (to && to !== archiveId && !await result(tx.objectStore('categories').get(to))) {
+      throw new Error('分类已更改')
+    }
+    memo.categoryId = to
+    tx.objectStore('memos').put(memo)
+    if (draft && draft.categoryId === from) {
+      draft.categoryId = to
+      tx.objectStore('drafts').put(draft)
+    }
+    return { memo, draft }
   })
 }
 

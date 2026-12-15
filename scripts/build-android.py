@@ -47,6 +47,13 @@ def add_notices():
     notices = ['时笺 · 第三方组件许可']
     for name, module_license in LICENSES.items():
         notices.append(name + '\n' + (WEB / 'node_modules' / module_license).read_text())
+    packages = json.loads((WEB / 'package-lock.json').read_text())['packages']
+    for path in sorted(packages):
+        name = path.removeprefix('node_modules/')
+        if name.startswith(('@tiptap/', '@floating-ui/', 'prosemirror-')) or name in (
+                'orderedmap', 'rope-sequence', 'w3c-keyname', 'linkifyjs', 'core-js'):
+            license_name = 'LICENSE.md' if (WEB / path / 'LICENSE.md').exists() else 'LICENSE'
+            notices.append(name + '\n' + (WEB / path / license_name).read_text())
     notices.append('AndroidX · Apache License 2.0\n' + (ROOT / 'licenses/Apache-2.0.txt').read_text())
     (ANDROID / 'app/src/main/assets/third-party-notices.txt').write_text('\n\n'.join(notices))
 
