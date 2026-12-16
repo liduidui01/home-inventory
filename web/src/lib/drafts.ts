@@ -1,5 +1,6 @@
 import {ref,watch,onBeforeUnmount,type Ref} from 'vue'
 import {getUiContext,matchesUiForm,runUiAction,type UiContext,type UiRequest} from './ui-actions'
+import {quickItemValues} from '../android/quick-item'
 import {load,state} from '../store'
 interface Draft {key:string;generation:string;kind:string;target:number|null;title:string;payload:unknown;base:string;updated:number}
 let database:Promise<IDBDatabase>|undefined
@@ -9,8 +10,9 @@ export async function familyDrafts(generation:string){return (await request<Draf
 
 /** A receipt recovered on startup can belong to a form that is no longer mounted. */
 export async function discardCommittedQuickDraft(committed:UiRequest){
- if(committed.ids.length||!['save_item','save_reminder'].includes(committed.action))return
- const kind=committed.action==='save_item'?'item':'reminder'
+ const restock=committed.action==='restock'
+ if(!restock&&(committed.ids.length||!['save_item','save_reminder'].includes(committed.action)))return
+ const kind=committed.action==='save_reminder'?'reminder':'item'
  const key=committed.generation+':'+kind+':new:quick'
  const database=await db()
  await new Promise<void>((resolve,reject)=>{
@@ -20,8 +22,8 @@ export async function discardCommittedQuickDraft(committed:UiRequest){
    const draft=reading.result as Draft|undefined
    if(!draft||!draft.payload||typeof draft.payload!=='object')return
    const payload=draft.payload as Record<string,unknown>
-   const values=kind==='item'?{name:payload.name,quantity:1,unit:'件'}:payload
-   if(matchesUiForm(committed,kind,undefined,values))store.delete(key)
+   const values=kind==='item'?quickItemValues(payload):payload
+   if(restock?payload.restockRequest===committed.request_id:matchesUiForm(committed,kind,undefined,values))store.delete(key)
   }
   transaction.oncomplete=()=>resolve()
   transaction.onerror=transaction.onabort=()=>reject(transaction.error)
@@ -44,14 +46,16 @@ export function useFormDraft<T>(kind:'item'|'reminder'|'list',opened:Ref<boolean
    const payload=clone(entry.payload as T)
    if(entry.base!==base)conflictMessage.value='原记录已有更新。'
    else if(JSON.stringify(get())!==JSON.stringify(initial))conflictMessage.value='找到本机草稿，当前输入已保留。'
-   else if(acceptsDraft&&!acceptsDraft(payload))conflictMessage.value='上次草稿的日期不同。'
+   else if(acceptsDraft&&!acceptsDraft(payload))conflictMessage.value=kind==='item'?'还有一份其他物品的草稿。':'上次草稿的日期不同。'
    else{set(payload);restored.value=true;return}
    conflict.value=true
   }
   catch{error.value='本机草稿暂时不可用，关闭前会询问是否放弃修改。'}
  }
- async function flush(){clearTimeout(timer);if(!key||saved)return false;const payload=clone(get());try{if(JSON.stringify(payload)===JSON.stringify(initial)&&!restored.value)return true;await request('readwrite',s=>s.put({key,generation:context.value!.generation,kind,target,title:String((payload as Record<string,unknown>).name||(payload as Record<string,unknown>).form&&(payload as {form:{name:string}}).form.name||({item:'物品',reminder:'事项',list:'清单'}[kind])),payload,base,updated:Date.now()}));error.value='';return true}catch{error.value='草稿未能保存到本机，离开前请保存或保留此页面。';return false}}
- async function discard(reset=false){clearTimeout(timer);saved=true;restored.value=false;conflict.value=false;if(reset)set(clone(initial));if(key)try{await request('readwrite',s=>s.delete(key))}catch{error.value='草稿未能清理，保存结果以实际库存为准。'}if(reset)saved=false}
+ // A new search result must not replace an unrelated half-written item.
+ const keepPrevious=()=>variant==='quick'&&kind==='item'&&conflict.value
+ async function flush(){clearTimeout(timer);if(!key||saved||keepPrevious())return false;const payload=clone(get());try{if(JSON.stringify(payload)===JSON.stringify(initial)&&!restored.value)return true;await request('readwrite',s=>s.put({key,generation:context.value!.generation,kind,target,title:String((payload as Record<string,unknown>).name||(payload as Record<string,unknown>).form&&(payload as {form:{name:string}}).form.name||({item:'物品',reminder:'事项',list:'清单'}[kind])),payload,base,updated:Date.now()}));error.value='';return true}catch{error.value='草稿未能保存到本机，离开前请保存或保留此页面。';return false}}
+ async function discard(reset=false){clearTimeout(timer);saved=true;if(keepPrevious())return;restored.value=false;conflict.value=false;if(reset)set(clone(initial));if(key)try{await request('readwrite',s=>s.delete(key))}catch{error.value='草稿未能清理，保存结果以实际库存为准。'}if(reset)saved=false}
  function restoreConflict(){if(pendingDraft){set(clone(pendingDraft.payload as T));restored.value=true;conflict.value=false}}
  watch(()=>get(),()=>{if(opened.value&&!saved&&key){clearTimeout(timer);timer=setTimeout(()=>{void flush()},250)}},{deep:true})
  onBeforeUnmount(()=>{clearTimeout(timer);void flush();token++})

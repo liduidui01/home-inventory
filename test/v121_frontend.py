@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--assistant-flow', action='store_true', help='Exercise the shared attachment and approval workflow')
     parser.add_argument('--startup-flow', action='store_true', help='Exercise startup analysis priority and scoped errors')
     options = parser.parse_args()
-    build = (options.android_web or ROOT / 'public/app').resolve()
+    build = Path(options.android_web or os.environ.get('HOME_INVENTORY_TEST_WEB') or ROOT / 'public/app').resolve()
     os.environ['HOME_INVENTORY_TEST_WEB'] = str(build)
     with tempfile.TemporaryDirectory(prefix='household-v121-ui-') as directory:
         temp = Path(directory)

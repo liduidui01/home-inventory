@@ -69,7 +69,7 @@ function guardBottomClick(event:MouseEvent){
  event.stopPropagation()
 }
 const assistantCreateReady=ref(false)
-const quickCreate=ref<{kind:'item'|'reminder';date:string}>()
+const quickCreate=ref<{kind:'item'|'reminder';date:string;name?:string}>()
 watch(uiPending,(request,previous)=>{
  const receipt=uiReceipt.value
  if(!request&&previous&&!quickCreate.value&&receipt?.request_id===previous.request_id&&receipt.status==='committed')
@@ -85,12 +85,12 @@ const showSavedItem=computed(()=>route.path==='/items'&&savedItem.value&&uiRecei
 const createDisabled=computed(()=>!ready.value||(route.path!=='/items'&&currentTab.value?.path==='/items')||
  (currentTab.value?.path==='/assistant'?!assistantCreateReady.value:uiBusy.value||!!uiPending.value))
 watch(()=>route.path,()=>{quickCreate.value=undefined;clearBottomPress()})
-function create(){
+function create(name=''){
  if(createDisabled.value||quickCreate.value)return
  const path=currentTab.value?.path
  if(path==='/assistant'){void router.push({path:'/assistant/chat',query:{fresh:'1'}});return}
  if(path==='/reminders')quickCreate.value={kind:'reminder',date:selectedDate.value}
- if(path==='/items')quickCreate.value={kind:'item',date:''}
+ if(path==='/items')quickCreate.value={kind:'item',date:'',name}
 }
 function created({id,date,receipt}:{id:number;date:string;receipt:UiReceipt}){
  const kind=quickCreate.value?.kind
@@ -153,9 +153,9 @@ function back(){backAndroidPage(router,'/reminders')}
      <HouseholdIcon :name="tab.icon" :size="22"/><span>{{tab.title}}</span>
     </button>
    </nav>
-   <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create"><Plus :size="26" aria-hidden="true"/></button>
+   <button class="android-create-button" type="button" :aria-label="currentTab.create" :title="currentTab.create" :disabled="createDisabled" @click="create()"><Plus :size="26" aria-hidden="true"/></button>
   </div>
-  <Transition name="panel"><AndroidQuickCreate v-if="quickCreate" :kind="quickCreate.kind" :date="quickCreate.date" @close="quickCreate=undefined" @saved="created"/></Transition>
+  <Transition name="panel"><AndroidQuickCreate v-if="quickCreate" :kind="quickCreate.kind" :name="quickCreate.name" :date="quickCreate.date" @close="quickCreate=undefined" @saved="created"/></Transition>
   <ConfirmationHost/>
   <ActionFeedback>
    <template #success-action>

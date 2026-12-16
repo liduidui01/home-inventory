@@ -15,7 +15,7 @@ const props=defineProps<{
  canManageHistory:boolean
  canDelete:(conversation:DailyConversation)=>boolean
 }>()
-defineEmits<{open:[id:string];manage:[conversation:DailyConversation];manageHistory:[]}>()
+defineEmits<{open:[id:string];manage:[conversation:DailyConversation];manageHistory:[];create:[]}>()
 function dayOf(value:string|undefined){
  if(!value)return ''
  const stamp=new Date(value.replace(' ','T'))
@@ -73,7 +73,11 @@ function time(value?:string){
   </section>
   <div v-if="!loading&&!groups.length&&!error" class="android-empty">
    <img v-if="available" class="android-empty-art" :src="conversationArt" alt="" width="96" height="72"/>
-   <p>{{available?'还没有对话':'打开设置检查 AI 连接'}}</p>
+   <template v-if="available">
+    <h2>想找什么，还是记一笔？</h2>
+    <button type="button" class="android-pill primary-action" :disabled="locked" @click="$emit('create')">开始新对话</button>
+   </template>
+   <RouterLink v-else class="android-pill" to="/settings?section=ai">检查 AI 连接</RouterLink>
   </div>
  </section>
 </template>

@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import {confirmAction} from '../lib/confirm'
-import { Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot } from 'lucide-vue-next'
+import { ChevronRight,Plus,Pencil,Trash2,Users,Boxes,MonitorSmartphone,Database,Bot } from 'lucide-vue-next'
 import { api,state,load,messageOf,download,today,DownloadCancelled } from '../store'
 import { fieldLabels,metadataLabels } from '../types'
 import type { Metadata,CustomField,Member } from '../types'
@@ -33,6 +33,7 @@ type SettingsSection=typeof groups[number]['id']
 const visibleGroups=computed(()=>props.androidWorkspace?groups.filter(group=>group.id!=='storage'):groups)
 function validSection(value:unknown):SettingsSection{return visibleGroups.value.some(g=>g.id===value)?value as SettingsSection:props.androidWorkspace?'family':'storage'}
 const section=computed(()=>validSection(route.query.section))
+const overview=computed(()=>props.androidWorkspace&&!route.query.section&&!route.hash)
 const visited=ref(new Set<SettingsSection>())
 watch(section,value=>visited.value.add(value),{immediate:true})
 const currentGroup=computed(()=>groups.find(g=>g.id===section.value)!)
@@ -41,7 +42,7 @@ const confirmingRestore=ref(false)
 const navigationBusy=computed(()=>busy.value||confirmingRestore.value||Object.values(childBusy).some(Boolean))
 const sectionHeading=ref<HTMLElement>()
 async function selectSection(next:SettingsSection){
- if(navigationBusy.value||next===section.value)return
+ if(navigationBusy.value||(!overview.value&&next===section.value))return
  const location={query:{...route.query,section:next}}
  if(props.androidWorkspace)await router.replace(location)
  else await router.push(location)
@@ -77,6 +78,16 @@ async function removeMeta(m:Metadata){if(busy.value)return;if(!await confirmActi
 async function saveSettings(){if(busy.value)return;busy.value=true;error.value='';try{await api('/settings','PUT',{family_name:familyName.value,reminder_days:reminderDays.value});message.value='家庭设置已保存';await load()}catch(e){error.value=messageOf(e)}finally{busy.value=false}}
 const selfId=computed(()=>state.value.self_member_id??state.value.current_member_id)
 const selfName=computed(()=>state.value.members.find(member=>member.id===selfId.value)?.name??'')
+const overviewGroups=computed(()=>[
+ {label:'我的家',rows:[
+  {...groups[1],description:[state.value.family_name,selfName.value,'提前 '+state.value.reminder_days+' 天提醒'].filter(Boolean).join(' · ')},
+  {...groups[2],description:'手机通知和局域网传输'},
+ ]},
+ {label:'助手与数据',rows:[
+  {...groups[3],description:'服务、模型和使用习惯'},
+  {...groups[4],description:'导出、备份和恢复'},
+ ]},
+])
 const nickname=ref(selfName.value)
 watch(selfName,(name,previous)=>{if(nickname.value===previous)nickname.value=name})
 async function saveNickname(){
@@ -142,7 +153,19 @@ async function restore(event:Event){
 </script>
 <template>
 <div class="settings-shell" :class="{'android-settings':androidWorkspace}">
- <nav class="settings-group-nav" :class="{'android-settings-groups':androidWorkspace}" aria-label="设置分组">
+ <nav v-if="overview" class="android-settings-index" aria-label="设置分组">
+  <section v-for="group in overviewGroups" :key="group.label">
+   <h2>{{group.label}}</h2>
+   <div>
+    <button v-for="row in group.rows" :key="row.id" type="button" :data-section="row.id" @click="selectSection(row.id)">
+     <component :is="row.icon" :size="22" aria-hidden="true"/>
+     <span>{{row.label}}<small>{{row.description}}</small></span>
+     <ChevronRight :size="18" aria-hidden="true"/>
+    </button>
+   </div>
+  </section>
+ </nav>
+ <nav v-else class="settings-group-nav" :class="{'android-settings-groups':androidWorkspace}" aria-label="设置分组">
   <button v-for="group in visibleGroups" :key="group.id" type="button" :data-section="group.id"
    :aria-current="section===group.id?'page':undefined" :disabled="navigationBusy"
    @click="selectSection(group.id)">
@@ -150,7 +173,7 @@ async function restore(event:Event){
    <span><strong>{{group.label.slice(0,2)}}<span :class="{'group-suffix':group.id!=='ai'}">{{group.label.slice(2)}}</span></strong><small>{{androidWorkspace&&group.id==='data'?'导出与备份':group.description}}</small></span>
   </button>
  </nav>
- <section class="settings-content" v-state-motion.local="section" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">
+ <section v-if="!overview" class="settings-content" v-state-motion.local="section" :aria-labelledby="section==='ai'?'ai-settings-title':'settings-section-title'" :aria-busy="navigationBusy">
   <header v-if="section!=='ai'" class="settings-group-heading">
    <h2 id="settings-section-title" ref="sectionHeading" tabindex="-1">{{currentGroup.label}}</h2>
   </header>
@@ -255,6 +278,16 @@ async function restore(event:Event){
 
 <style scoped>
 .android-settings.settings-shell{gap:18px}
+.android-settings-index h2 {font-size:.87rem;color:var(--muted);margin:18px 0 8px 8px}
+.android-settings-index section>div {background:var(--surface);border-radius:22px;overflow:hidden}
+.android-settings-index button {display:flex;align-items:center;gap:14px;text-align:left;width:100%;border:0;background:none;min-height:76px;color:var(--ink);padding:12px 16px;font-size:1rem;font-weight:650}
+.android-settings-index button:active {background:var(--accent-soft)}
+.android-settings-index button:focus-visible {outline-offset:-2px}
+.android-settings-index button+button {border-top:1px solid var(--line)}
+.android-settings-index button>svg {flex:none;color:var(--muted)}
+.android-settings-index button>svg:first-child {color:var(--accent)}
+.android-settings-index span {flex:1;min-width:0;overflow-wrap:anywhere}
+.android-settings-index small {display:block;font-weight:400;font-size:.83rem;color:var(--muted);margin-top:4px}
 .android-settings .settings-group-nav.android-settings-groups{
  grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:0;border:0;background:transparent;
 }

@@ -8,7 +8,7 @@ Home Inventory helps you find things around the house, see how much you have lef
 
 The web app uses **Vue 3, TypeScript, PHP, and SQLite**. The standalone Windows app runs the interface and a local server using **C#, WinForms, and CefSharp**. The offline Android app uses **Capacitor and Kotlin** to access native features and a local database. Both installed apps can connect to an AI provider of your choice.
 
-**Web, Android, and Windows v1.20.0** · In active development · [MIT License](LICENSE)
+**Android v1.21.0 · Web and Windows v1.20.0** · In active development · [MIT License](LICENSE)
 
 Documentation in Chinese · [User guide](docs/USER-GUIDE.md) · [Build and test guide](docs/BUILDING.md) · [Release history](docs/DEVELOPMENT-HISTORY.md) · [Release files](docs/DISTRIBUTIONS.md)
 
@@ -95,7 +95,7 @@ Android runs inventory operations directly on the device without a PHP server. T
 
 ### Use an installer
 
-The local release directory `dist/v1.20.0/` contains a Windows x64 MSI, an Android ARM64 APK, the source archive, and a local HTML preview.
+The Android ARM64 APK, offline guide and tagged source are in `dist/v1.21.0/`. The Windows x64 MSI and local HTML preview remain in `dist/v1.20.0/`.
 
 - **Windows** requires 64-bit Windows 10 or 11 and .NET Framework 4.8. Close the running app before launching the MSI to upgrade.
 - **Android** requires Android 8.0 or later on an ARM64 device. To upgrade in place, install an APK signed with the same key as the existing app.
@@ -180,7 +180,7 @@ npm --prefix web run typecheck
 
 Browser, Windows desktop, installer, and Android checks require platform-specific tools. The Windows scripts use existing Windows and WSL tools with isolated test data. Android builds require the appropriate SDK, JDK, and tool caches. Release builds also require signing credentials. Personal signing keys and local build inputs are excluded from the source tree.
 
-See the [build and test guide](docs/BUILDING.md) for full commands, offline build options, and test environments. The [v1.20.0 release notes](docs/V1.20.0.md) describe Android test coverage and limitations. You can also run the web app from source on macOS or Linux with the required dependencies.
+See the [build and test guide](docs/BUILDING.md) for full commands, offline build options, and test environments. The [v1.21.0 release notes](docs/V1.21.0.md) describe Android test coverage and limitations. You can also run the web app from source on macOS or Linux with the required dependencies.
 
 ## Documentation and contributions
 

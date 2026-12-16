@@ -57,9 +57,15 @@ npm --prefix web run build
 
 ## 安卓安装包
 
-使用 `dist/v1.20.0/家中物品-安装包-Android-arm64-v8a-v1.20.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
+使用 `dist/v1.21.0/家中物品-安装包-Android-arm64-v8a-v1.21.0.apk`，可在 Android 8.0 及以上独立离线管理物品与导入标准订单或表格。
 
 构建使用 `python3 scripts/setup-android.py` 与 `python3 scripts/build-android.py`，工具链和密钥分别保存在项目忽略目录 `.release/android-tools`、`.private/android-signing`。详见 [当前安装与使用](V1.10.0.md) 和 [设备联动说明](V1.4.0.md)。
+
+### 安卓物品界面对照
+
+`python3 test/android_inventory_performance.py .release/v1210-android-baseline .release/android-web` 依次加载两个安卓前端目录。前者为从 v1.20.0 安装包 `assets/public/` 取出的基线，后者为当前构建。也可省略参数只测当前构建。脚本在隔离的 Chrome 里使用 393 × 873 视口和 5,000 条合成库存，用浏览器的实际绘制帧计时。测试范围与数字见 [v1.21.0](V1.21.0.md)。
+
+安卓单独迭代时，可运行 `npm --prefix web run build -- --outDir ../.release/v1210-shared-web`，再设置 `HOME_INVENTORY_TEST_WEB="$PWD/.release/v1210-shared-web"` 运行共用界面测试，保留原来随源码分发的 `public/app`。
 
 ### 安卓构建与实机故障排查
 
@@ -67,6 +73,8 @@ npm --prefix web run build
 
 | 现象 | 已验证的处理 |
 |---|---|
+| Gradle 启动本地文件锁服务时报 `Could not determine a usable wildcard IP` | 在受限环境中遇到此报错。经宿主授权后，同一工具链在宿主上以离线方式完成构建和测试，无需重装 SDK。 |
+| 深色截图中背景已变深，部分标题和图标仍停在浅色模式的颜色 | 虚拟时钟下切换主题时可取到过渡帧。截图在启动前设好深色，另用实际帧计时切换主题，250ms 后核对物品正文和工具栏颜色。 |
 | Windows 识别 Redmi K80，默认 `adb devices` 却为空 | 先用 Windows `adb.exe server-status` 查服务操作系统。默认 5037 在 WSL 环境可能连到 Linux 服务。Windows ADB 用独立的 5047 端口；手机解锁并把 USB 用途切到「文件传输」，在手机上接受系统调试授权。 |
 | Windows ADB 读取中文名 APK，`--no-streaming` 报 `/data/local/tmp/./. ... Is a directory` | 用 `wslpath -w` 转成 Windows 路径，再用 `install --streaming -r`。已用原签名完成 K80 覆盖升级。 |
 | K80 上 `shell input swipe` 报 `INJECT_EVENTS` | 由用户手动触摸，ADB 继续只读核对。部分选字手柄不会出现在 `uiautomator` 树中，可从 `dumpsys window` 的应用窗口归属及标题区域截图确认。 |

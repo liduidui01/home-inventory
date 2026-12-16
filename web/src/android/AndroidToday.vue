@@ -224,7 +224,9 @@ const unscheduled=computed(()=>({
  date:'',tasks:(moveGroups.value.get('')??[]).map(pendingCard),attention:[],records:[],
 }))
 const dateGroups=computed(()=>scope.value==='day'?groups.value:groups.value.filter(group=>group.tasks.length||group.attention.length||group.records.length))
-const visibleGroups=computed(()=>[...(unscheduled.value.tasks.length?[unscheduled.value]:[]),...dateGroups.value])
+const unscheduledOpen=ref(true)
+watch(()=>unscheduled.value.tasks.length,(count,old)=>{if(count>old)unscheduledOpen.value=true})
+const visibleGroups=computed(()=>[...dateGroups.value,...(unscheduled.value.tasks.length?[unscheduled.value]:[])])
 const hasContent=computed(()=>visibleGroups.value.some(group=>group.tasks.length||group.attention.length||group.records.length))
 const canGoToday=computed(()=>selected.value!==today.value||scope.value==='week'||calendarOpen.value)
 function taskSubtitle(task:{time:string;scheduled:string;done:boolean;completedDate?:string|null},date:string){
@@ -360,8 +362,9 @@ function purchase(amount:number){
    </section>
   </section>
   <div class="android-section-bar">
-   <div><p class="android-kicker">{{scope==='week'?'一周安排':weekday(selected)}}</p>
+   <div class="agenda-title">
     <h2 v-state-motion.local.subtle="selected+scope">{{scope==='week'?shortDate(week[0]!)+' – '+shortDate(weekEnd):selected===today?'今天':shortDate(selected)}}</h2>
+    <span class="android-kicker">{{scope==='week'?'一周安排':weekday(selected)}}</span>
    </div>
    <button type="button" class="android-pill" :aria-pressed="scope==='week'" @click="changeScope">{{scope==='week'?'看当天':'看整周'}}</button>
   </div>
@@ -373,8 +376,13 @@ function purchase(amount:number){
     <aside v-if="scope==='week'&&group.date" class="android-date-stub"><strong>{{Number(group.date.slice(8))}}</strong><small>{{weekday(group.date)}}</small></aside>
     <div class="android-day-content">
      <section v-if="group.tasks.length" class="android-group">
-      <h3>{{group.date?'待办':'未安排日期'}}</h3>
-      <TransitionGroup tag="div" class="task-reorder-list" move-class="task-reorder-move" :css="false">
+      <h3 v-if="group.date">待办</h3>
+      <h3 v-else>
+       <button class="unscheduled-toggle" type="button" :aria-expanded="unscheduledOpen" :disabled="dragging" @click="unscheduledOpen=!unscheduledOpen">
+        未安排日期 <span>{{group.tasks.length}}</span><ChevronDown class="motion-chevron" :class="{expanded:unscheduledOpen}" :size="17" aria-hidden="true"/>
+       </button>
+      </h3>
+      <TransitionGroup v-if="group.date||unscheduledOpen" tag="div" class="task-reorder-list" move-class="task-reorder-move" :css="false">
       <div v-for="task in project(group.tasks,row=>row.id,sortGroup)" :key="task.key" class="android-row android-task-row"
        :data-sort-id="sortGroup(task)!==undefined?task.id:undefined" :data-sort-group="sortGroup(task)" :data-sort-key="task.key"
        :class="{'task-reorder-placeholder':placeholder?.dataset.sortKey===task.key,'task-row-completed':task.done}"

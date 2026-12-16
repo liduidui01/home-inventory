@@ -55,3 +55,10 @@ export function newPurchasePrompt(item:Item,quantity:number){
  return '帮我另记一批「'+item.name+'」，数量 '+quantity+' '+item.unit+
   (item.location?'，位置「'+item.location+'」':'')+'。请先核对购买日期和到期日期。'
 }
+
+export function due(row:Item){
+ if(row.archived_at||row.days_left===null||!row.due_date)return ''
+ if(row.days_left<0)return '已过期'
+ if(row.days_left===0)return '今天到期'
+ return row.attention?shortDate(row.due_date)+'到期':''
+}

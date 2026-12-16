@@ -10,7 +10,7 @@ let draftGeneration = ''
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter} from 'vue-router'
 import type {LocationQueryRaw} from 'vue-router'
-import {ArrowLeft,Maximize2,MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
+import {CalendarDays,ArrowLeft,Maximize2,MessageSquareText,Search,Plus,ArrowUp,Square,Settings2,Trash2,RotateCcw,Check,MapPin,RefreshCw,PackagePlus,ArrowUpRight,AlertCircle,PanelLeftClose,PanelLeftOpen,PlugZap,Ellipsis,FileText,Image as PhotoIcon,ShieldCheck,Zap,X} from 'lucide-vue-next'
 import {useDailyAi} from '../ai/daily'
 import type {WriteMode} from '../ai/daily'
 import {attachmentAccept,prepareAttachment} from '../ai/attachments'
@@ -189,7 +189,7 @@ async function send(){
  else if(!isAndroid)focusComposer()
 }
 function shortcut(event:KeyboardEvent){if(event.isComposing||event.key!=='Enter'||(!event.ctrlKey&&!event.metaKey))return;event.preventDefault();void send()}
-function example(){inventoryExample(isSetup.value?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏')}
+function example(){inventoryExample(androidChat.value&&!isSetup.value?'我买了':isSetup.value?'我住单间，有一个置物架，置物架有两层':'买了五个橘子，放在冰箱冷藏')}
 function correct(){focusComposer()}
 function addPrompt(value:string){
  if(!value||text.value.split('\n').includes(value))return
@@ -410,7 +410,7 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
  <AndroidConversationList v-if="androidList" :conversations="conversations" :loading="loading"
   :available="!!support?.available" :locked="busy||reading||listening" :error="error" :notice="notice"
   :can-manage-history="canClearHistory"
-  :can-delete="row=>!ai.deletionBlocked(row)" @open="openAndroidChat" @manage="conversationMenu=$event" @manage-history="historyMenu=true"/>
+  :can-delete="row=>!ai.deletionBlocked(row)" @create="fresh()" @open="openAndroidChat" @manage="conversationMenu=$event" @manage-history="historyMenu=true"/>
  <section v-else ref="pageElement" class="ai-daily-page ai-assistant-page" :class="{'ai-setup-page':isSetup,'android-assistant':isAndroid,'android-chat-page':androidChat}" aria-label="AI 助手对话" :aria-busy="loading">
   <button v-if="androidChat&&(loading||!support?.available)" type="button" class="android-icon android-chat-loading-back" aria-label="返回" @click="backAndroidPage(router,'/reminders')"><ArrowLeft :size="22" aria-hidden="true"/></button>
   <p v-if="loading" class="ai-status" role="status"><RefreshCw :size="18" class="spin" aria-hidden="true"/>正在读取本机 AI 连接和聊天…</p>
@@ -457,7 +457,11 @@ watch([answerText,answerMessageId],()=>{if(androidChat.value)scheduleChatFrame()
        <div class="ai-query-shortcuts" role="group" aria-label="填写对话示例">
         <button type="button" class="ai-example" :disabled="!canSend" @click="example"><PackagePlus :size="17" aria-hidden="true"/>{{isSetup?'描述房间':'记一笔购买'}}</button>
         <template v-if="queryEnabled&&!isSetup">
-         <button type="button" :disabled="!canSend" @click="inventoryExample('家里还有哪些吃的？')"><Search :size="17" aria-hidden="true"/>有什么吃的</button>
+         <template v-if="androidChat">
+          <button type="button" :disabled="!canSend" @click="inventoryExample('帮我找一下')"><Search :size="17" aria-hidden="true"/>找物品</button>
+          <button type="button" :disabled="!canSend" @click="inventoryExample('帮我安排待办')"><CalendarDays :size="17" aria-hidden="true"/>安排待办</button>
+         </template>
+         <button v-else type="button" :disabled="!canSend" @click="inventoryExample('家里还有哪些吃的？')"><Search :size="17" aria-hidden="true"/>有什么吃的</button>
         </template>
        </div>
       </template>
